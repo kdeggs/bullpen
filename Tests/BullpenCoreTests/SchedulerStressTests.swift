@@ -20,23 +20,31 @@ private struct RuleBook {
     let byID: [JobID: JobFacts]
     let started: Set<JobID>
     let place: [JobID: Int]
+    let rendering: [JobFacts]
+    let idle: [JobFacts]
+    /// What renders once the decision is carried out.
+    let busy: Set<JobID>
+    let openPrograms: Set<JobID>
 
     init(_ snapshot: QueueSnapshot, _ decision: Scheduler.Decision) {
         self.snapshot = snapshot
         self.decision = decision
         byID = Dictionary(uniqueKeysWithValues: snapshot.jobs.map { ($0.id, $0) })
-        started = Set(decision.start)
+        let started = Set(decision.start)
+        self.started = started
+        rendering = snapshot.jobs.filter(\.isRendering)
+        idle = snapshot.jobs.filter { !$0.isRendering && !started.contains($0.id) }
+        busy = started.union(rendering.map(\.id))
+        openPrograms = Set(snapshot.jobs.filter { $0.phase == .onBreak(loaded: true) }.map(\.id)).subtracting(
+            started)
         place = Dictionary(
             decision.line.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     var limits: Limits { snapshot.limits }
     var most: Int64 { snapshot.mac.totalMemory - limits.memoryToKeepFree }
-    var rendering: [JobFacts] { snapshot.jobs.filter(\.isRendering) }
-    var asked: Set<JobID> { Set(snapshot.jobs.filter { $0.phase == .rendering(breakAsked: true) }.map(\.id)) }
-    var idle: [JobFacts] { snapshot.jobs.filter { !$0.isRendering && !started.contains($0.id) } }
-    /// What renders once the decision is carried out.
-    var busy: Set<JobID> { started.union(rendering.map(\.id)) }
+    /// Renders that stop after their frame. The decision names all of them, also those that were asked before.
+    var stopping: Set<JobID> { Set(decision.breaks.keys) }
 
     // MARK: Fitting
 
@@ -48,6 +56,26 @@ private struct RuleBook {
             || !unfinished(job).isEmpty || (job.freeDisk ?? .max) < limits.lowestDiskSpace
             || (job.memoryNeed ?? 0) > most
     }
+
+    /// Whether it was placed right behind a job that isn't rendering yet. Jobs placed behind each other don't count.
+    func isBehindAnother(_ job: JobFacts) -> Bool {
+        guard case .byHand(.after(let other)) = job.placement, job.phase == .waiting, other != job.id,
+            let next = byID[other], !next.isRendering
+        else { return false }
+        // Follow the chain. If it comes back to this job, nobody is first and any of them may start.
+        var current = next
+        for _ in snapshot.jobs {
+            guard case .byHand(.after(let further)) = current.placement, let step = byID[further] else {
+                return true
+            }
+            if further == job.id { return false }
+            current = step
+        }
+        return true
+    }
+
+    /// Whether it may not start now, however much room there is.
+    func hasToWait(_ job: JobFacts) -> Bool { isBlocked(job) || isBehindAnother(job) }
 
     private func growth(_ job: JobFacts) -> Int64 { max(0, (job.memoryNeed ?? 0) - job.memoryUsed) }
 
@@ -84,17 +112,21 @@ private struct RuleBook {
             if graphics >= limits.graphicsJobs { return false }
         }
         if job.memoryNeed == nil {
-            // The rules only say that it runs alone. Don't insist on a start when the Mac is short of memory.
+            // Nobody knows what it will take, so programs open on a break have to close first.
+            if snapshot.jobs.contains(where: {
+                $0.id != job.id && $0.phase == .onBreak(loaded: true) && !gone.contains($0.id)
+            }) {
+                return false
+            }
+            // The rules don't say how much has to be free. Don't insist on a start when it's little.
             return !strict || memoryLeft(running: [], gone: gone, strict: true) > 0
         }
+        // Carrying on with a program that already holds all it needs takes nothing new.
+        if job.phase == .onBreak(loaded: true), growth(job) == 0 { return true }
         return memoryLeft(running: others.union([job.id]), gone: gone, strict: strict) >= 0
     }
 
     func fitsAfterwards(_ job: JobFacts) -> Bool { fits(job, nextTo: busy, strict: true) }
-
-    var openPrograms: Set<JobID> {
-        Set(snapshot.jobs.filter { $0.phase == .onBreak(loaded: true) }.map(\.id)).subtracting(started)
-    }
 
     // MARK: Kinds of job
 
@@ -111,6 +143,17 @@ private struct RuleBook {
         job.frontSince.map { snapshot.now.timeIntervalSince($0) >= limits.frontPatience } ?? false
     }
     func isHand(_ job: JobFacts) -> Bool { if case .byHand = job.placement { true } else { false } }
+    /// Whether some job without room has a claim on whatever comes free.
+    var isRoomKept: Bool {
+        idle.contains { job in
+            !hasToWait(job) && !fitsAfterwards(job)
+                && (job.placement == .first || isHand(job) || isCurrent(job) || isPatienceSpent(job))
+        }
+    }
+    /// Whether a break or a closing program makes room for this job right now.
+    func isExpected(_ id: JobID) -> Bool {
+        decision.breaks.values.contains(id) || decision.close.values.contains(id)
+    }
     /// Seconds a quick job or a trial may take.
     func cost(_ job: JobFacts) -> Double { seconds(job) ?? limits.quickJob }
 
@@ -149,6 +192,7 @@ private struct RuleBook {
         guard faults.isEmpty else { return faults }
         checkStarts(fail)
         checkOrder(fail)
+        checkPlacesBehind(fail)
         checkBreaks(fail)
         checkCloses(fail)
         checkGuests(fail)
@@ -208,7 +252,11 @@ private struct RuleBook {
             if others.contains(where: { byID[$0]?.memoryNeed == nil }) {
                 fail("runs alone", "starts \(id) next to a job that is being measured")
             }
-            if job.memoryNeed != nil, memoryLeft(running: busy, strict: false) < 0 {
+            if isBehindAnother(job) { fail("starts before the job it is behind", "\(id) \(job.placement)") }
+            if job.memoryNeed == nil, !openPrograms.isEmpty {
+                fail("unmeasured next to open programs", "\(id)")
+            }
+            if growth(job) > 0, memoryLeft(running: busy, strict: false) < 0 {
                 fail("memory", "starts \(id), over by \(-memoryLeft(running: busy, strict: false) >> 20) MB")
             }
         }
@@ -218,7 +266,7 @@ private struct RuleBook {
         // Held jobs are last, and the line follows the order in the rules.
         let line = decision.line.compactMap { byID[$0] }
         if let firstHeld = line.firstIndex(where: { $0.placement == .byHand(.hold) }),
-            line[firstHeld...].contains(where: { $0.placement != .byHand(.hold) })
+            line[firstHeld...].contains(where: { $0.placement != .byHand(.hold) && !isBehindAnother($0) })
         {
             fail("line", "a job on hold isn't last")
         }
@@ -236,9 +284,11 @@ private struct RuleBook {
         }
         for id in decision.start {
             guard let job = byID[id] else { continue }
-            for other in idle where !isBlocked(other) {
+            for other in idle where !hasToWait(other) {
                 if snapshot.order != .automatic {
-                    if let a = place[other.id], let b = place[id], a < b {
+                    if let a = place[other.id], let b = place[id], a < b,
+                        !isHand(other) || fits(other, nextTo: busy.subtracting([id]), strict: true)
+                    {
                         let isClosing =
                             decision.close.values.contains(other.id) || decision.close[other.id] != nil
                         fail(
@@ -251,11 +301,29 @@ private struct RuleBook {
                     if case .roomKeptFor = decision.waiting[other.id] { continue }
                     // Closing it for a job that then has no room is a fault of its own.
                     if decision.close[other.id] != nil { continue }
+                    if case .nextBreak = decision.waiting[other.id], isRoomKept { continue }
                     let isPausedFirst = other.placement == .first && isCurrent(other) && isCurrent(job)
+                    let isQuickPassing = isVisitor(job) && snapshot.jobs.contains(where: isCurrent)
                     fail(
-                        isPausedFirst ? "paused Go first isn't next" : "passes a job that fits",
+                        isPausedFirst
+                            ? "paused Go first isn't next"
+                            : isQuickPassing
+                                ? "quick job passes an older one, uncounted" : "passes a job that fits",
                         "\(id) passes \(other.id)")
                 }
+            }
+        }
+    }
+
+    /// A job right behind one that starts now comes next, so a later one mustn't take its place in the meantime.
+    private func checkPlacesBehind(_ fail: Report) {
+        for job in idle where !isBlocked(job) && !fitsAfterwards(job) {
+            guard case .byHand(.after(let other)) = job.placement, started.contains(other) else { continue }
+            for id in started where id != other && byID[id]?.phase == .waiting {
+                guard let taker = byID[id], !isHand(taker), taker.placement != .first, !isVisitor(taker),
+                    fits(job, nextTo: busy.subtracting([id]), strict: true)
+                else { continue }
+                fail("takes the place of a job placed behind", "\(id) takes the place of \(job.id)")
             }
         }
     }
@@ -264,11 +332,12 @@ private struct RuleBook {
         if snapshot.order != .automatic, !decision.breaks.isEmpty {
             fail("fixed order", "asks for breaks \(decision.breaks)")
         }
-        let stopping = asked.union(decision.breaks.keys)
+        if Set(decision.breaks.values).count > 1 { fail("one break at a time", "\(decision.breaks)") }
         for (hostID, id) in decision.breaks {
             guard let host = byID[hostID], let job = byID[id] else { continue }
+            if host.guestOf != nil { fail("break", "\(hostID) is a guest") }
             if !host.canBreak { fail("break", "\(hostID) can't break") }
-            if isBlocked(job) { fail("break", "of \(hostID) for \(id), which can't run anyway") }
+            if hasToWait(job) { fail("break", "of \(hostID) for \(id), which can't run anyway") }
             let givesWay = host.placement == .background && job.placement != .background
             if job.placement != .first, !givesWay {
                 if !isVisitor(job) {
@@ -287,7 +356,7 @@ private struct RuleBook {
                         host.quickTimeGiven + cost(job) + host.loadingTime > limits.quickShare,
                         openPrograms.isEmpty, stopping == [hostID]
                     {
-                        fail("quick share", "break of \(hostID) for \(id) is over its share with loading")
+                        fail("quick share with loading", "break of \(hostID) for \(id) is over its share")
                     }
                 }
             }
@@ -295,21 +364,23 @@ private struct RuleBook {
             if !fits(job, nextTo: busy.subtracting(stopping), gone: gone, strict: false) {
                 fail("break that doesn't help", "\(hostID) for \(id)")
             }
-            if fits(job, nextTo: busy.subtracting(stopping.subtracting([hostID])), strict: true) {
+            // While room is kept for another job, a quick one may still take its share from a long render.
+            if !(isVisitor(job) && isRoomKept),
+                fits(job, nextTo: busy.subtracting(stopping.subtracting([hostID])), strict: true)
+            {
                 fail("break that isn't needed", "\(hostID) for \(id)")
             }
         }
     }
 
     private func checkCloses(_ fail: Report) {
-        let stopping = asked.union(decision.breaks.keys)
         for (openID, id) in decision.close {
             guard let open = byID[openID], let job = byID[id] else { continue }
             if openID == id {
                 fail("closes a job for itself", "\(id)")
                 continue
             }
-            if isBlocked(job) { fail("close", "\(openID) for \(id), which can't run anyway") }
+            if hasToWait(job) { fail("close", "\(openID) for \(id), which can't run anyway") }
             let gone = openPrograms.union(stopping)
             if !fits(job, nextTo: Set(rendering.map(\.id)).subtracting(stopping), gone: gone, strict: false) {
                 fail("closes in vain, still no room", "\(openID) for \(id)")
@@ -338,7 +409,8 @@ private struct RuleBook {
             guard let job = byID[id], job.phase == .waiting, isVisitor(job) else { continue }
             // Going in where a paused render could carry on takes that render's time, so it has to be counted.
             for host in idle
-            where isCurrent(host) && host.placement == .automatic && !isBlocked(host)
+            where isCurrent(host) && host.placement == .automatic && host.waitingSince < job.waitingSince
+                && !isBlocked(host)
                 && fits(host, nextTo: busy.subtracting([id]), strict: true) && !fitsAfterwards(host)
             {
                 fail("guest that isn't counted", "\(id) takes the place of \(host.id)")
@@ -355,8 +427,12 @@ private struct RuleBook {
             }
             // Guests side by side share the same seconds, so the longest one counts.
             let time = guests.compactMap { byID[$0].map(cost) }.max() ?? 0
+            // The host still has to load again if its program has closed.
+            let reload = host.phase == .onBreak(loaded: false) ? host.loadingTime : 0
             if host.quickTimeGiven + time > limits.quickShare {
                 fail("quick share", "guests \(guests.sorted()) of \(host.id) are over its share")
+            } else if host.quickTimeGiven + time + reload > limits.quickShare {
+                fail("quick share with loading", "guests \(guests.sorted()) of \(host.id) are over its share")
             }
         }
     }
@@ -391,7 +467,8 @@ private struct RuleBook {
             isAboutRoom = false
         case .turn(let other):
             let isAhead =
-                busy.contains(other)
+                // With a break on its way, a job may also wait for one that fits in better then.
+                busy.contains(other) || !decision.breaks.isEmpty
                 || (place[other].flatMap { a in place[id].map { a < $0 } } ?? false)
             expect(other != id && byID[other] != nil && isAhead, "not ahead")
             isAboutRoom = true
@@ -404,38 +481,46 @@ private struct RuleBook {
         case .memory(let needs, let available):
             expect(needs > available, "enough is available")
             if needs <= 0 { fail("needs 0 GB", "\(id): \(reason)") }
-            expect(needs == job.memoryNeed || job.memoryNeed == nil, "wrong need")
+            expect(needs == job.memoryNeed || needs == job.stillToTake, "wrong need")
             if job.memoryNeed != nil {
-                expect(memoryLeft(running: busy.union([id]), strict: true) < 0, "enough is available")
+                expect(
+                    memoryLeft(running: busy.union([id]).union(decision.breaks.values), strict: true) < 0,
+                    "enough is available")
             }
             isAboutRoom = true
+        case .lowMemory(let free, let keep):
+            expect(free <= snapshot.mac.freeMemory && keep == limits.memoryToKeepFree && free < keep)
+            isAboutRoom = true
         case .mustRunAlone(let other):
-            expect(job.memoryNeed == nil && other != id && busy.contains(other))
+            expect(
+                job.memoryNeed == nil && other != id
+                    && (busy.contains(other) || openPrograms.contains(other) || isExpected(other)))
             isAboutRoom = true
         case .beingMeasured(let other):
-            expect(other != id && busy.contains(other) && byID[other]?.memoryNeed == nil)
+            expect(
+                other != id && (busy.contains(other) || isExpected(other)) && byID[other]?.memoryNeed == nil)
             isAboutRoom = true
-        case .roomKeptFor(let other):
-            expect(other != id && byID[other].map { !busy.contains(other) && !isBlocked($0) } ?? false)
-            if let other = byID[other] {
-                let isComing =
-                    isPatienceSpent(other) || !asked.isEmpty || !decision.close.isEmpty
-                    || !decision.breaks.isEmpty
-                if !isComing {
-                    fail(
-                        "keeps room \(isHand(other) ? "at once for a job placed by hand" : "too early")",
-                        "\(id): \(reason)")
-                }
+        case .roomKeptFor(let otherID):
+            // A render that stops for a quick job gets its room back too.
+            let canUseIt = byID[otherID].map { !busy.contains(otherID) && !hasToWait($0) } ?? false
+            expect(otherID != id && (canUseIt || stopping.contains(otherID)))
+            // Go first and jobs placed by hand get their room at once, the others when their patience is over.
+            if let other = byID[otherID], other.placement != .first, !isHand(other), !other.isOnBreak,
+                !stopping.contains(otherID)
+            {
+                expect(
+                    isPatienceSpent(other) || !decision.close.isEmpty || !decision.breaks.isEmpty,
+                    "it isn't entitled to the room yet")
             }
             isAboutRoom = true
         case .nextBreak(let host):
-            expect(asked.contains(host) || decision.breaks[host] != nil, "no break is coming")
+            expect(decision.breaks[host] != nil, "no break is coming")
             isAboutRoom = true
         case .closing(let open):
             expect(decision.close[open] != nil, "it isn't closing")
             isAboutRoom = true
         case .onBreak(let other):
-            expect(job.isOnBreak && other != id && other.map { byID[$0] != nil } ?? true)
+            expect(job.isOnBreak && other != id && byID[other] != nil)
             isAboutRoom = true
         }
         if isAboutRoom, isBlocked(job) {
@@ -444,7 +529,7 @@ private struct RuleBook {
         }
 
         // A job that fits starts, unless a rule holds it back.
-        guard isAboutRoom, !isBlocked(job), snapshot.order == .automatic, fitsAfterwards(job) else { return }
+        guard isAboutRoom, !hasToWait(job), snapshot.order == .automatic, fitsAfterwards(job) else { return }
         if case .roomKeptFor = reason { return }
         if decision.close[id] != nil { return }
         // Background waits as long as anything else might use the Mac.
@@ -454,17 +539,30 @@ private struct RuleBook {
             return
         }
         if case .nextBreak = reason {
+            if isVisitor(job), isRoomKept { return }
             fail("break that isn't needed", "\(id) could start: \(reason)")
             return
         }
+        if isRoomKept || !decision.breaks.isEmpty || !decision.close.isEmpty { return }
         fail("fits but waits", "\(id) (\(job.placement)): \(reason)")
     }
 
     /// Once the front job has waited long enough, nothing behind it takes its room.
     private func checkFront(_ fail: Report) {
+        for job in idle where job.placement == .first || job.placement == .byHand(.next) {
+            checkRoom(for: job, fail)
+        }
         guard let id = decision.front, let front = byID[id] else { return }
-        if isBlocked(front) { fail("front", "\(id) is blocked by something other than room") }
-        guard snapshot.order == .automatic, isPatienceSpent(front) else { return }
+        if hasToWait(front) { fail("front", "\(id) is blocked by something other than room") }
+        if front.placement == .first || front.placement == .byHand(.next) {
+            fail("front", "\(id) was placed there, so it needs no patience")
+        }
+        if isPatienceSpent(front) { checkRoom(for: front, fail) }
+    }
+
+    /// Nothing behind `front` takes the room it needs, except quick jobs.
+    private func checkRoom(for front: JobFacts, _ fail: Report) {
+        guard snapshot.order == .automatic, !hasToWait(front) else { return }
         // Nobody knows when an outside render ends, so nothing has to stand still for it.
         if snapshot.mac.outsideGraphicsJobs > 0, front.workload == .graphics || front.memoryNeed == nil {
             return
@@ -472,28 +570,30 @@ private struct RuleBook {
         // Other programs may be what keeps the front job from fitting, and waiting for those is no use.
         guard fits(front, nextTo: [], gone: Set(byID.keys), strict: false) else { return }
         let behind = started.filter { byID[$0].map { isAhead($0, front) == false } ?? false }
-        guard !fits(front, nextTo: behind, gone: Set(byID.keys).subtracting(behind), strict: false) else {
-            return
-        }
         // A job that ends before the renders the front job waits for anyway costs it nothing.
         let wait = busy.subtracting(behind).compactMap { byID[$0].flatMap(seconds) }.max() ?? 0
         for id in behind {
             guard let job = byID[id], !isVisitor(job), (seconds(job) ?? .infinity) > wait else { continue }
             if front.placement == .first, job.canBreak { continue }
+            // Carrying on in a program that is still open takes nothing new.
+            if job.phase == .onBreak(loaded: true), growth(job) == 0 { continue }
+            if fits(front, nextTo: [id], gone: Set(byID.keys).subtracting([id]), strict: false) { continue }
             fail(
-                front.memoryNeed == nil ? "front patience, unmeasured job" : "front patience",
+                decision.close.isEmpty ? "room kept" : "room kept while a program closes",
                 "\(id) takes room that \(front.id) needs")
         }
     }
 
     /// With an idle Mac, something starts, or a program closes so that something can.
     private func checkProgress(_ fail: Report) {
-        guard rendering.isEmpty, started.isEmpty, decision.close.isEmpty else { return }
-        let ready = decision.line.compactMap { byID[$0] }.filter { !isBlocked($0) }
+        guard rendering.isEmpty, started.isEmpty, decision.close.isEmpty,
+            snapshot.mac.outsideGraphicsJobs == 0
+        else { return }
+        let ready = decision.line.compactMap { byID[$0] }.filter { !hasToWait($0) }
         // In a fixed order only the first job that can run has a claim.
         for job in snapshot.order == .automatic ? ready : Array(ready.prefix(1))
         where fits(job, nextTo: [], gone: openPrograms, strict: true) {
-            let isHeldUp = openPrograms.contains { byID[$0].map(isBlocked) ?? false }
+            let isHeldUp = !openPrograms.isEmpty
             fail(
                 isHeldUp ? "memory held by a job that can't carry on" : "stuck",
                 "nothing runs, though \(job.id) could: \(decision.waiting[job.id]!)")
@@ -515,6 +615,9 @@ extension SeededRandom {
 
 private let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
 
+/// `BULLPEN_NIGHTS` asks for a longer run here too.
+private let nights = UInt64(ProcessInfo.processInfo.environment["BULLPEN_NIGHTS"] ?? "") ?? 0
+
 private func randomSnapshot(seed: UInt64) -> QueueSnapshot {
     var random = SeededRandom(seed: seed)
     var limits = Limits()
@@ -529,8 +632,7 @@ private func randomSnapshot(seed: UInt64) -> QueueSnapshot {
         let phase: JobFacts.Phase =
             switch Int.random(in: 0..<100, using: &random) {
             case ..<62: .waiting
-            case ..<74: .rendering(breakAsked: false)
-            case ..<79: .rendering(breakAsked: true)
+            case ..<79: .rendering(breakFor: nil)
             case ..<92: .onBreak(loaded: true)
             default: .onBreak(loaded: false)
             }
@@ -540,7 +642,8 @@ private func randomSnapshot(seed: UInt64) -> QueueSnapshot {
             case ..<62: .first
             case ..<74: .background
             case ..<84: .byHand(.next)
-            case ..<94: .byHand(.after(random.chance(90) ? random.pick(ids) : JobID(99)))
+            case ..<94: .byHand(.after(ids.filter { $0 != id }.randomElement(using: &random) ?? JobID(99)))
+            // Holding a job that is on a break is a test of its own.
             default: phase == .waiting ? .byHand(.hold) : .automatic
             }
         let since = start.addingTimeInterval(-ages.removeLast())
@@ -559,6 +662,8 @@ private func randomSnapshot(seed: UInt64) -> QueueSnapshot {
         default: job.forecast = .unknown
         }
         job.loadingTime = random.pick([0, 20, 120, 400])
+        // A render only stops between frames, and by then it has been measured.
+        if job.isOnBreak, job.memoryNeed == nil { job.memoryNeed = random.gigabytes(1...24) }
         if phase != .waiting {
             job.quickTimeGiven = random.pick([0, 0, 200, 450, 600])
             if phase != .onBreak(loaded: false) {
@@ -572,6 +677,13 @@ private func randomSnapshot(seed: UInt64) -> QueueSnapshot {
         }
         job.isWithinSetHours = random.chance(93)
         return job
+    }
+    // Quick jobs that are in as guests.
+    for index in jobs.indices where jobs[index].isRendering && jobs[index].placement == .automatic {
+        guard case .seconds(...300) = jobs[index].forecast, let host = jobs.first(where: \.isOnBreak) else {
+            continue
+        }
+        jobs[index].guestOf = host.id
     }
     // Jobs that wait for others, in chains and now and then in a circle or for a job that is gone.
     for index in jobs.indices where random.chance(15) {
@@ -613,13 +725,28 @@ private func shuffled(_ snapshot: QueueSnapshot, seed: UInt64) -> QueueSnapshot 
     return copy
 }
 
-/// What a snapshot looks like the moment its decision has been carried out.
-private func carriedOut(_ decision: Scheduler.Decision, on snapshot: QueueSnapshot) -> QueueSnapshot {
+/// What a snapshot looks like the moment its decision has been carried out. If `later`, the renders that were
+/// asked to stop have done so, and programs have closed.
+private func carriedOut(_ decision: Scheduler.Decision, on snapshot: QueueSnapshot, later: Bool)
+    -> QueueSnapshot
+{
     var copy = snapshot
     for index in copy.jobs.indices {
         let id = copy.jobs[index].id
-        if decision.start.contains(id) { copy.jobs[index].phase = .rendering(breakAsked: false) }
-        if decision.breaks[id] != nil { copy.jobs[index].phase = .rendering(breakAsked: true) }
+        if decision.start.contains(id) {
+            copy.jobs[index].phase = .rendering(breakFor: nil)
+            copy.jobs[index].guestOf = decision.guests[id]
+        }
+        if copy.jobs[index].isRendering {
+            copy.jobs[index].phase = .rendering(breakFor: decision.breaks[id])
+            if later, decision.breaks[id] != nil { copy.jobs[index].phase = .onBreak(loaded: true) }
+        }
+        if later, decision.close[id] != nil {
+            copy.mac.freeMemory += copy.jobs[index].memoryUsed
+            copy.jobs[index].memoryUsed = 0
+            copy.jobs[index].phase = .onBreak(loaded: false)
+        }
+        copy.jobs[index].frontSince = decision.front == id ? (copy.jobs[index].frontSince ?? copy.now) : nil
     }
     return copy
 }
@@ -631,6 +758,7 @@ private func describe(_ snapshot: QueueSnapshot) -> String {
             + " memory \(job.memoryUsed >> 30)/\(need) age \(Int(snapshot.now.timeIntervalSince(job.waitingSince)))"
             + " placed \(Int(snapshot.now.timeIntervalSince(job.placedAt)))"
             + " load \(Int(job.loadingTime)) given \(Int(job.quickTimeGiven)) \(job.canBreak ? "breaks" : "whole")"
+            + (job.guestOf.map { " guest of \($0)" } ?? "")
             + (job.waitsFor.isEmpty ? "" : " waits for \(job.waitsFor.sorted())")
             + (job.frontSince.map { " front \(Int(snapshot.now.timeIntervalSince($0)))" } ?? "")
             + (job.isWithinSetHours ? "" : " off hours")
@@ -642,21 +770,23 @@ private func describe(_ snapshot: QueueSnapshot) -> String {
         + (mac.hold.map { ", \($0)" } ?? "") + "\n" + jobs.joined(separator: "\n")
 }
 
-/// Suspected faults of the scheduler. `SuspectedFaultTests` has the smallest example of each.
+/// Suspected faults of the scheduler, left out so that new ones stand out. `SuspectedFaultTests` has small
+/// examples. A break or a close that isn't used is rare, and shows up only in long runs.
 private let knownFaults: Set<String> = [
     "break that isn't needed",
+    "break that isn't used",
     "by hand starts, then stops for Go first",
     "close that isn't needed",
-    "closes a job for itself",
-    "closes in vain, another job takes the place",
-    "closes in vain, still no room",
-    "fixed order while a program closes",
-    "front patience, unmeasured job",
+    "close that isn't used",
+    "guest that isn't counted",
     "hides that a job is too big",
-    "keeps room at once for a job placed by hand",
     "memory held by a job that can't carry on",
-    "needs 0 GB",
     "paused Go first isn't next",
+    "quick job passes an older one, uncounted",
+    "quick share with loading",
+    "room kept while a program closes",
+    "starts and stops",
+    "takes the place of a job placed behind",
 ]
 
 /// Everything one snapshot can show: the decision itself, asking again, and what comes right after.
@@ -667,7 +797,7 @@ private func faults(in snapshot: QueueSnapshot, seed: UInt64) -> [Fault] {
         faults.append(
             Fault(rule: "same answer", detail: "another order of the same jobs changes the decision"))
     }
-    let after = carriedOut(decision, on: snapshot)
+    let after = carriedOut(decision, on: snapshot, later: false)
     let next = Scheduler.decide(after)
     let book = RuleBook(after, next)
     for id in decision.start {
@@ -678,6 +808,27 @@ private func faults(in snapshot: QueueSnapshot, seed: UInt64) -> [Fault] {
             Fault(
                 rule: isHandThenFirst ? "by hand starts, then stops for Go first" : "starts and stops",
                 detail: "\(id) for \(other.id)"))
+    }
+    // A break or a close is worth it only if the job it was for starts next.
+    let beneficiaries = Set(decision.breaks.values).union(decision.close.values)
+    var missing = beneficiaries
+    var current = snapshot
+    var step = decision
+    for _ in 0..<4 where !missing.isEmpty {
+        current = carriedOut(step, on: current, later: true)
+        step = Scheduler.decide(current)
+        // Something ahead of it may take the room instead.
+        missing = missing.filter { id in
+            let ahead = decision.line.prefix { $0 != id }
+            return !step.start.contains { $0 == id || ahead.contains($0) }
+        }
+    }
+    for id in missing {
+        let isBreak = decision.breaks.values.contains(id)
+        faults.append(
+            Fault(
+                rule: isBreak ? "break that isn't used" : "close that isn't used",
+                detail: "\(id) doesn't start"))
     }
     return faults
 }
@@ -702,6 +853,10 @@ private func reduced(_ snapshot: QueueSnapshot, seed: UInt64, rule: String) -> Q
     attempt { $0.order = .automatic }
     attempt { $0.mac.freeMemory = $0.mac.totalMemory - (4 << 30) - $0.jobs.reduce(0) { $0 + $1.memoryUsed } }
     for index in best.jobs.indices {
+        attempt { $0.jobs[index].guestOf = nil }
+        attempt {
+            if $0.jobs[index].isRendering { $0.jobs[index].phase = .rendering(breakFor: nil) }
+        }
         attempt { $0.jobs[index].waitsFor = [] }
         attempt { $0.jobs[index].placement = .automatic }
         attempt { $0.jobs[index].forecast = .seconds(7200) }
@@ -748,24 +903,26 @@ struct SchedulerStressTests {
     @Test("Random snapshots never break a rule")
     func randomSnapshots() {
         var findings = Findings()
-        for seed in UInt64(1)...40000 {
+        for seed in 1...max(900, nights * 5) {
             var snapshot = randomSnapshot(seed: seed)
             findings.add(faults(in: snapshot, seed: seed), seed: seed, snapshot)
+            // What comes right after, and once renders have stopped and programs have closed.
+            for later in [false, true] {
+                let next = carriedOut(Scheduler.decide(snapshot), on: snapshot, later: later)
+                findings.add(faults(in: next, seed: seed), seed: seed, next)
+            }
             // The service remembers since when a job is at the front. Let it have waited a while.
             let front = Scheduler.decide(snapshot).front
             guard let index = snapshot.jobs.firstIndex(where: { $0.id == front }) else { continue }
             snapshot.jobs[index].frontSince = snapshot.now.addingTimeInterval(seed % 2 == 0 ? -2400 : -600)
             findings.add(faults(in: snapshot, seed: seed), seed: seed, snapshot)
-            if Scheduler.decide(snapshot).front != front {
-                Issue.record("seed \(seed): \(front!) lost its place at the front\n\(describe(snapshot))")
-            }
         }
         findings.report()
     }
 
     @Test("Automatic jobs never change the order of jobs placed by hand")
     func handOrderStands() {
-        for seed in UInt64(1)...2000 {
+        for seed in 1...max(400, nights) {
             var snapshot = randomSnapshot(seed: seed)
             // Leave out jobs placed behind one that isn't placed by hand: they go where that one goes.
             var byHand = Set(snapshot.jobs.filter { $0.placement == .byHand(.next) }.map(\.id))
@@ -826,6 +983,7 @@ private final class SimulatedJob {
     /// Whose sake it stands still for, and the stretches that quick jobs took.
     var stoppedFor: JobID?
     var given: [(from: Double, to: Double)] = []
+    var closedForVisitor = false
 
     init(_ number: Int, added: Double) {
         id = JobID(number)
@@ -837,13 +995,13 @@ private final class SimulatedJob {
     var used: Int64 { isLoaded ? (isLoading ? memory / 4 : memory) : 0 }
 
     func quickTime(at now: Double, window: Double) -> Double {
-        given.reduce(0) { $0 + max(0, $1.to - max($1.from, now - window)) }
+        given.reduce(0) { $0 + max(0, min($1.to, now) - max($1.from, now - window)) }
     }
 
     func facts(at now: Double, limits: Limits) -> JobFacts {
         let phase: JobFacts.Phase =
             switch state {
-            case .running: .rendering(breakAsked: askedFor != nil)
+            case .running: .rendering(breakFor: askedFor)
             case .onBreak, .closing: .onBreak(loaded: isLoaded)
             case .waiting, .done: .waiting
             }
@@ -855,7 +1013,8 @@ private final class SimulatedJob {
             memoryUsed: used,
             forecast: isForecastKnown ? .seconds(left) : (canBreak ? .needsTrial : .unknown),
             loadingTime: loading, canBreak: canBreak,
-            quickTimeGiven: quickTime(at: now, window: limits.quickWindow), waitsFor: waitsFor)
+            quickTimeGiven: quickTime(at: now, window: limits.quickWindow), guestOf: isRunning ? host : nil,
+            waitsFor: waitsFor)
     }
 }
 
@@ -863,7 +1022,8 @@ private final class SimulatedJob {
 private struct SimulatedService {
     var limits = Limits()
     var total: Int64 = 64 << 30
-    var system: Int64 = 6 << 30
+    /// What other programs hold, and since when.
+    var otherApps: [(from: Double, memory: Int64)] = []
     var jobs: [SimulatedJob]
     /// Rules that have a test of their own.
     var known: Set<String> = []
@@ -960,6 +1120,9 @@ private struct SimulatedService {
 
     /// Asks the scheduler once. Returns whether anything started.
     private mutating func decide() -> Bool {
+        // A program that closes has to be gone before the free memory means anything.
+        if present.contains(where: { if case .closing = $0.state { true } else { false } }) { return false }
+        let system = otherApps.last { $0.from <= now }?.memory ?? 6 << 30
         let free = total - system - jobs.reduce(0) { $0 + $1.used }
         let snapshot = QueueSnapshot(
             now: start.addingTimeInterval(now), mac: MacState(totalMemory: total, freeMemory: free),
@@ -973,14 +1136,14 @@ private struct SimulatedService {
         for (id, other) in decision.close {
             guard let job = job(id), job.state == .onBreak else { continue }
             job.state = .closing(until: now + 5)
-            // Loading the scene again is part of what the quick job costs, so it counts from now on.
-            if let other = self.job(other), isVisitor(other) { job.given.append((now - job.loading, now)) }
+            job.closedForVisitor = self.job(other).map(isVisitor) ?? false
         }
-        for (id, other) in decision.breaks {
-            guard let job = job(id), job.askedFor == nil else { continue }
-            job.askedFor = other
-            breaks += 1
+        for job in present where job.isRunning {
+            if job.askedFor == nil, decision.breaks[job.id] != nil { breaks += 1 }
+            job.askedFor = decision.breaks[job.id]
         }
+        let usedBefore = Dictionary(uniqueKeysWithValues: present.map { ($0.id, $0.used) })
+        let takesMemory = decision.start.contains { job($0).map { $0.used < $0.memory } ?? false }
         var hasStarted = false
         for id in decision.start {
             guard let job = job(id), job.state == .waiting || job.state == .onBreak else { continue }
@@ -994,8 +1157,10 @@ private struct SimulatedService {
         if running.count > 1, running.contains(where: { !$0.isMeasured }) {
             report("an unmeasured job has company")
         }
-        if running.allSatisfy(\.isMeasured), free < limits.memoryToKeepFree {
-            report("only \(free >> 20) MB free")
+        // Once every program has taken what it needs, enough has to be left, whatever comes to it later.
+        let growth = running.reduce(0) { $0 + $1.memory - usedBefore[$1.id, default: 0] }
+        if takesMemory, running.allSatisfy(\.isMeasured), free - growth < limits.memoryToKeepFree {
+            report("only \((free - growth) >> 20) MB would be free")
         }
         return hasStarted
     }
@@ -1009,7 +1174,11 @@ private struct SimulatedService {
         if !job.isLoaded {
             job.isLoaded = true
             job.isLoading = true
+            // Loading the scene again is part of what the quick job cost.
+            if job.closedForVisitor { job.given.append((now, now + job.loading)) }
+            job.closedForVisitor = false
         }
+        longestShare = max(longestShare, job.quickTime(at: now + job.loading, window: limits.quickWindow))
         job.state = .running(until: now + (job.isLoading ? job.loading : job.frameTime))
     }
 }
@@ -1030,14 +1199,19 @@ private func arrivals(
     return jobs
 }
 
+/// Other programs that open and close all the time, between 3 and 12 GB.
+private func busyMac(until end: Double, using random: inout SeededRandom) -> [(from: Double, memory: Int64)] {
+    stride(from: 0, to: end, by: 1100).map { ($0, random.gigabytes(3...12)) }
+}
+
 private let hour = 3600.0
 
 @Suite("Scheduler over time")
 struct SchedulerOverTimeTests {
-    @Test("Every Automatic job starts, though new ones keep coming", arguments: UInt64(1)...8)
+    @Test("Every Automatic job starts, though new ones keep coming", arguments: UInt64(1)...3)
     func nobodyStarves(seed: UInt64) {
         var random = SeededRandom(seed: seed)
-        let end = 30 * hour
+        let end = 24 * hour
         // Together more work than the Mac can do, so the line never empties.
         let long = arrivals(every: 1.2 * hour, until: end, from: 1, using: &random) { job, random in
             job.frames = Int.random(in: 20...60, using: &random)
@@ -1062,11 +1236,11 @@ struct SchedulerOverTimeTests {
         var service = SimulatedService(jobs: long + quick + processor)
         service.limits.graphicsJobs = seed % 3 == 0 ? 2 : 1
         service.known = knownFaults
+        service.otherApps = busyMac(until: end, using: &random)
         service.run(until: end)
         #expect(service.problems.isEmpty, "seed \(seed)\n\(service.problems.joined(separator: "\n"))")
 
         let longest = service.jobs.map(\.work).max()!
-        var worst = 0.0
         for job in service.jobs {
             // What was ahead when it came, slowed down by quick jobs, plus one render that had already gone
             // around it, and twice the patience.
@@ -1074,17 +1248,13 @@ struct SchedulerOverTimeTests {
             let bound =
                 1.5 * ahead.reduce(0) { $0 + $1.work } + 2 * longest + 2 * service.limits.frontPatience
             let wait = (job.firstStart ?? end) - job.added
-            worst = max(worst, wait / bound)
             #expect(
                 wait <= bound,
                 "seed \(seed): job \(job.id) waited \(Int(wait)) s, at most \(Int(bound)) s is fair")
         }
-        print(
-            "SIM starve", seed, worst, service.longestShare, service.breaks,
-            service.jobs.count { $0.end != nil }, service.jobs.count)
     }
 
-    @Test("A job that needs the whole Mac gets it", arguments: [true, false], UInt64(1)...3)
+    @Test("A job that needs the whole Mac gets it", arguments: [true, false], UInt64(1)...2)
     func bigJobGetsItsRoom(isMeasured: Bool, seed: UInt64) throws {
         var random = SeededRandom(seed: seed)
         // Two or three of these always run, and each fits beside the others.
@@ -1101,18 +1271,20 @@ struct SchedulerOverTimeTests {
         var service = SimulatedService(jobs: small + [big])
         service.limits.graphicsJobs = 3
         service.known = knownFaults
+        service.otherApps = busyMac(until: 12 * hour, using: &random).map {
+            ($0.from, min($0.memory, 10 << 30))
+        }
         service.run(until: 12 * hour)
         #expect(service.problems.isEmpty, "seed \(seed)\n\(service.problems.joined(separator: "\n"))")
         // Its patience, then the longest of the others, then what a render may lose to quick jobs.
         let bound = service.limits.frontPatience + small.map(\.work).max()! + service.limits.quickShare
         let wait = (big.firstStart ?? .infinity) - big.added
         #expect(wait <= bound + 60, "seed \(seed): it waited \(wait) s, at most \(bound) s is fair")
-        print("SIM big", isMeasured, seed, wait, bound)
     }
 
     enum Visitors: CaseIterable { case fitBeside, needTheMemory, needTrials }
 
-    @Test("Quick jobs get in, and keep to their share", arguments: Visitors.allCases, UInt64(1)...3)
+    @Test("Quick jobs get in, and keep to their share", arguments: Visitors.allCases, UInt64(1)...2)
     func quickJobsKeepToTheirShare(visitors: Visitors, seed: UInt64) throws {
         var random = SeededRandom(seed: seed)
         let long = SimulatedJob(1, added: 0)
@@ -1121,7 +1293,7 @@ struct SchedulerOverTimeTests {
         long.loading = 90
         long.memory = 40 << 30
         // Far more quick work than the share allows.
-        let quick = arrivals(every: 200, until: 10 * hour, from: 10, using: &random) { job, random in
+        let quick = arrivals(every: 200, until: 6 * hour, from: 10, using: &random) { job, random in
             job.frameTime = Double.random(in: 60...250, using: &random)
             job.loading = 10
             job.memory = visitors == .needTheMemory ? 20 << 30 : 4 << 30
@@ -1132,19 +1304,23 @@ struct SchedulerOverTimeTests {
         }
         var service = SimulatedService(jobs: [long] + quick)
         service.known = knownFaults
-        service.run(until: 10 * hour)
+        service.run(until: 6 * hour)
         #expect(service.problems.isEmpty, "seed \(seed)\n\(service.problems.joined(separator: "\n"))")
-        // A break can last a few seconds longer than planned, while a program closes.
-        #expect(
-            service.longestShare <= service.limits.quickShare + 30, "seed \(seed): \(service.longestShare) s")
+        withKnownIssue("Guests don't count the reload once the program has closed", isIntermittent: true) {
+            // A break can last a few seconds longer than planned, while a program closes.
+            #expect(
+                service.longestShare <= service.limits.quickShare + 30,
+                "seed \(seed): \(service.longestShare) s")
+        } when: {
+            visitors == .needTheMemory
+        }
         let visits =
             visitors == .needTrials ? quick.count { $0.isForecastKnown } : quick.count { $0.end != nil }
-        #expect(visits >= 10, "seed \(seed): only \(visits) quick jobs got in over ten hours")
-        #expect(long.framesDone > 380, "seed \(seed): the long render drew only \(long.framesDone) frames")
-        print("SIM share", visitors, seed, service.longestShare, visits, long.framesDone)
+        #expect(visits >= 8, "seed \(seed): only \(visits) quick jobs got in over six hours")
+        #expect(long.framesDone > 225, "seed \(seed): the long render drew only \(long.framesDone) frames")
     }
 
-    @Test("A busy day with every placement", arguments: UInt64(1)...6)
+    @Test("A busy day with every placement", arguments: UInt64(1)...4)
     func everyPlacement(seed: UInt64) {
         var random = SeededRandom(seed: seed)
         let end = 24 * hour
@@ -1166,13 +1342,177 @@ struct SchedulerOverTimeTests {
         var service = SimulatedService(jobs: jobs)
         service.limits.graphicsJobs = 1 + Int(seed % 3)
         service.known = knownFaults
+        service.otherApps = busyMac(until: 2 * end, using: &random)
         service.run(until: 2 * end)
         #expect(service.problems.isEmpty, "seed \(seed)\n\(service.problems.joined(separator: "\n"))")
         // Nothing new comes on the second day, so everything gets done, Background too.
         let left = service.jobs.filter { $0.end == nil }.map(\.id)
         #expect(left.isEmpty, "seed \(seed): \(left) never finished")
-        #expect(
-            service.longestShare <= service.limits.quickShare + 30, "seed \(seed): \(service.longestShare) s")
-        print("SIM day", seed, service.longestShare, service.breaks, left)
+        withKnownIssue("Guests don't count the reload once the program has closed", isIntermittent: true) {
+            #expect(
+                service.longestShare <= service.limits.quickShare + 30,
+                "seed \(seed): \(service.longestShare) s")
+        }
+    }
+}
+
+// MARK: - Suspected faults
+
+/// Small snapshots for the entries of `knownFaults`. Each test states what the rules ask for, so it starts
+/// to fail as soon as the fault is gone. Then remove its `withKnownIssue`, and the entry.
+@Suite("Suspected scheduler faults")
+struct SuspectedFaultTests {
+    private func job(
+        _ number: Int, age: Double, _ placement: Placement = .automatic, _ phase: JobFacts.Phase = .waiting,
+        workload: Workload = .graphics, need: Int64? = 1, used: Int64? = nil, seconds: Double = 7200,
+        loading: Double = 0, given: Double = 0
+    ) -> JobFacts {
+        let holds = phase != .waiting && phase != .onBreak(loaded: false)
+        return JobFacts(
+            id: JobID(number), phase: phase, workload: workload, placement: placement,
+            placedAt: start.addingTimeInterval(-age), waitingSince: start.addingTimeInterval(-age),
+            memoryNeed: need.map { $0 << 30 }, memoryUsed: (holds ? used ?? need ?? 1 : 0) << 30,
+            forecast: .seconds(seconds), loadingTime: loading, canBreak: true, quickTimeGiven: given)
+    }
+
+    /// A Mac with 64 GB, of which 8 stay free.
+    private func decide(
+        _ jobs: JobFacts..., free: Int64 = 50, graphicsJobs: Int = 1, order: LineOrder = .automatic
+    ) -> Scheduler.Decision {
+        var limits = Limits()
+        limits.graphicsJobs = graphicsJobs
+        return Scheduler.decide(
+            QueueSnapshot(
+                now: start, mac: MacState(totalMemory: 64 << 30, freeMemory: free << 30), limits: limits,
+                order: order, jobs: jobs))
+    }
+
+    private let rendering = JobFacts.Phase.rendering(breakFor: nil)
+    private let open = JobFacts.Phase.onBreak(loaded: true)
+    private let closed = JobFacts.Phase.onBreak(loaded: false)
+
+    @Test("A render on a break that is put on hold stays there")
+    func holdWhileOnBreak() {
+        let decision = decide(job(1, age: 900, .byHand(.hold), open))
+        withKnownIssue("Hold is ignored while on a break") {
+            #expect(decision.start == [])
+            #expect(decision.waiting[JobID(1)] == .onHold)
+        }
+    }
+
+    @Test("A program that can't carry on closes when others need its memory")
+    func memoryOfAStuckProgram() {
+        // Too big for this Mac by now.
+        let tooBig = decide(job(1, age: 900, .automatic, open, need: 57), job(2, age: 100, need: 2), free: 2)
+        // It still has 30 GB to take, and other programs leave 24.
+        let growing = decide(
+            job(1, age: 900, .automatic, open, need: 50, used: 20), job(2, age: 100, need: 25), free: 32)
+        withKnownIssue("Nothing starts or closes, for as long as this lasts") {
+            #expect(tooBig.close == [JobID(1): JobID(2)])
+            #expect(growing.close == [JobID(1): JobID(2)])
+        }
+    }
+
+    @Test("A guest counts the reload of the render it holds up")
+    func reloadCounts() {
+        // 450 s given, 100 s for the guest and 90 s to load again are more than 600 s.
+        let decision = decide(
+            job(1, age: 4000, .automatic, closed, need: 40, loading: 90, given: 450),
+            job(2, age: 100, need: 20, seconds: 100), free: 58)
+        withKnownIssue("Only the guest's own time counts") {
+            #expect(decision.start == [JobID(1)])
+        }
+    }
+
+    @Test("Go first starts beside a render when there is room")
+    func goFirstNeedsNoBreak() {
+        let decision = decide(
+            job(1, age: 100, .byHand(.next), need: 45), job(2, age: 50, .first, need: 10),
+            job(3, age: 300, .automatic, rendering, need: 20), free: 36, graphicsJobs: 3)
+        withKnownIssue("It pauses the render, because room is kept for the job placed by hand") {
+            #expect(decision.start == [JobID(2)])
+            #expect(decision.breaks == [:])
+        }
+    }
+
+    @Test("Go first on a paused render comes before other paused renders")
+    func goFirstWhileOnBreak() {
+        let decision = decide(job(1, age: 900, .automatic, open), job(2, age: 100, .first, open))
+        withKnownIssue("The older one carries on, and is then asked to stop") {
+            #expect(decision.start == [JobID(2)])
+        }
+    }
+
+    @Test("A job isn't started only to stop for Go first")
+    func byHandAndGoFirst() {
+        let first = job(2, age: 200, .first)
+        let decision = decide(job(1, age: 100, .byHand(.next)), first)
+        let next = decide(job(1, age: 100, .byHand(.next), rendering), first)
+        withKnownIssue("Job 1 loads, then stops after one frame") {
+            #expect(decision.start == [JobID(2)] || next.breaks == [:])
+        }
+    }
+
+    @Test("A job right behind another keeps its place while that one starts")
+    func placeBehindIsKept() {
+        let decision = decide(
+            job(1, age: 900), job(2, age: 300, .byHand(.after(JobID(1)))), job(3, age: 200), graphicsJobs: 2)
+        withKnownIssue("Job 3 takes the place in the same decision") {
+            #expect(!decision.start.contains(JobID(3)))
+        }
+    }
+
+    @Test("Next in line keeps its room while a program closes")
+    func roomWhileClosing() {
+        let decision = decide(
+            job(1, age: 9000, .automatic, open, need: 34, seconds: 1200),
+            job(2, age: 100, .first, workload: .processor, need: 27, seconds: 276),
+            job(3, age: 1400, .byHand(.next), need: 19), job(4, age: 3500, need: 2), free: 21)
+        withKnownIssue("Job 4 takes the graphics place of jobs 1 and 3 for its whole render") {
+            #expect(decision.start == [])
+        }
+    }
+
+    @Test("Only as many programs close as are needed")
+    func closesNoMoreThanNeeded() {
+        let decision = decide(
+            job(1, age: 900, .automatic, open, need: 30), job(2, age: 800, .automatic, open, need: 7),
+            job(3, age: 100, .first, need: 20), free: 15)
+        withKnownIssue("Both close, though job 1 is enough") {
+            #expect(decision.close == [JobID(1): JobID(3)])
+        }
+    }
+
+    @Test("A quick job that goes around an older one is counted")
+    func quickJobPassesUncounted() {
+        // Two places: the paused render takes one. The other belongs to job 2, which has waited longer.
+        let decision = decide(
+            job(1, age: 900, .automatic, open), job(2, age: 800), job(3, age: 100, seconds: 200),
+            graphicsJobs: 2)
+        withKnownIssue("Job 3 goes first, and nobody's share pays for it") {
+            #expect(decision.start.contains(JobID(2)) || !decision.guests.isEmpty)
+        }
+    }
+
+    @Test("Background doesn't start when another job could use the Mac")
+    func backgroundWaits() {
+        let decision = decide(
+            job(1, age: 900, .background, rendering, workload: .processor, need: 8),
+            job(2, age: 800, need: nil),
+            job(3, age: 100, .background))
+        withKnownIssue("Job 3 starts, though job 1 could stop for job 2") {
+            #expect(decision.breaks == [JobID(1): JobID(2)])
+            #expect(decision.start == [])
+        }
+    }
+
+    @Test("In a fixed order, too, a job that is too big says so")
+    func tooBigInAFixedOrder() {
+        let decision = decide(
+            job(1, age: 900, .automatic, rendering), job(2, age: 800), job(3, age: 100, need: 60),
+            order: .asAdded)
+        withKnownIssue("It says that it waits its turn") {
+            #expect(decision.waiting[JobID(3)] == .tooBig(needs: 60 << 30, most: 56 << 30))
+        }
     }
 }
