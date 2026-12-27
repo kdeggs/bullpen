@@ -1,0 +1,36 @@
+# Working on Bullpen
+
+Instructions for AI agents and people changing this repository. To *use* Bullpen for renders, see `docs/agents.md`.
+
+## Commands
+
+- `make check` runs everything a pull request must pass.
+- `make test` runs the fast tests. They never start a real renderer.
+- `make format` formats Swift code.
+
+The Makefile finds Xcode by itself. Don't run `xcode-select`.
+
+## Safety on the machine you are on
+
+- Someone may be rendering on this Mac. Never stop, pause or signal a process you didn't start.
+- Never start Blender or another renderer from a test that runs by default.
+- Set `BULLPEN_HOME` to a temporary folder when running the service, so you don't touch the person's real queue.
+
+## Layout
+
+- `BullpenCore`: jobs, scheduling and forecasts. Pure code: no files, processes, clocks or randomness. Pass them in.
+- `BullpenProtocol`: messages between the service and its clients. Changes must stay readable by older clients.
+
+## Rules
+
+- Every number shown to a person has a real source. If it can't be read, leave it out. Label estimates.
+- Only the scheduler decides that a job may start.
+- A finished frame is never lost or overwritten without being asked.
+- No project, film, person or machine names in code, tests, docs or images.
+- A feature is complete or it isn't there. No stubs behind visible controls.
+- New behavior comes with a test that fails without it.
+- Record a choice that is hard to reverse in `docs/decisions/`.
+
+## Commits and pull requests
+
+Use [Conventional Commits](https://www.conventionalcommits.org), such as `feat(core): place jobs by hand`. Keep one topic per pull request and say how you tested it.

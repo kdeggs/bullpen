@@ -1,0 +1,30 @@
+# Architecture
+
+One background service owns the queue. Everything else is a client of it.
+
+```mermaid
+flowchart LR
+    app[Mac app] --> socket
+    cli[bullpen command] --> socket
+    script[Scripts and agents] --> cli
+    socket[Private Unix socket] --> service[bullpend]
+    service --> scheduler[Scheduler]
+    service --> db[(SQLite)]
+    service --> programs[Render programs]
+    service --> stats[Mac readings]
+```
+
+- **One decision point.** Only the scheduler grants a start, one at a time, so two clients can't both take the last place.
+- **No private shortcuts.** The app uses the same messages as the command.
+- **Pure core.** `BullpenCore` has no access to files, processes or the clock. The service passes in what it knows and carries out what the core decides, so whole nights of rendering can be tested in milliseconds.
+
+## Modules
+
+| Module | Holds | Status |
+| --- | --- | --- |
+| `BullpenCore` | Jobs, scheduling, forecasts | In progress |
+| `BullpenProtocol` | Messages between service and clients | In progress |
+| `BullpenService` | Database, processes, storage, recovery | Planned |
+| `BullpenPrograms` | Blender, ffmpeg and any command | Planned |
+| `BullpenMac` | Mac readings | Planned |
+| `BullpenFrames` | Reading and checking frames | Planned |

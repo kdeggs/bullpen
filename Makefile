@@ -1,0 +1,32 @@
+# Use Xcode without changing the system-wide developer directory.
+export DEVELOPER_DIR ?= /Applications/Xcode.app/Contents/Developer
+
+# Builds yield to renders: low priority and a few cores. Override with JOBS=8 NICE=.
+JOBS ?= 4
+NICE ?= nice -n 15
+SWIFT_FILES = Package.swift Sources Tests
+
+.PHONY: help build test format lint names check clean
+
+help: ## Show this list
+	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
+
+build: ## Build everything
+	$(NICE) xcrun swift build -j $(JOBS)
+
+test: ## Run the fast tests. Never starts a real renderer
+	$(NICE) xcrun swift test -j $(JOBS)
+
+format: ## Format the Swift code
+	xcrun swift-format format --in-place --recursive $(SWIFT_FILES)
+
+lint: ## Check formatting without changing files
+	xcrun swift-format lint --strict --recursive $(SWIFT_FILES)
+
+names: ## Look for secrets and private names in tracked files
+	./scripts/check-private.sh
+
+check: names lint build test ## Everything a pull request must pass
+
+clean: ## Remove build products
+	rm -rf .build

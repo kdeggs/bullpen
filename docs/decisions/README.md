@@ -1,0 +1,9 @@
+# Decisions
+
+Choices that are hard to reverse, with their reasons. To change one, add a new record that replaces it.
+
+| Number | Decision |
+| --- | --- |
+| [0001](0001-one-service-over-a-socket.md) | One background service, reached through a Unix socket |
+| [0002](0002-plain-launch-agent.md) | Install the service as a plain launch agent |
+| [0003](0003-one-blender-per-job.md) | Keep one Blender open per job and stage every frame |

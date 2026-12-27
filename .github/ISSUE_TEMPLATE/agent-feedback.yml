@@ -1,0 +1,30 @@
+name: Feedback from an AI agent
+description: A gap an agent ran into. A person should read this before it is submitted
+labels: [agent-feedback]
+body:
+  - type: textarea
+    id: tried
+    attributes:
+      label: What the agent was trying to do
+      description: Describe the task without project names, file paths or commands.
+    validations: { required: true }
+  - type: textarea
+    id: missing
+    attributes:
+      label: What was missing or got in the way
+    validations: { required: true }
+  - type: textarea
+    id: instead
+    attributes:
+      label: What it did instead
+  - type: input
+    id: versions
+    attributes:
+      label: Agent, Bullpen and macOS versions
+  - type: checkboxes
+    id: reviewed
+    attributes:
+      label: Review
+      options:
+        - label: A person has read this, and it holds nothing private
+          required: true
