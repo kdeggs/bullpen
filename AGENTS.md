@@ -7,6 +7,7 @@ Instructions for AI agents and people changing this repository. To *use* Bullpen
 - `make check` runs everything a pull request must pass.
 - `make test` runs the fast tests. They never start a real renderer.
 - `make format` formats Swift code.
+- `BULLPEN_NIGHTS=4000 make test` tries far more simulated nights. Run it after changing the scheduler.
 
 The Makefile finds Xcode by itself. Don't run `xcode-select`.
 

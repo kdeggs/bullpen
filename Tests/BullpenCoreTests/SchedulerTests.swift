@@ -10,14 +10,15 @@ private func job(
     _ id: Int, _ phase: JobFacts.Phase = .waiting, _ placement: Placement = .automatic,
     workload: Workload = .graphics, waited: Double = 0, placedAt: Double = 0, front: Double? = nil,
     needs: Int64? = 4, uses: Int64 = 0, _ forecast: Forecast = .seconds(3600), loading: Double = 20,
-    breaks: Bool = true, given: Double = 0, after: Set<JobID> = [], disk: Int64? = nil, inHours: Bool = true
+    breaks: Bool = true, given: Double = 0, guestOf: JobID? = nil, after: Set<JobID> = [], disk: Int64? = nil,
+    inHours: Bool = true
 ) -> JobFacts {
     JobFacts(
         id: JobID(id), phase: phase, workload: workload, placement: placement,
         placedAt: start.addingTimeInterval(placedAt), waitingSince: start.addingTimeInterval(-waited),
         frontSince: front.map { start.addingTimeInterval(-$0) }, memoryNeed: needs.map { $0 * gb },
         memoryUsed: uses * gb, forecast: forecast, loadingTime: loading, canBreak: breaks,
-        quickTimeGiven: given, waitsFor: after, freeDisk: disk, isWithinSetHours: inHours)
+        quickTimeGiven: given, guestOf: guestOf, waitsFor: after, freeDisk: disk, isWithinSetHours: inHours)
 }
 
 private func decide(
@@ -33,7 +34,7 @@ private func decide(
             limits: limits, order: order, jobs: jobs))
 }
 
-private let rendering = JobFacts.Phase.rendering(breakAsked: false)
+private let rendering = JobFacts.Phase.rendering(breakFor: nil)
 
 @Suite("Who may start")
 struct StartTests {
@@ -237,6 +238,188 @@ struct PriorityTests {
             job(1, .waiting, .byHand(.after(JobID(2)))), job(2, .waiting, .byHand(.after(JobID(1)))),
         ])
         #expect(decision.start.count == 1 && Set(decision.line).count == 2)
+    }
+}
+
+/// Each of these once went wrong. They came from an independent review of the first version.
+@Suite("Mistakes that must not come back")
+struct ReviewedMistakeTests {
+    /// What the queue looks like once a render has stopped for its break.
+    private func afterBreak(_ jobs: [JobFacts], free: Int64) -> Scheduler.Decision {
+        decide(
+            jobs.map { job in
+                var job = job
+                if job.phase != .waiting { job.phase = .onBreak(loaded: true) }
+                return job
+            }, free: free)
+    }
+
+    @Test("A break for another kind of job is really used")
+    func breakAcrossWorkloads() {
+        let jobs = [
+            job(1, rendering, workload: .processor, needs: 30, uses: 30),
+            job(2, .waiting, .automatic, needs: 20, .seconds(60)),
+        ]
+        #expect(decide(jobs, free: 18).breaks == [JobID(1): JobID(2)])
+        let next = afterBreak(jobs, free: 18)
+        #expect(next.start.isEmpty && next.close == [JobID(1): JobID(2)])
+        #expect(next.waiting[JobID(1)] == .onBreak(for: JobID(2)))
+    }
+
+    @Test("A job placed behind a background render waits for it")
+    func afterBackground() {
+        let decision = decide([
+            job(1, rendering, .background, uses: 4), job(2, .waiting, .byHand(.after(JobID(1)))),
+        ])
+        #expect(decision.breaks.isEmpty && decision.waiting[JobID(2)] == .turn(after: JobID(1)))
+    }
+
+    @Test("A stream of small jobs can't starve one that must run alone")
+    func unmeasuredFront() {
+        func small(front: Double) -> Scheduler.Decision {
+            decide([
+                job(1, rendering, workload: .processor, uses: 4, breaks: false),
+                job(2, waited: 9000, front: front, needs: nil), job(3, workload: .processor, needs: 2),
+            ])
+        }
+        #expect(small(front: 60).start == [JobID(3)])
+        #expect(small(front: 1800).waiting[JobID(3)] == .roomKeptFor(JobID(2)))
+    }
+
+    @Test("Paused programs close before an unmeasured job starts")
+    func unmeasuredBesidePaused() {
+        let decision = decide(
+            [job(1, .onBreak(loaded: true), needs: 38, uses: 38), job(2, .waiting, .first, needs: nil)],
+            free: 10)
+        #expect(decision.start.isEmpty && decision.close == [JobID(1): JobID(2)])
+        #expect(
+            decide([job(1, .onBreak(loaded: false), needs: 38), job(2, .waiting, .first, needs: nil)]).start
+                == [JobID(2)])
+    }
+
+    @Test("Nobody else takes room that a closing program is freeing")
+    func closingRoom() {
+        let decision = decide(
+            [
+                job(1, .onBreak(loaded: true), needs: 25, uses: 25), job(2, .waiting, .first, needs: 30),
+                job(3, workload: .processor, needs: 12, breaks: false),
+            ], free: 23)
+        #expect(decision.close == [JobID(1): JobID(2)] && decision.start.isEmpty)
+        #expect(decision.waiting[JobID(3)] == .roomKeptFor(JobID(2)))
+    }
+
+    @Test("Nobody else takes room that a coming break is for")
+    func pendingBreakRoom() {
+        let decision = decide(
+            [
+                job(1, .rendering(breakFor: JobID(2)), needs: 20, uses: 20),
+                job(2, .waiting, .first, needs: 38),
+                job(3, workload: .processor, needs: 5),
+            ], free: 28)
+        #expect(decision.breaks == [JobID(1): JobID(2)] && decision.start.isEmpty)
+    }
+
+    @Test("A paused job doesn't close itself, and carrying on takes nothing new")
+    func selfClosing() {
+        let decision = decide([job(1, .onBreak(loaded: true), needs: 36, uses: 36)], free: 7)
+        #expect(decision.close.isEmpty && decision.start == [JobID(1)])
+    }
+
+    @Test("Go first gets its room from paused programs and from several renders")
+    func roomFromSeveral() {
+        let paused = decide(
+            [
+                job(1, .onBreak(loaded: true), .background, needs: 20, uses: 20),
+                job(2, rendering, needs: 10, uses: 10),
+                job(3, .waiting, .first, needs: 25),
+            ], free: 18)
+        #expect(paused.breaks == [JobID(2): JobID(3)])
+        let several = decide(
+            [
+                job(1, rendering, needs: 4, uses: 4),
+                job(2, rendering, workload: .processor, needs: 20, uses: 20),
+                job(3, .waiting, .first, needs: 30),
+            ], free: 24)
+        #expect(several.breaks == [JobID(1): JobID(3), JobID(2): JobID(3)])
+    }
+
+    @Test("Renders that stop for the same job all stay stopped")
+    func stoppingTogether() {
+        let decision = decide(
+            [
+                job(1, .onBreak(loaded: true), needs: 24, uses: 24),
+                job(2, .rendering(breakFor: JobID(3)), workload: .processor, needs: 14, uses: 14),
+                job(3, .waiting, .first, workload: .processor, needs: 28),
+            ], free: 10)
+        #expect(decision.start.isEmpty && decision.breaks == [JobID(2): JobID(3)])
+        #expect(decision.waiting[JobID(1)] == .onBreak(for: JobID(3)))
+    }
+
+    @Test("A render doesn't stop for a job whose room is kept for another")
+    func keptRoomAndBreaks() {
+        let decision = decide(
+            [
+                job(1, rendering, workload: .processor, needs: 20, uses: 20, breaks: false),
+                job(2, rendering, .background, uses: 4), job(3, waited: 9000, front: 9000, needs: 30),
+                job(4, waited: 10, needs: 4),
+            ], free: 24)
+        #expect(decision.breaks.isEmpty)
+    }
+
+    @Test("A break doesn't reset the patience of the job at the front")
+    func patienceDuringBreak() {
+        let decision = decide(
+            [
+                job(1, .onBreak(loaded: true), needs: 10, uses: 10),
+                job(4, rendering, needs: 2, uses: 2, .seconds(60), guestOf: JobID(1)),
+                job(2, workload: .processor, waited: 9000, front: 9000, needs: 38),
+                job(3, workload: .processor, needs: 5),
+            ], free: 36)
+        #expect(decision.front == JobID(2))
+        #expect(decision.waiting[JobID(3)] == .roomKeptFor(JobID(2)))
+    }
+
+    @Test("Only the job that goes in says so")
+    func honestReasons() {
+        let first = decide([
+            job(1, rendering, uses: 4), job(2, .waiting, .first, waited: 9), job(3, .waiting, .first),
+        ])
+        #expect(first.waiting[JobID(2)] == .nextBreak(of: JobID(1)))
+        #expect(first.waiting[JobID(3)] == .turn(after: JobID(2)))
+    }
+
+    @Test("A quick job doesn't interrupt another quick job")
+    func guestsFinish() {
+        let decision = decide([
+            job(1, .onBreak(loaded: true), uses: 4),
+            job(2, rendering, uses: 4, .needsTrial, guestOf: JobID(1)),
+            job(3, .waiting, .automatic, .seconds(60)),
+        ])
+        #expect(decision.breaks.isEmpty)
+    }
+
+    @Test("A paused program that can't carry on gives its memory back")
+    func pausedOutsideHours() {
+        let decision = decide(
+            [job(1, .onBreak(loaded: true), needs: 30, uses: 30, inHours: false), job(2, needs: 20)], free: 18
+        )
+        #expect(decision.close == [JobID(1): JobID(2)])
+    }
+
+    @Test("Behind a job on hold means waiting for it")
+    func afterHold() {
+        let decision = decide([
+            job(1, .waiting, .byHand(.hold)), job(2, .waiting, .byHand(.after(JobID(1)))),
+            job(3, waited: 9000),
+        ])
+        #expect(decision.start == [JobID(3)] && decision.waiting[JobID(2)] == .turn(after: JobID(1)))
+        #expect(decision.line == [3, 1, 2].map(JobID.init))
+    }
+
+    @Test("Low memory is explained")
+    func lowMemory() {
+        #expect(
+            decide([job(1, needs: nil)], free: 5).waiting[JobID(1)] == .lowMemory(free: 5 * gb, keep: 8 * gb))
     }
 }
 
