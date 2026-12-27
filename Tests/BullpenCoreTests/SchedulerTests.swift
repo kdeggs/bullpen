@@ -132,7 +132,7 @@ struct StartTests {
 
 @Suite("Priority and breaks")
 struct PriorityTests {
-    @Test("By hand, then Go first, then Automatic, then Background")
+    @Test("Go first, then next in line, then Automatic, then Background")
     func order() {
         let decision = decide(
             [
@@ -140,7 +140,7 @@ struct PriorityTests {
                 job(4, .waiting, .byHand(.next), placedAt: 1), job(5, .waiting, .byHand(.next), placedAt: 2),
                 job(6, .waiting, .byHand(.after(JobID(2)))), job(7, waited: 100),
             ], outside: 1)
-        #expect(decision.line == [5, 4, 3, 2, 6, 7, 1].map(JobID.init))
+        #expect(decision.line == [3, 5, 4, 2, 6, 7, 1].map(JobID.init))
     }
 
     @Test("A quick job goes in between frames of a long one")
@@ -414,6 +414,24 @@ struct ReviewedMistakeTests {
         ])
         #expect(decision.start == [JobID(3)] && decision.waiting[JobID(2)] == .turn(after: JobID(1)))
         #expect(decision.line == [3, 1, 2].map(JobID.init))
+    }
+
+    @Test("A quick job waits until the render beside it has been measured")
+    func measureFirst() {
+        let quick = job(2, .waiting, .automatic, .seconds(60))
+        #expect(decide([job(1, rendering, needs: nil, uses: 4), quick]).breaks.isEmpty)
+        #expect(decide([job(1, rendering, needs: nil, uses: 4), job(2, .waiting, .first)]).breaks.count == 1)
+    }
+
+    @Test("A render that is still loading is counted at its full size")
+    func stillLoading() {
+        // Once loaded, job 1 has to close for job 2. That and 300 s for the trial are over the share.
+        let decision = decide(
+            [
+                job(1, rendering, needs: 21, uses: 5, given: 283),
+                job(2, .waiting, .automatic, workload: .processor, needs: 21, .needsTrial),
+            ], free: 42)
+        #expect(decision.breaks.isEmpty)
     }
 
     @Test("Low memory is explained")

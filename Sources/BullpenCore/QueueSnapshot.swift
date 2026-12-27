@@ -81,12 +81,13 @@ public struct JobFacts: Hashable, Sendable, Identifiable {
     public var memoryNeed: Int64?
     /// What it holds right now.
     public var memoryUsed: Int64
+    /// For the frames still to draw. Includes loading whenever its program isn't open, also after a trial frame.
     public var forecast: Forecast
     /// Loading time, spent again if its program has to close for a break.
     public var loadingTime: Double
     public var canBreak: Bool
-    /// Seconds this job spent on breaks for quick jobs within the window, by the clock. Two quick jobs that run
-    /// at the same time count once.
+    /// Seconds this job lost to quick jobs within the window, by the clock: the breaks, and loading its program
+    /// again after one. Two quick jobs that run at the same time count once.
     public var quickTimeGiven: Double
     /// The render it went in for, while it runs as a quick guest. Guests aren't interrupted.
     public var guestOf: JobID?

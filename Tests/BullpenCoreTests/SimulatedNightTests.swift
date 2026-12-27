@@ -30,6 +30,7 @@ private struct Night {
         var host: JobID?
         /// The job it stopped for, until that job has started.
         var stoppedFor: JobID?
+        var closedForQuickJob = false
     }
 
     static let gb: Int64 = 1 << 30
@@ -104,9 +105,7 @@ private struct Night {
             work[id]!.facts.phase = .rendering(breakFor: decision.breaks[id])
         }
         for (id, guest) in decision.close {
-            if work[guest]!.facts.placement == .automatic, work[id]!.facts.placement != .background {
-                given[id, default: []].append((now, work[id]!.facts.loadingTime))
-            }
+            work[id]!.closedForQuickJob = work[guest]!.facts.placement == .automatic
             work[id]!.facts.phase = .onBreak(loaded: false)
             work[id]!.facts.memoryUsed = 0
         }
@@ -120,6 +119,8 @@ private struct Night {
             if job.facts.phase == .waiting {
                 for host in work.keys { work[host]!.stoppedFor = nil }
             }
+            if job.closedForQuickJob, !loaded { given[id, default: []].append((now, job.facts.loadingTime)) }
+            job.closedForQuickJob = false
             job.current = job.frameTime + (loaded ? 0 : job.facts.loadingTime)
             job.facts.phase = .rendering(breakFor: nil)
             // Programs grow into their memory while the first frame is drawn.

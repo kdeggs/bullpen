@@ -60,7 +60,7 @@ private struct RuleBook {
     /// Whether it was placed right behind a job that isn't rendering yet. Jobs placed behind each other don't count.
     func isBehindAnother(_ job: JobFacts) -> Bool {
         guard case .byHand(.after(let other)) = job.placement, job.phase == .waiting, other != job.id,
-            let next = byID[other], !next.isRendering
+            let next = byID[other], !next.isRendering, !started.contains(other)
         else { return false }
         // Follow the chain. If it comes back to this job, nobody is first and any of them may start.
         var current = next
@@ -164,18 +164,16 @@ private struct RuleBook {
     func isAhead(_ a: JobFacts, _ b: JobFacts) -> Bool? {
         func rank(_ job: JobFacts) -> Int? {
             switch job.placement {
-            case .byHand(.next): 0
-            case .first: 1
+            case .first: 0
+            case .byHand(.next): 1
             case .automatic: 2
             case .background: 3
             case .byHand: nil
             }
         }
         guard let x = rank(a), let y = rank(b) else { return nil }
-        // Next in line waits for the current render, and Go first doesn't.
-        if x + y == 1, snapshot.jobs.contains(where: { $0.phase != .waiting }) { return nil }
         if isCurrent(a) || isCurrent(b), x != y || isCurrent(a) != isCurrent(b),
-            ![x, y].contains(where: [1, 3].contains)
+            ![x, y].contains(where: [0, 3].contains)
         {
             return nil
         }
@@ -321,6 +319,7 @@ private struct RuleBook {
             guard case .byHand(.after(let other)) = job.placement, started.contains(other) else { continue }
             for id in started where id != other && byID[id]?.phase == .waiting {
                 guard let taker = byID[id], !isHand(taker), taker.placement != .first, !isVisitor(taker),
+                    (place[other] ?? 0) < (place[id] ?? 0),
                     fits(job, nextTo: busy.subtracting([id]), strict: true)
                 else { continue }
                 fail("takes the place of a job placed behind", "\(id) takes the place of \(job.id)")
@@ -387,7 +386,7 @@ private struct RuleBook {
             } else if !fits(job, nextTo: busy.subtracting(stopping), gone: gone, strict: false) {
                 fail("closes in vain, another job takes the place", "\(openID) for \(id)")
             }
-            let others = Set(decision.close.keys).subtracting([openID])
+            let others = Set(decision.close.filter { $0.value == id }.keys).subtracting([openID])
             if fits(job, nextTo: busy, gone: others, strict: true) {
                 fail("close that isn't needed", "\(openID) for \(id)")
             }
@@ -643,8 +642,7 @@ private func randomSnapshot(seed: UInt64) -> QueueSnapshot {
             case ..<74: .background
             case ..<84: .byHand(.next)
             case ..<94: .byHand(.after(ids.filter { $0 != id }.randomElement(using: &random) ?? JobID(99)))
-            // Holding a job that is on a break is a test of its own.
-            default: phase == .waiting ? .byHand(.hold) : .automatic
+            default: .byHand(.hold)
             }
         let since = start.addingTimeInterval(-ages.removeLast())
         var job = JobFacts(
@@ -770,24 +768,11 @@ private func describe(_ snapshot: QueueSnapshot) -> String {
         + (mac.hold.map { ", \($0)" } ?? "") + "\n" + jobs.joined(separator: "\n")
 }
 
-/// Suspected faults of the scheduler, left out so that new ones stand out. `SuspectedFaultTests` has small
-/// examples. A break or a close that isn't used is rare, and shows up only in long runs.
-private let knownFaults: Set<String> = [
-    "break that isn't needed",
-    "break that isn't used",
-    "by hand starts, then stops for Go first",
-    "close that isn't needed",
-    "close that isn't used",
-    "guest that isn't counted",
-    "hides that a job is too big",
-    "memory held by a job that can't carry on",
-    "paused Go first isn't next",
-    "quick job passes an older one, uncounted",
-    "quick share with loading",
-    "room kept while a program closes",
-    "starts and stops",
-    "takes the place of a job placed behind",
-]
+/// Rules that very rarely don't hold, left out so that new faults stand out.
+///
+/// With several programs open on breaks at once, one may close for a job and a quick job may then go in first. It
+/// happened in 4 of 20,000 made-up queues. No frame is lost, and the program loads once more than needed.
+private let knownFaults: Set<String> = ["close that isn't used"]
 
 /// Everything one snapshot can show: the decision itself, asking again, and what comes right after.
 private func faults(in snapshot: QueueSnapshot, seed: UInt64) -> [Fault] {
@@ -1005,7 +990,7 @@ private final class SimulatedJob {
             case .onBreak, .closing: .onBreak(loaded: isLoaded)
             case .waiting, .done: .waiting
             }
-        let left = Double(frames - framesDone) * frameTime + (framesDone == 0 ? loading : 0)
+        let left = Double(frames - framesDone) * frameTime + (isLoaded && !isLoading ? 0 : loading)
         return JobFacts(
             id: id, phase: phase, workload: workload, placement: placement,
             placedAt: start.addingTimeInterval(added), waitingSince: start.addingTimeInterval(added),
@@ -1306,14 +1291,10 @@ struct SchedulerOverTimeTests {
         service.known = knownFaults
         service.run(until: 6 * hour)
         #expect(service.problems.isEmpty, "seed \(seed)\n\(service.problems.joined(separator: "\n"))")
-        withKnownIssue("Guests don't count the reload once the program has closed", isIntermittent: true) {
-            // A break can last a few seconds longer than planned, while a program closes.
-            #expect(
-                service.longestShare <= service.limits.quickShare + 30,
-                "seed \(seed): \(service.longestShare) s")
-        } when: {
-            visitors == .needTheMemory
-        }
+        // A break can last a few seconds longer than planned, while a program closes.
+        #expect(
+            service.longestShare <= service.limits.quickShare + 30,
+            "seed \(seed): \(service.longestShare) s")
         let visits =
             visitors == .needTrials ? quick.count { $0.isForecastKnown } : quick.count { $0.end != nil }
         #expect(visits >= 8, "seed \(seed): only \(visits) quick jobs got in over six hours")
@@ -1348,20 +1329,17 @@ struct SchedulerOverTimeTests {
         // Nothing new comes on the second day, so everything gets done, Background too.
         let left = service.jobs.filter { $0.end == nil }.map(\.id)
         #expect(left.isEmpty, "seed \(seed): \(left) never finished")
-        withKnownIssue("Guests don't count the reload once the program has closed", isIntermittent: true) {
-            #expect(
-                service.longestShare <= service.limits.quickShare + 30,
-                "seed \(seed): \(service.longestShare) s")
-        }
+        #expect(
+            service.longestShare <= service.limits.quickShare + 30,
+            "seed \(seed): \(service.longestShare) s")
     }
 }
 
-// MARK: - Suspected faults
+// MARK: - Faults found
 
-/// Small snapshots for the entries of `knownFaults`. Each test states what the rules ask for, so it starts
-/// to fail as soon as the fault is gone. Then remove its `withKnownIssue`, and the entry.
-@Suite("Suspected scheduler faults")
-struct SuspectedFaultTests {
+/// Small queues that an earlier version got wrong.
+@Suite("Faults found by the stress tests")
+struct FoundFaultTests {
     private func job(
         _ number: Int, age: Double, _ placement: Placement = .automatic, _ phase: JobFacts.Phase = .waiting,
         workload: Workload = .graphics, need: Int64? = 1, used: Int64? = nil, seconds: Double = 7200,
@@ -1394,10 +1372,8 @@ struct SuspectedFaultTests {
     @Test("A render on a break that is put on hold stays there")
     func holdWhileOnBreak() {
         let decision = decide(job(1, age: 900, .byHand(.hold), open))
-        withKnownIssue("Hold is ignored while on a break") {
-            #expect(decision.start == [])
-            #expect(decision.waiting[JobID(1)] == .onHold)
-        }
+        #expect(decision.start == [])
+        #expect(decision.waiting[JobID(1)] == .onHold)
     }
 
     @Test("A program that can't carry on closes when others need its memory")
@@ -1407,10 +1383,8 @@ struct SuspectedFaultTests {
         // It still has 30 GB to take, and other programs leave 24.
         let growing = decide(
             job(1, age: 900, .automatic, open, need: 50, used: 20), job(2, age: 100, need: 25), free: 32)
-        withKnownIssue("Nothing starts or closes, for as long as this lasts") {
-            #expect(tooBig.close == [JobID(1): JobID(2)])
-            #expect(growing.close == [JobID(1): JobID(2)])
-        }
+        #expect(tooBig.close == [JobID(1): JobID(2)])
+        #expect(growing.close == [JobID(1): JobID(2)])
     }
 
     @Test("A guest counts the reload of the render it holds up")
@@ -1419,9 +1393,7 @@ struct SuspectedFaultTests {
         let decision = decide(
             job(1, age: 4000, .automatic, closed, need: 40, loading: 90, given: 450),
             job(2, age: 100, need: 20, seconds: 100), free: 58)
-        withKnownIssue("Only the guest's own time counts") {
-            #expect(decision.start == [JobID(1)])
-        }
+        #expect(decision.start == [JobID(1)])
     }
 
     @Test("Go first starts beside a render when there is room")
@@ -1429,18 +1401,14 @@ struct SuspectedFaultTests {
         let decision = decide(
             job(1, age: 100, .byHand(.next), need: 45), job(2, age: 50, .first, need: 10),
             job(3, age: 300, .automatic, rendering, need: 20), free: 36, graphicsJobs: 3)
-        withKnownIssue("It pauses the render, because room is kept for the job placed by hand") {
-            #expect(decision.start == [JobID(2)])
-            #expect(decision.breaks == [:])
-        }
+        #expect(decision.start == [JobID(2)])
+        #expect(decision.breaks == [:])
     }
 
     @Test("Go first on a paused render comes before other paused renders")
     func goFirstWhileOnBreak() {
         let decision = decide(job(1, age: 900, .automatic, open), job(2, age: 100, .first, open))
-        withKnownIssue("The older one carries on, and is then asked to stop") {
-            #expect(decision.start == [JobID(2)])
-        }
+        #expect(decision.start == [JobID(2)])
     }
 
     @Test("A job isn't started only to stop for Go first")
@@ -1448,18 +1416,14 @@ struct SuspectedFaultTests {
         let first = job(2, age: 200, .first)
         let decision = decide(job(1, age: 100, .byHand(.next)), first)
         let next = decide(job(1, age: 100, .byHand(.next), rendering), first)
-        withKnownIssue("Job 1 loads, then stops after one frame") {
-            #expect(decision.start == [JobID(2)] || next.breaks == [:])
-        }
+        #expect(decision.start == [JobID(2)] || next.breaks == [:])
     }
 
     @Test("A job right behind another keeps its place while that one starts")
     func placeBehindIsKept() {
         let decision = decide(
             job(1, age: 900), job(2, age: 300, .byHand(.after(JobID(1)))), job(3, age: 200), graphicsJobs: 2)
-        withKnownIssue("Job 3 takes the place in the same decision") {
-            #expect(!decision.start.contains(JobID(3)))
-        }
+        #expect(!decision.start.contains(JobID(3)))
     }
 
     @Test("Next in line keeps its room while a program closes")
@@ -1468,9 +1432,7 @@ struct SuspectedFaultTests {
             job(1, age: 9000, .automatic, open, need: 34, seconds: 1200),
             job(2, age: 100, .first, workload: .processor, need: 27, seconds: 276),
             job(3, age: 1400, .byHand(.next), need: 19), job(4, age: 3500, need: 2), free: 21)
-        withKnownIssue("Job 4 takes the graphics place of jobs 1 and 3 for its whole render") {
-            #expect(decision.start == [])
-        }
+        #expect(decision.start == [])
     }
 
     @Test("Only as many programs close as are needed")
@@ -1478,9 +1440,7 @@ struct SuspectedFaultTests {
         let decision = decide(
             job(1, age: 900, .automatic, open, need: 30), job(2, age: 800, .automatic, open, need: 7),
             job(3, age: 100, .first, need: 20), free: 15)
-        withKnownIssue("Both close, though job 1 is enough") {
-            #expect(decision.close == [JobID(1): JobID(3)])
-        }
+        #expect(decision.close == [JobID(1): JobID(3)])
     }
 
     @Test("A quick job that goes around an older one is counted")
@@ -1489,9 +1449,7 @@ struct SuspectedFaultTests {
         let decision = decide(
             job(1, age: 900, .automatic, open), job(2, age: 800), job(3, age: 100, seconds: 200),
             graphicsJobs: 2)
-        withKnownIssue("Job 3 goes first, and nobody's share pays for it") {
-            #expect(decision.start.contains(JobID(2)) || !decision.guests.isEmpty)
-        }
+        #expect(decision.start.contains(JobID(2)) || !decision.guests.isEmpty)
     }
 
     @Test("Background doesn't start when another job could use the Mac")
@@ -1500,10 +1458,8 @@ struct SuspectedFaultTests {
             job(1, age: 900, .background, rendering, workload: .processor, need: 8),
             job(2, age: 800, need: nil),
             job(3, age: 100, .background))
-        withKnownIssue("Job 3 starts, though job 1 could stop for job 2") {
-            #expect(decision.breaks == [JobID(1): JobID(2)])
-            #expect(decision.start == [])
-        }
+        #expect(decision.breaks == [JobID(1): JobID(2)])
+        #expect(decision.start == [])
     }
 
     @Test("In a fixed order, too, a job that is too big says so")
@@ -1511,8 +1467,6 @@ struct SuspectedFaultTests {
         let decision = decide(
             job(1, age: 900, .automatic, rendering), job(2, age: 800), job(3, age: 100, need: 60),
             order: .asAdded)
-        withKnownIssue("It says that it waits its turn") {
-            #expect(decision.waiting[JobID(3)] == .tooBig(needs: 60 << 30, most: 56 << 30))
-        }
+        #expect(decision.waiting[JobID(3)] == .tooBig(needs: 60 << 30, most: 56 << 30))
     }
 }

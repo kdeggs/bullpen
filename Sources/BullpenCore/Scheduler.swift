@@ -31,12 +31,16 @@ public enum Scheduler {
     }
 
     public static func decide(_ snapshot: QueueSnapshot) -> Decision {
-        var round = Round(snapshot)
-        round.grant()
-        if snapshot.order == .automatic {
-            BreakPlanner(snapshot: snapshot, round: round).plan(&round.decision)
+        let round = Round.granted(snapshot)
+        guard snapshot.order == .automatic else { return round.decision }
+        let planner = BreakPlanner(snapshot: snapshot, round: round)
+        // Don't start a job only to stop it again for a better one that a break lets in.
+        if let (other, inTheWay) = planner.startsInTheWay() {
+            let without = Round.granted(snapshot, withholding: inTheWay, for: other)
+            let decision = BreakPlanner(snapshot: snapshot, round: without).planned()
+            if decision.breaks.values.contains(other) { return decision }
         }
-        return round.decision
+        return planner.planned()
     }
 }
 
@@ -66,9 +70,34 @@ private struct Round {
     var memory: Int64
     var graphicsJobs: Int
     var kept: [Kept] = []
+    /// Jobs that may not start in this round, and the better one that a break is planned for.
+    let withheld: Set<JobID>
+    let better: JobID?
+    /// Quick jobs that hold nobody up, so they wait their turn like any other.
+    let plainQuickJobs: Set<JobID>
 
-    init(_ snapshot: QueueSnapshot) {
+    /// Hands out the room there is. A quick job goes ahead of others only if it holds up a paused render. If that
+    /// render can carry on beside it, the round is done again without the privilege.
+    static func granted(
+        _ snapshot: QueueSnapshot, withholding withheld: Set<JobID> = [], for better: JobID? = nil
+    ) -> Round {
+        var plain: Set<JobID> = []
+        while true {
+            var round = Round(snapshot, withheld: withheld, better: better, plainQuickJobs: plain)
+            round.grant()
+            let needless = round.decision.guests.filter { round.decision.start.contains($0.value) }
+            if needless.isEmpty { return round }
+            plain.formUnion(needless.keys)
+        }
+    }
+
+    private init(
+        _ snapshot: QueueSnapshot, withheld: Set<JobID>, better: JobID?, plainQuickJobs: Set<JobID>
+    ) {
         self.snapshot = snapshot
+        self.withheld = withheld
+        self.better = better
+        self.plainQuickJobs = plainQuickJobs
         limits = snapshot.limits
         jobs = Dictionary(snapshot.jobs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         rendering = jobs.values.filter(\.isRendering).sorted { $0.id < $1.id }
@@ -79,7 +108,7 @@ private struct Round {
 
     var isAutomatic: Bool { snapshot.order == .automatic }
 
-    mutating func grant() {
+    private mutating func grant() {
         keepRoomForAskedBreaks()
         let line = makeLine()
         decision.line = line.map(\.id)
@@ -99,20 +128,14 @@ private struct Round {
                     blockedAhead = blockedAhead ?? job.id
                 } else {
                     decision.waiting[job.id] = reason
-                    if !isTooBig(job) {
-                        blockedAhead = blockedAhead ?? job.id
-                        keepRoom(for: job)
-                    }
+                    blockedAhead = blockedAhead ?? job.id
+                    keepRoom(for: job)
                 }
             } else {
                 start(job)
             }
         }
-        // A render that carries on beside a quick job isn't held up by it.
-        for (guest, host) in decision.guests where decision.start.contains(host) {
-            decision.guests[guest] = nil
-            decision.trials.remove(guest)
-        }
+        closeSomethingIfStuck(line)
         namePausedReasons()
     }
 
@@ -131,30 +154,30 @@ private struct Round {
             pick { !$0.isOnBreak && $0.placement == placement }
         }
 
-        let paused = pick { $0.isOnBreak }
+        // Go first is for urgent jobs. It may interrupt any of the others, so it also comes before them.
+        let first = pick { $0.placement == .first }
+        let paused = pick {
+            $0.isOnBreak && ![.first, .background, .byHand(.hold)].contains($0.placement)
+        }
         let next = pick(by: \.placedAt) { !$0.isOnBreak && $0.placement == .byHand(.next) }.reversed()
-        let first = waiting(.first)
         let automatic = waiting(.automatic)
-        let background = waiting(.background)
         var line: [JobFacts]
         /// Where a job goes when the one it was placed behind is already rendering or gone.
         var top: Int
         if isAutomatic {
             let guests = automatic.filter { quickHost(for: $0) != nil }
+            line = first + guests + paused
+            top = line.count
+            line += next + automatic.filter { job in !guests.contains { $0.id == job.id } }
             // A paused background job gives way to everyone, so it goes back to its own place.
-            let current = paused.filter { $0.placement != .background }
-            line = current.isEmpty ? next + first + guests : first + guests + current + next
-            top = current.isEmpty ? 0 : first.count + guests.count + current.count
-            line += automatic.filter { job in !guests.contains { $0.id == job.id } }
-            line += paused.filter { $0.placement == .background } + background
+            line += pick { $0.isOnBreak && $0.placement == .background } + waiting(.background)
         } else {
-            line = paused + next
-            line += (first + automatic + background).sorted {
-                ($0.waitingSince, $0.id) < ($1.waitingSince, $1.id)
-            }
-            top = paused.count
+            line = pick { $0.isOnBreak && $0.placement != .byHand(.hold) }
+            top = line.count
+            line += next
+            line += pick { !$0.isOnBreak && [.first, .automatic, .background].contains($0.placement) }
         }
-        line += waiting(.byHand(.hold))
+        line += pick { $0.placement == .byHand(.hold) }
 
         var behind = pick(by: \.placedAt) { !$0.isOnBreak && $0.target != nil }
         while !behind.isEmpty {
@@ -162,8 +185,10 @@ private struct Round {
             let ready = behind.firstIndex { job in !behind.contains { $0.id == job.target } } ?? 0
             let job = behind.remove(at: ready)
             if let index = line.firstIndex(where: { $0.id == job.target }) {
-                line.insert(job, at: index + 1)
-                if index < top { top += 1 }
+                // Behind an urgent job isn't urgent itself, so the current render still comes first.
+                let place = max(index + 1, top)
+                line.insert(job, at: place)
+                if place == top { top += 1 }
             } else {
                 line.insert(job, at: top)
                 top += 1
@@ -176,7 +201,7 @@ private struct Round {
 
     /// Reasons that have nothing to do with room.
     func standingReason(_ job: JobFacts) -> WaitReason? {
-        if job.placement == .byHand(.hold), !job.isOnBreak { return .onHold }
+        if job.placement == .byHand(.hold) { return .onHold }
         let unfinished = job.waitsFor.filter { jobs[$0] != nil }
         if !unfinished.isEmpty { return .jobs(unfinished.sorted()) }
         if let hold = snapshot.mac.hold { return .mac(hold) }
@@ -184,8 +209,10 @@ private struct Round {
         if let free = job.freeDisk, free < limits.lowestDiskSpace {
             return .disk(free: free, lowest: limits.lowestDiskSpace)
         }
+        if let need = job.memoryNeed, need > mostMemory { return .tooBig(needs: need, most: mostMemory) }
         // Right behind another job means not before it.
-        if !job.isOnBreak, let target = job.target.flatMap({ jobs[$0] }), !target.isRendering, !isInLoop(job)
+        if !job.isOnBreak, let target = job.target.flatMap({ jobs[$0] }), !target.isRendering,
+            !decision.start.contains(target.id), !isInLoop(job)
         {
             return .turn(after: target.id)
         }
@@ -205,15 +232,13 @@ private struct Round {
 
     var mostMemory: Int64 { snapshot.mac.totalMemory - limits.memoryToKeepFree }
 
-    func isTooBig(_ job: JobFacts) -> Bool { (job.memoryNeed ?? 0) > mostMemory }
-
     func roomReason(_ job: JobFacts) -> WaitReason? {
-        if let need = job.memoryNeed, need > mostMemory { return .tooBig(needs: need, most: mostMemory) }
+        if let better, withheld.contains(job.id) { return .roomKeptFor(better) }
         if let unmeasured = rendering.first(where: { $0.memoryNeed == nil }) {
             return .beingMeasured(unmeasured.id)
         }
 
-        let others = kept.filter { $0.id != job.id }
+        let others = keptRoom(besides: job)
         if job.workload == .graphics {
             if graphicsJobs >= limits.graphicsJobs {
                 let running = rendering.first { $0.workload == .graphics }
@@ -268,8 +293,8 @@ private struct Round {
     /// Keeps room for a job that found none.
     ///
     /// The current render, Go first and next in line get it at once, because someone chose them. The first of the
-    /// others gets it after it has waited long enough. Room is only kept while a job of ours is running and can give
-    /// it back. Otherwise something outside Bullpen is in the way, and holding everyone up wouldn't help.
+    /// others gets it after it has waited long enough. Room is only kept while a job of ours is running or closing,
+    /// and can give it back. Otherwise something outside Bullpen is in the way, and holding everyone up wouldn't help.
     mutating func keepRoom(for job: JobFacts) {
         let isChosen = job.isOnBreak || job.placement == .first || job.placement == .byHand(.next)
         if !isChosen {
@@ -280,7 +305,7 @@ private struct Round {
                 return
             }
         }
-        guard !rendering.isEmpty, !kept.contains(where: { $0.id == job.id }) else { return }
+        guard !kept.contains(where: { $0.id == job.id }) else { return }
         // If it only waits for a graphics render to end, that render's memory comes back with it.
         var returning: Int64 = 0
         if job.workload == .graphics, graphicsJobs >= limits.graphicsJobs {
@@ -289,6 +314,12 @@ private struct Round {
                 ?? 0
         }
         keep(job, returning: returning)
+    }
+
+    /// Room kept for others. It only counts while a job of ours can give room back.
+    func keptRoom(besides job: JobFacts) -> [Kept] {
+        guard !rendering.isEmpty || !decision.close.isEmpty else { return [] }
+        return kept.filter { $0.id != job.id }
     }
 
     private mutating func keep(_ job: JobFacts, returning: Int64) {
@@ -325,13 +356,19 @@ private struct Round {
         }
     }
 
+    /// Whether a quick job of this length still fits in the share. If the render's program is closed, or has to be,
+    /// loading it again counts too.
     func hasShare(_ host: JobFacts, for length: Double, closing: Bool = false) -> Bool {
-        host.quickTimeGiven + length + (closing ? host.loadingTime : 0) <= limits.quickShare
+        let reload = closing || host.phase == .onBreak(loaded: false) ? host.loadingTime : 0
+        return host.quickTimeGiven + length + reload <= limits.quickShare
     }
 
     /// The long render on a break that this quick job can go in for.
     func quickHost(for job: JobFacts) -> JobID? {
-        guard let length = quickLength(job), standingReason(job) == nil else { return nil }
+        guard !plainQuickJobs.contains(job.id), let length = quickLength(job), standingReason(job) == nil
+        else {
+            return nil
+        }
         return jobs.values.filter {
             $0.isOnBreak && $0.placement != .background && standingReason($0) == nil
                 && hasShare($0, for: length)
@@ -363,21 +400,42 @@ private struct Round {
         var closing: [JobFacts] = []
         var freed: Int64 = 0
         if isAlone {
-            guard candidates.count == open.count, kept.allSatisfy({ $0.id == job.id }) else { return nil }
+            guard candidates.count == open.count, keptRoom(besides: job).isEmpty else { return nil }
             closing = candidates
         } else {
-            let available = memory - kept.filter { $0.id != job.id }.reduce(0) { $0 + $1.memory }
+            let available = memory - keptRoom(besides: job).reduce(0) { $0 + $1.memory }
             for host in candidates where job.stillToTake > available + freed {
                 freed += host.memoryUsed
                 closing.append(host)
             }
             guard job.stillToTake <= available + freed else { return nil }
+            for host in closing where job.stillToTake <= available + freed - host.memoryUsed {
+                freed -= host.memoryUsed
+                closing.removeAll { $0.id == host.id }
+            }
         }
         guard let host = closing.first else { return nil }
         for other in closing { decision.close[other.id] = job.id }
         kept.removeAll { $0.id == job.id }
         keep(job, returning: freed)
         return host.id
+    }
+
+    /// Nothing runs and nothing can start, because paused programs hold the memory. Then the first job that closing
+    /// some of them would help gets its turn, even if they come before it.
+    private mutating func closeSomethingIfStuck(_ line: [JobFacts]) {
+        guard rendering.isEmpty, decision.close.isEmpty else { return }
+        kept = []
+        for job in line where standingReason(job) == nil {
+            guard let reason = decision.waiting[job.id],
+                let closing = closePaused(for: job, reason, behind: line[...])
+            else { continue }
+            decision.waiting[job.id] = .closing(closing)
+            for id in decision.close.keys where jobs[id].map({ standingReason($0) == nil }) == true {
+                decision.waiting[id] = .onBreak(for: job.id)
+            }
+            return
+        }
     }
 
     private func mayClose(_ host: JobFacts, behind: Set<JobID>, quickLength length: Double?) -> Bool {
@@ -416,7 +474,47 @@ private struct BreakPlanner {
     let snapshot: QueueSnapshot
     let round: Round
 
-    func plan(_ decision: inout Scheduler.Decision) {
+    /// The first job a break could be for, if jobs that start now would be in its way, and those jobs.
+    func startsInTheWay() -> (JobID, Set<JobID>)? {
+        for id in round.decision.line {
+            guard let job = waitingForRoom(id) else { continue }
+            // A quick job goes in between frames, so it never keeps a longer one from starting.
+            let starts = round.decision.start.compactMap { round.jobs[$0] }.filter {
+                (job.placement == .first || $0.placement == .background) && mayInterrupt(job, $0)
+            }
+            if !starts.isEmpty { return (id, Set(starts.map(\.id))) }
+        }
+        return nil
+    }
+
+    /// The job, if it waits for room that a break could make.
+    private func waitingForRoom(_ id: JobID) -> JobFacts? {
+        guard let job = round.jobs[id], let reason = round.decision.waiting[id],
+            round.standingReason(job) == nil
+        else { return nil }
+        switch reason {
+        case .closing: return nil
+        // The room is there, but someone else is next. Only quick jobs may go around that.
+        case .roomKeptFor: return round.quickLength(job) == nil ? nil : job
+        default: return job
+        }
+    }
+
+    func planned() -> Scheduler.Decision {
+        var decision = round.decision
+        if decision.close.isEmpty {
+            plan(&decision)
+        } else {
+            // Programs are closing, so plan once they have. Breaks asked for earlier still stand.
+            for host in round.rendering {
+                guard case .rendering(let id?) = host.phase, decision.waiting[id] != nil else { continue }
+                decision.breaks[host.id] = id
+            }
+        }
+        return decision
+    }
+
+    private func plan(_ decision: inout Scheduler.Decision) {
         // What the queue looks like after this round.
         var ahead = snapshot
         for index in ahead.jobs.indices where decision.start.contains(ahead.jobs[index].id) {
@@ -425,11 +523,7 @@ private struct BreakPlanner {
             ahead.jobs[index].guestOf = decision.guests[id]
         }
         for id in decision.line {
-            guard let job = round.jobs[id], let reason = decision.waiting[id],
-                round.standingReason(job) == nil,
-                !round.isTooBig(job)
-            else { continue }
-            if case .closing = reason { continue }
+            guard let job = waitingForRoom(id) else { continue }
             let hosts = ahead.jobs.filter { host in
                 host.isRendering && host.canBreak && host.guestOf == nil && !decision.start.contains(host.id)
                     && mayInterrupt(job, host)
@@ -459,7 +553,10 @@ private struct BreakPlanner {
         if job.placement == .byHand(.after(host.id)) { return false }
         if job.placement == .first { return host.placement != .first }
         if host.placement == .background { return job.placement != .background }
-        guard host.placement != .first, let length = round.quickLength(job) else { return false }
+        // After its first frame the render's memory is known, and the quick job may well fit beside it.
+        guard host.placement != .first, host.memoryNeed != nil, let length = round.quickLength(job) else {
+            return false
+        }
         if case .seconds(let left) = host.forecast, left <= round.limits.quickJob { return false }
         return round.hasShare(host, for: length)
     }
@@ -482,13 +579,34 @@ private struct BreakPlanner {
     }
 
     /// The queue once these renders have stopped, if the job starts then.
-    private func started(_ job: JobFacts, pausing: [JobID], in ahead: QueueSnapshot) -> QueueSnapshot? {
-        var after = ahead
-        for index in after.jobs.indices {
-            if pausing.contains(after.jobs[index].id) { after.jobs[index].phase = .onBreak(loaded: true) }
+    private func started(_ job: JobFacts, pausing: [JobID], in queue: QueueSnapshot) -> QueueSnapshot? {
+        var after = queue
+        for index in after.jobs.indices where pausing.contains(after.jobs[index].id) {
+            // By the end of its frame it holds everything it needs.
+            let host = after.jobs[index]
+            after.mac.freeMemory -= host.stillToTake
+            after.jobs[index].memoryUsed += host.stillToTake
+            after.jobs[index].phase = .onBreak(loaded: true)
         }
         let settled = Self.settle(after)
         guard settled.decision.start.contains(job.id) else { return nil }
+        let ahead = settled.decision.line.prefix { $0 != job.id }.compactMap { round.jobs[$0] }
+        if round.quickLength(job) == nil,
+            ahead.contains(where: {
+                [.first, .byHand(.next)].contains($0.placement) && round.standingReason($0) == nil
+                    && settled.decision.waiting[$0.id] != nil
+            })
+        {
+            // It would only start because stopping everything also lifts the room kept for a job ahead of it.
+            return nil
+        }
+        if let length = round.quickLength(job) {
+            // Closing the render for a quick job means loading it again, and that has to fit in the share too.
+            for host in settled.snapshot.jobs where pausing.contains(host.id) && host.placement != .background
+            {
+                guard round.hasShare(host, for: length) else { return nil }
+            }
+        }
         // Only the job and the paused renders are carried forward. The rest is decided when the time comes.
         after = settled.snapshot
         for index in after.jobs.indices where after.jobs[index].id == job.id {
@@ -502,8 +620,7 @@ private struct BreakPlanner {
     private static func settle(_ snapshot: QueueSnapshot) -> (
         decision: Scheduler.Decision, snapshot: QueueSnapshot
     ) {
-        var round = Round(snapshot)
-        round.grant()
+        let round = Round.granted(snapshot)
         guard !round.decision.close.isEmpty else { return (round.decision, snapshot) }
         var closed = snapshot
         for index in closed.jobs.indices where round.decision.close[closed.jobs[index].id] != nil {
@@ -514,9 +631,8 @@ private struct BreakPlanner {
         for index in closed.jobs.indices where round.decision.start.contains(closed.jobs[index].id) {
             closed.jobs[index].phase = .rendering(breakFor: nil)
         }
-        var next = Round(closed)
-        next.grant()
-        next.decision.start += round.decision.start
-        return (next.decision, closed)
+        var decision = Round.granted(closed).decision
+        decision.start += round.decision.start
+        return (decision, closed)
     }
 }
