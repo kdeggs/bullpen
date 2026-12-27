@@ -3,10 +3,13 @@ import Testing
 
 @testable import BullpenCore
 
+/// How many nights to try. Set BULLPEN_NIGHTS=4000 after changing the scheduler.
+private let nights = ProcessInfo.processInfo.environment["BULLPEN_NIGHTS"].flatMap(UInt64.init) ?? 250
+
 /// Runs whole nights of random jobs against a pretend Mac, and checks the promises after every step.
 @Suite("Simulated nights")
 struct SimulatedNightTests {
-    @Test("The promises hold on hundreds of random nights", arguments: 0..<300)
+    @Test("The promises hold on random nights", arguments: 0..<nights)
     func night(seed: UInt64) {
         var night = Night(seed: seed)
         night.run()
@@ -25,6 +28,8 @@ private struct Night {
         var current = 0.0
         var isTrial = false
         var host: JobID?
+        /// The job it stopped for, until that job has started.
+        var stoppedFor: JobID?
     }
 
     static let gb: Int64 = 1 << 30
@@ -95,7 +100,9 @@ private struct Night {
         if decision != Scheduler.decide(snapshot) { broken.append("two answers for one moment") }
         check(decision)
 
-        for (id, _) in decision.breaks { work[id]!.facts.phase = .rendering(breakAsked: true) }
+        for id in work.keys where work[id]!.facts.isRendering {
+            work[id]!.facts.phase = .rendering(breakFor: decision.breaks[id])
+        }
         for (id, guest) in decision.close {
             if work[guest]!.facts.placement == .automatic, work[id]!.facts.placement != .background {
                 given[id, default: []].append((now, work[id]!.facts.loadingTime))
@@ -107,9 +114,14 @@ private struct Night {
             var job = work[id]!
             let loaded = job.facts.phase == .onBreak(loaded: true)
             job.host = decision.guests[id]
+            job.facts.guestOf = job.host
             job.isTrial = decision.trials.contains(id)
+            job.stoppedFor = nil
+            if job.facts.phase == .waiting {
+                for host in work.keys { work[host]!.stoppedFor = nil }
+            }
             job.current = job.frameTime + (loaded ? 0 : job.facts.loadingTime)
-            job.facts.phase = .rendering(breakAsked: false)
+            job.facts.phase = .rendering(breakFor: nil)
             // Programs grow into their memory while the first frame is drawn.
             job.facts.memoryUsed = max(job.facts.memoryUsed, job.realNeed / 4)
             work[id] = job
@@ -151,6 +163,16 @@ private struct Night {
                 broken.append("job \(id) has no clear answer")
             }
         }
+        // A break has to be used by someone: the job it was for, or a better one that turned up meanwhile.
+        let usesBreak = started.contains { work[$0]!.facts.phase == .waiting }
+        for job in work.values where !usesBreak {
+            guard let guest = job.stoppedFor, work[guest] != nil else { continue }
+            if started.contains(guest) || work[guest]!.facts.isRendering { continue }
+            if started.contains(job.facts.id) {
+                broken.append("job \(job.facts.id) stopped for \(guest) for nothing")
+            }
+        }
+        if used > total { broken.append("more memory in use than the Mac has") }
         for job in work.values where job.facts.quickTimeGiven > limits.quickShare + 1 {
             broken.append("quick jobs took \(Int(job.facts.quickTimeGiven)) s from job \(job.facts.id)")
         }
@@ -162,10 +184,12 @@ private struct Night {
         var delta = min(30, running.map(\.current).min() ?? 30)
         if let next = arriving.first { delta = min(delta, max(0.001, next.at.timeIntervalSince(now))) }
         now += delta
+        for host in Set(running.compactMap(\.host)) where work[host]?.facts.isOnBreak == true {
+            given[host, default: []].append((now, delta))
+        }
         for var job in running {
             let id = job.facts.id
             job.current -= delta
-            if let host = job.host { given[host, default: []].append((now, delta)) }
             guard job.current <= 0.0005 else {
                 work[id] = job
                 continue
@@ -178,14 +202,18 @@ private struct Night {
                 work[id] = nil
                 continue
             }
-            if job.facts.phase == .rendering(breakAsked: true), job.facts.canBreak {
+            if case .rendering(let guest?) = job.facts.phase {
                 job.facts.phase = .onBreak(loaded: true)
+                job.stoppedFor = guest
                 job.host = nil
+                job.facts.guestOf = nil
             } else if job.isTrial {
                 job.facts.phase = .waiting
+                job.facts.forecast = .seconds(Double(job.frames) * job.frameTime + job.facts.loadingTime)
                 job.facts.memoryUsed = 0
                 job.isTrial = false
                 job.host = nil
+                job.facts.guestOf = nil
             } else {
                 job.current = job.frameTime
             }

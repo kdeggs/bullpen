@@ -10,6 +10,7 @@ xcuserdata/
 # Private working files. Never commit these.
 /design/
 /.claude/launch.json
+/.claude/worktrees/
 /.claude/settings.local.json
 .private-names
 *.local

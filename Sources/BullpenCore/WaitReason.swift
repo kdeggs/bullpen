@@ -12,6 +12,8 @@ public enum WaitReason: Hashable, Sendable {
     case turn(after: JobID)
     case outsideRender
     case memory(needs: Int64, available: Int64)
+    /// Less is free than the owner wants to keep, before this job takes any.
+    case lowMemory(free: Int64, keep: Int64)
     /// Runs alone the first time, so its memory can be measured.
     case mustRunAlone(running: JobID)
     case beingMeasured(JobID)
@@ -20,7 +22,7 @@ public enum WaitReason: Hashable, Sendable {
     case nextBreak(of: JobID)
     case closing(JobID)
     /// This job is on a break for another one.
-    case onBreak(for: JobID?)
+    case onBreak(for: JobID)
 }
 
 extension WaitReason {
@@ -42,13 +44,14 @@ extension WaitReason {
         case .outsideRender: "Waits for a render started outside Bullpen"
         case .memory(let needs, let available):
             "Needs \(Self.memory(needs)) of memory, \(Self.memory(max(0, available))) is available"
+        case .lowMemory(let free, let keep):
+            "The Mac has \(Self.memory(max(0, free))) of memory free, and \(Self.memory(keep)) is kept for you"
         case .mustRunAlone(let id): "Runs alone the first time, after \(name(id))"
         case .beingMeasured(let id): "Waits while the memory use of \(name(id)) is measured"
         case .roomKeptFor(let id): "Waits so \(name(id)) gets enough room"
         case .nextBreak(let id): "Goes in at the next break of \(name(id))"
         case .closing(let id): "Waits for \(name(id)) to close and free its memory"
-        case .onBreak(let id?): "On a break for \(name(id))"
-        case .onBreak(nil): "On a break, carries on when there is room"
+        case .onBreak(let id): "On a break for \(name(id))"
         }
     }
 

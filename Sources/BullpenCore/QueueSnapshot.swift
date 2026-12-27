@@ -62,8 +62,8 @@ public enum MacHold: Hashable, Sendable {
 public struct JobFacts: Hashable, Sendable, Identifiable {
     public enum Phase: Hashable, Sendable {
         case waiting
-        /// `breakAsked` is true once the job has been told to stop after its current frame.
-        case rendering(breakAsked: Bool)
+        /// Drawing a frame. `breakFor` names the job it was asked to stop for after this frame.
+        case rendering(breakFor: JobID?)
         /// Stopped between frames for another job. `loaded` means its program still holds memory.
         case onBreak(loaded: Bool)
     }
@@ -75,7 +75,7 @@ public struct JobFacts: Hashable, Sendable, Identifiable {
     /// When the current placement was chosen. Orders jobs placed by hand.
     public var placedAt: Date
     public var waitingSince: Date
-    /// When this job reached the front of the line and found no room, if it is still there.
+    /// Since when `Decision.front` has named this job without a gap.
     public var frontSince: Date?
     /// The most memory it is known to use. `nil` until it has been measured.
     public var memoryNeed: Int64?
@@ -85,8 +85,11 @@ public struct JobFacts: Hashable, Sendable, Identifiable {
     /// Loading time, spent again if its program has to close for a break.
     public var loadingTime: Double
     public var canBreak: Bool
-    /// Seconds of breaks that quick jobs took from this job within the window.
+    /// Seconds this job spent on breaks for quick jobs within the window, by the clock. Two quick jobs that run
+    /// at the same time count once.
     public var quickTimeGiven: Double
+    /// The render it went in for, while it runs as a quick guest. Guests aren't interrupted.
+    public var guestOf: JobID?
     /// Jobs that must end first.
     public var waitsFor: Set<JobID>
     public var freeDisk: Int64?
@@ -96,7 +99,7 @@ public struct JobFacts: Hashable, Sendable, Identifiable {
         id: JobID, phase: Phase = .waiting, workload: Workload = .graphics, placement: Placement = .automatic,
         placedAt: Date, waitingSince: Date, frontSince: Date? = nil, memoryNeed: Int64? = nil,
         memoryUsed: Int64 = 0, forecast: Forecast = .unknown, loadingTime: Double = 0, canBreak: Bool = false,
-        quickTimeGiven: Double = 0, waitsFor: Set<JobID> = [], freeDisk: Int64? = nil,
+        quickTimeGiven: Double = 0, guestOf: JobID? = nil, waitsFor: Set<JobID> = [], freeDisk: Int64? = nil,
         isWithinSetHours: Bool = true
     ) {
         self.id = id
@@ -112,6 +115,7 @@ public struct JobFacts: Hashable, Sendable, Identifiable {
         self.loadingTime = loadingTime
         self.canBreak = canBreak
         self.quickTimeGiven = quickTimeGiven
+        self.guestOf = guestOf
         self.waitsFor = waitsFor
         self.freeDisk = freeDisk
         self.isWithinSetHours = isWithinSetHours
@@ -119,4 +123,7 @@ public struct JobFacts: Hashable, Sendable, Identifiable {
 
     var isRendering: Bool { if case .rendering = phase { true } else { false } }
     var isOnBreak: Bool { if case .onBreak = phase { true } else { false } }
+    var isLoaded: Bool { phase == .onBreak(loaded: true) }
+    /// What it will still take on top of what it already holds.
+    var stillToTake: Int64 { max(0, (memoryNeed ?? 0) - memoryUsed) }
 }
