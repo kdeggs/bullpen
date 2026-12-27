@@ -19,7 +19,7 @@ When several things render on one Mac, they fight over the graphics chip, crash 
 | Finish | Turns frames and sound into a video | Nothing |
 | Mac stats | Live readings for this Mac | Nothing |
 
-A Mac app and the `bullpen` command are equal ways in. Both talk to one background service through a [documented interface](docs/architecture.md).
+A Mac app and the `bullpen` command are equal ways in. Both talk to one background service through a [documented interface](docs/protocol.md).
 
 ## Build from source
 

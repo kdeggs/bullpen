@@ -15,4 +15,18 @@ public struct ProtocolVersion: Codable, Hashable, Sendable, CustomStringConverti
     public func canTalk(to other: ProtocolVersion) -> Bool { major == other.major }
 
     public var description: String { "\(major).\(minor)" }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let parts = try container.decode(String.self).split(separator: ".").map { Int($0) }
+        guard parts.count == 2, let major = parts[0], let minor = parts[1] else {
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Not a version")
+        }
+        self.init(major: major, minor: minor)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(description)
+    }
 }
