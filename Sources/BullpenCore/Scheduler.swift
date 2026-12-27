@@ -123,16 +123,16 @@ private struct Round {
     /// A job on a break is the current render, so it comes before everything except the jobs breaks are for.
     func makeLine() -> [JobFacts] {
         let idle = jobs.values.filter { !$0.isRendering }
-        func pick(by date: (JobFacts) -> Date = { $0.waitingSince }, _ keep: (JobFacts) -> Bool) -> [JobFacts]
+        func pick(by date: KeyPath<JobFacts, Date> = \.waitingSince, _ keep: (JobFacts) -> Bool) -> [JobFacts]
         {
-            idle.filter(keep).sorted { (date($0), $0.id) < (date($1), $1.id) }
+            idle.filter(keep).sorted { ($0[keyPath: date], $0.id) < ($1[keyPath: date], $1.id) }
         }
         func waiting(_ placement: Placement) -> [JobFacts] {
             pick { !$0.isOnBreak && $0.placement == placement }
         }
 
         let paused = pick { $0.isOnBreak }
-        let next = pick(by: { $0.placedAt }) { !$0.isOnBreak && $0.placement == .byHand(.next) }.reversed()
+        let next = pick(by: \.placedAt) { !$0.isOnBreak && $0.placement == .byHand(.next) }.reversed()
         let first = waiting(.first)
         let automatic = waiting(.automatic)
         let background = waiting(.background)
@@ -156,7 +156,7 @@ private struct Round {
         }
         line += waiting(.byHand(.hold))
 
-        var behind = pick(by: { $0.placedAt }) { !$0.isOnBreak && $0.target != nil }
+        var behind = pick(by: \.placedAt) { !$0.isOnBreak && $0.target != nil }
         while !behind.isEmpty {
             // One whose target is still to be placed waits. In a loop nobody is ready, so the first one goes on top.
             let ready = behind.firstIndex { job in !behind.contains { $0.id == job.target } } ?? 0
