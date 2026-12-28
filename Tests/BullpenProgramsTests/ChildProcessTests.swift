@@ -4,7 +4,7 @@ import Testing
 
 @testable import BullpenPrograms
 
-@Suite("Starting and stopping programs")
+@Suite("Starting and stopping programs", .timeLimit(.minutes(1)))
 struct ChildProcessTests {
     private let folder: URL
 

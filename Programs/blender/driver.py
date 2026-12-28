@@ -91,11 +91,18 @@ class Driver:
             "height": int(render.resolution_y * scale),
             "format": render.image_settings.file_format,
             "fps": render.fps / render.fps_base,
+            "folder": os.path.dirname(self.bpy.path.abspath(render.filepath)),
+            "files": self.files(),
         }
         cycles = getattr(self.scene, "cycles", None)
         if render.engine == "CYCLES" and cycles is not None:
             about["samples"] = cycles.samples
         return about
+
+    def files(self):
+        """The scene and everything it links to, so Bullpen can notice when one of them changes."""
+        linked = self.bpy.utils.blend_paths(absolute=True, packed=False, local=False)
+        return sorted({os.path.normpath(path) for path in [self.bpy.data.filepath, *linked] if path})
 
     def render(self, frame, into):
         render = self.scene.render

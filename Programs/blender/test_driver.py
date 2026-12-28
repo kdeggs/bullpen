@@ -19,7 +19,11 @@ def pretend_blender(render, movie=False, engine="CYCLES"):
     scene = types.SimpleNamespace(
         render=settings, frame_start=1, frame_end=240, frame_step=1, cycles=types.SimpleNamespace(samples=128)
     )
+    linked = ["/projects/one/wood.png", "/projects/one/textures/../wood.png"]
     bpy = types.SimpleNamespace(
+        data=types.SimpleNamespace(filepath="/projects/one/shot.blend"),
+        path=types.SimpleNamespace(abspath=lambda path: path.replace("//", "/projects/one/")),
+        utils=types.SimpleNamespace(blend_paths=lambda **options: linked),
         context=types.SimpleNamespace(scene=scene),
         app=types.SimpleNamespace(version_string="5.2.3", handlers=types.SimpleNamespace(render_stats=[])),
     )
@@ -51,7 +55,8 @@ class DriverTests(unittest.TestCase):
         _, told = self.run_driver(pretend_blender(save_a_frame))
         self.assertEqual(told, [{
             "event": "ready", "blender": "5.2.3", "engine": "CYCLES", "first": 1, "last": 240, "step": 1,
-            "width": 1920, "height": 1080, "format": "PNG", "fps": 24.0, "samples": 128,
+            "width": 1920, "height": 1080, "format": "PNG", "fps": 24.0, "folder": "/projects/one/frames",
+            "files": ["/projects/one/shot.blend", "/projects/one/wood.png"], "samples": 128,
         }])
 
     def test_leaves_out_samples_other_engines_do_not_have(self):
