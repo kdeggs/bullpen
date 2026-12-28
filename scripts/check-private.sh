@@ -23,7 +23,10 @@ scan "something that looks like a secret" -E \
     '(gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|sk-[A-Za-z0-9_-]{24,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----)'
 if [ -s .private-names ]; then
     scan "a private name" -iwF -f .private-names
+    clean="No secrets, home folder paths or private names found."
+else
+    clean="No secrets or home folder paths found. Private names weren't checked, because there is no .private-names file."
 fi
 
-[ "$status" -eq 0 ] && echo "No secrets or private names found."
+[ "$status" -eq 0 ] && echo "$clean"
 exit "$status"
