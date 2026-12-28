@@ -1,3 +1,4 @@
+import BullpenMac
 import BullpenProtocol
 import Darwin
 import Foundation
@@ -21,11 +22,34 @@ enum Caller {
             ? Sender(name: "You", project: project, isPerson: true) : Sender(name: "Script", project: project)
     }
 
-    static func agent(in environment: [String: String]) -> (name: String, session: String?)? {
-        if environment["CLAUDECODE"] == "1" { return ("Claude Code", environment["CLAUDE_CODE_SESSION_ID"]) }
+    /// One agent can start another, and then the variables of both are set. The nearer one runs the command.
+    static func agent(
+        in environment: [String: String], startedBy: () -> String? = nearestAgent
+    ) -> (name: String, session: String?)? {
+        let claude = ("Claude Code", environment["CLAUDE_CODE_SESSION_ID"])
         // Codex doesn't document these. If they go away, `--as Codex` still works.
-        if environment["CODEX_THREAD_ID"] != nil || environment["CODEX_SANDBOX"] != nil {
-            return ("Codex", environment["CODEX_THREAD_ID"])
+        let codex = ("Codex", environment["CODEX_THREAD_ID"])
+        let isCodex = environment["CODEX_THREAD_ID"] != nil || environment["CODEX_SANDBOX"] != nil
+        switch (environment["CLAUDECODE"] == "1", isCodex) {
+        case (true, true): return startedBy() == claude.0 ? claude : codex
+        case (true, false): return claude
+        case (false, true): return codex
+        case (false, false): return nil
+        }
+    }
+
+    /// The agent closest above this command. Nil if a sandbox hides the other programs, as the one of Codex does.
+    static func nearestAgent() -> String? {
+        guard let table = ProcessTable.now() else { return nil }
+        return table.ancestors(of: getpid()).lazy.compactMap { table[$0].flatMap(agent(running:)) }.first
+    }
+
+    static func agent(running program: RunningProcess) -> String? {
+        for path in [program.executable].compactMap(\.self) + (program.arguments ?? []).prefix(2) {
+            let parts = path.split(separator: "/")
+            if parts.last == "codex" { return "Codex" }
+            // The program can also be named after its version, inside a folder of this name.
+            if parts.last == "claude" || path.contains("/claude/versions/") { return "Claude Code" }
         }
         return nil
     }

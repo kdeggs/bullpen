@@ -154,6 +154,25 @@ struct ChangeOfMindTests {
         await finish(next)
     }
 
+    @Test("A pause is in the log once")
+    func pauseIsNotedOnce() async throws {
+        defer { remove() }
+        let shot = slow("shot")
+        let engine = try engine(["shot": shot])
+        let job = try await engine.add(try request("shot"))
+        try await waitUntil("it renders") { await shot.frame.reached == 1 }
+        try await engine.pause(job.id)
+        await shot.frame.open()
+        try await waitUntil("it closes") { await shot.closing.reached == 1 }
+        await shot.closing.open()
+        try await waitUntil("it is gone") {
+            let paused = try #require(try store.job(job.id))
+            return await engine.state(of: paused).state == .paused
+        }
+        #expect(try state(job.id) == .paused)
+        #expect(try store.events(of: job.id).map(\.text) == ["Added by Script", "Started", "Paused"])
+    }
+
     @Test("What a person asks for while the program closes is what happens", arguments: ["cancel", "resume"])
     func whileClosing(_ wish: String) async throws {
         defer { remove() }

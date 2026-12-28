@@ -699,7 +699,10 @@ public actor Engine {
         case .finished: note(.finished, "Completed")
         case .failed: note(.failed, "Failed. \(job.reason ?? "The log of the program may say why")")
         case .needsApproval: note(.needsApproval, "The test frames are ready and need approval")
-        case .paused: note(.paused, job.reason.map { "Paused. \($0)" } ?? "Paused")
+        case .paused:
+            let text = job.reason.map { "Paused. \($0)" } ?? "Paused"
+            // It is noted when the job stops between two frames. After that, its program only closes.
+            if (try? store.events(of: job.id).last?.text) != text { note(.paused, text) }
         // A cancel is noted when somebody asks for it.
         case .cancelled where before == .stopping: note(.cancelled, "Stopped after the frame")
         default: break

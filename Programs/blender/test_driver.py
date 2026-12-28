@@ -21,7 +21,10 @@ def pretend_blender(render, movie=False, engine="CYCLES", nodes=()):
         render=settings, frame_start=1, frame_end=240, frame_step=1, cycles=types.SimpleNamespace(samples=128),
         compositing_node_group=types.SimpleNamespace(name="Compositing", nodes=list(nodes)),
     )
-    linked = ["/projects/one/wood.png", "/projects/one/textures/../wood.png", "/blender/5.2/brushes.blend"]
+    linked = [
+        "/projects/one/wood.png", "/projects/one/textures/../wood.png", "/blender/5.2/brushes.blend",
+        "/projects/one/blendcache_shot",
+    ]
     bpy = types.SimpleNamespace(
         data=types.SimpleNamespace(filepath="/projects/one/shot.blend"),
         path=types.SimpleNamespace(abspath=lambda path: path.replace("//", "/projects/one/")),
