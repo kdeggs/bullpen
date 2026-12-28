@@ -53,7 +53,7 @@ A script that runs inside a job already has that job's number in the variable `B
 
 The turn belongs to the connection that asked for it, and only that one can use the other questions about it, apart from `turn_checkpoint`. When it closes, the turn ends with the script, or at once if none was named.
 
-A script goes on while the service restarts, and keeps its place. Connect again from the same program and send `turn_end` when it has ended. `show` tells you if somebody cancelled it meanwhile.
+A script goes on while the service restarts, and keeps its place. Connect again from the same program, name the script again with `turn_started` before you ask for anything else, and send `turn_end` when it has ended. `show` tells you if somebody cancelled it meanwhile. If the connection breaks while `turn_checkpoint` waits, connect and ask it again before the script goes on, because another job may have the place by then. If you asked for a turn, or for a step inside a job, and the connection broke before the answer, ask for it again.
 
 ### Who is asking
 

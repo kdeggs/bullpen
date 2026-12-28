@@ -188,10 +188,14 @@ public actor Desk {
             }
         case TurnCheckpointAsk.name:
             return try await reply(TurnCheckpointAsk.self) { ask in
-                guard try await run(of: ask.job) != nil else { return .init(mayRun: false) }
                 let table = caller == nil ? nil : ProcessTable.now()
                 let ancestors = Set(caller.flatMap { table?.ancestors(of: $0.pid) } ?? [])
-                return .init(mayRun: try await engine.checkpoint(ask.job, from: ancestors) ?? false)
+                if let mayRun = try await engine.checkpoint(ask.job, from: ancestors) {
+                    return .init(mayRun: mayRun)
+                }
+                // Says why, unless it was cancelled.
+                _ = try await run(of: ask.job)
+                return .init(mayRun: false)
             }
         case TurnCancelledAsk.name:
             return try await reply(TurnCancelledAsk.self) { ask in

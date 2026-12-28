@@ -425,13 +425,31 @@ struct CheckpointCommand: AsyncParsableCommand {
     func run() async throws {
         let name = ProcessInfo.processInfo.environment["BULLPEN_JOB"]
         guard let number = job ?? name.flatMap({ Int($0) }) else { return }
-        do {
-            let answer = try await Service.ask(TurnCheckpointAsk(job: JobID(number)))
-            if !answer.mayRun { throw Ended(.cancelled) }
-        } catch is Client.Unreachable {
-            // A script must not stop because Bullpen isn't there.
-        } catch let problem as Problem where [.notPossibleNow, .noSuchJob].contains(problem.code) {
-            // The same script also runs without a turn.
+        var patience = Patience(isEndless: true)
+        var mayStandStill = false
+        while true {
+            do {
+                let client = try Service.connect()
+                mayStandStill = true
+                patience = Patience(isEndless: true)
+                if try await !client.ask(TurnCheckpointAsk(job: JobID(number))).mayRun {
+                    throw Ended(.cancelled)
+                }
+                return
+            } catch let gone as Client.Unreachable {
+                // A script must not stop because Bullpen isn't there, and it has its place on record. If it has asked
+                // already, another job may have that place now. So it asks again, for as long as Bullpen is installed.
+                guard mayStandStill else { return }
+                do {
+                    try await patience.wait(after: gone, .usual(for: STDERR_FILENO))
+                } catch is Client.Unreachable {
+                    return Out.aside(
+                        "The Bullpen service didn't come back, so this script goes on without it.")
+                }
+            } catch let problem as Problem where [.notPossibleNow, .noSuchJob].contains(problem.code) {
+                // The same script also runs without a turn.
+                return
+            }
         }
     }
 }

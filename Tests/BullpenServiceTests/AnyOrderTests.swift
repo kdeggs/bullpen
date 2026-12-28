@@ -7,7 +7,7 @@ import Testing
 @testable import BullpenService
 
 /// The same numbers every time for the same seed.
-private struct Dice: RandomNumberGenerator {
+struct Dice: RandomNumberGenerator {
     var state: UInt64
 
     mutating func next() -> UInt64 {

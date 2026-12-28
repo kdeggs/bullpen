@@ -295,3 +295,15 @@ struct WatchTests {
         #expect(WatchCommand.files(in: "/no/such/folder") == nil)
     }
 }
+
+@Suite("When the service doesn't answer")
+struct PatienceTests {
+    @Test("A script that may stand still waits for an installed service, however long that takes")
+    func patience() {
+        let standing = Patience(isEndless: true)
+        #expect(standing.most(isInstalled: true, wasThere: true) == .max)
+        #expect(standing.most(isInstalled: false, wasThere: true) == 60)
+        #expect(Patience().most(isInstalled: true, wasThere: true) == 60)
+        #expect(Patience(least: 10).most(isInstalled: false, wasThere: false) == 10)
+    }
+}

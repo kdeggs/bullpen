@@ -26,6 +26,8 @@ struct Steps {
     private(set) var waiting: [JobID: [Waiting]] = [:]
     /// Jobs whose running step stands still at a checkpoint, so it doesn't use the graphics chip.
     private(set) var resting: Set<JobID> = []
+    /// Who an earlier service let start, and may not have heard it.
+    private var unheard: Set<ProcessIdentity> = []
 
     var isEmpty: Bool { running.isEmpty && waiting.isEmpty }
     var programs: Set<ProcessIdentity> { Set(running.values.joined().map(\.program)) }
@@ -63,6 +65,7 @@ struct Steps {
 
     /// Notes which program a running step is.
     mutating func runs(_ step: Running, in job: JobID) {
+        unheard.remove(step.caller)
         if let index = running[job]?.firstIndex(where: {
             $0.caller == step.caller || $0.program == step.program
         }) {
@@ -72,7 +75,16 @@ struct Steps {
         }
     }
 
-    mutating func restore(_ steps: [Running], of job: JobID) { if !steps.isEmpty { running[job] = steps } }
+    mutating func restore(_ steps: [Running], of job: JobID) {
+        if !steps.isEmpty { running[job] = steps }
+        unheard.formUnion(steps.filter { $0.caller == $0.program }.map(\.caller))
+    }
+
+    /// Who asks again never heard that it may run, so nothing runs in that place. Returns the jobs that had it.
+    mutating func askedAgain(_ caller: ProcessIdentity) -> [JobID] {
+        guard unheard.remove(caller) != nil else { return [] }
+        return end { $0.caller == caller && $0.program == caller }
+    }
 
     /// Returns the jobs that had any of them.
     mutating func end(_ gone: (Running) -> Bool) -> [JobID] {
@@ -115,21 +127,25 @@ extension Engine {
     }
 
     /// Whether a job has its place right now, and isn't on a break.
-    func hasPlace(_ id: JobID) -> Bool { active[id]?.mustRender ?? (leftOver[id] != nil) }
+    func hasPlace(_ id: JobID) -> Bool { active[id]?.mustRender ?? (leftOver[id]?.isStandingStill == false) }
 
-    /// Between two frames of a script. Returns whether it may go on.
+    /// Between two frames of a script. Returns whether it may go on, or `nil` if it has no turn.
     ///
     /// - Parameter ancestors: The programs that whoever asks runs in. The script can be a step inside the job.
     public func checkpoint(_ id: JobID, from ancestors: Set<ProcessIdentity> = []) async throws -> Bool? {
-        guard let turn = turnRun(id), let job = try store.job(id) else { return nil }
+        let turn = turnRun(id)
+        guard turn != nil || isTurnFromBefore(id), let job = try store.job(id) else { return nil }
+        // One that is over may still be on record from before a restart.
+        if turn == nil, steps.hasOthers(besides: ancestors, in: id) { await decide() }
         // While another step renders, a break would free nothing.
         if steps.hasOthers(besides: ancestors, in: id) { return job.state != .cancelled }
         if job.findings.offersPauses != true {
-            try store.change(id) { $0.findings.offersPauses = true }
+            _ = try? store.change(id) { $0.findings.offersPauses = true }
             await decide()
         }
-        steps.rest(id, true)
         defer { steps.rest(id, false) }
+        guard let turn else { return try await checkpointFromBefore(id) }
+        steps.rest(id, true)
         return await turn.checkpoint()
     }
 
@@ -143,6 +159,7 @@ extension Engine {
         guard let job = try store.job(id), holder(of: id) != nil else { return .needsOwnTurn }
         if job.state == .cancelled { return .cancelled }
         guard workload == .gpu else { return .mayRun }
+        for id in steps.askedAgain(caller) { record(id) }
         return await withCheckedContinuation { answer in
             steps.wait(
                 .init(key: key, caller: caller, ancestors: ancestors, since: clock(), answer: answer), for: id

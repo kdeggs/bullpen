@@ -57,6 +57,8 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         public var pastSeconds: Double?
         /// A script that offers pauses between its frames. Nobody knows before it does it for the first time.
         public var offersPauses: Bool?
+        /// A script stands still at its checkpoint and waits to hear that it may go on. Until it does, it has no place.
+        public var standsStill: Bool?
         /// Who asked for a turn. After a restart of the service, the same program may still say how its script ends.
         public var caller: ProcessIdentity?
         /// Whether the owner of the Mac chose its place in line, and not an agent.
@@ -64,6 +66,8 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         /// The program that was started last, from before it ran until it was surely gone. After the service restarts, it
         /// may still be running.
         public var program: ProcessIdentity?
+        /// Whether whoever asked for a turn has named the script that runs in it, so it heard that it may start.
+        public var isScriptNamed: Bool?
         /// Graphics steps inside its program that may still run.
         var steps: [Steps.Running]?
         /// One frame was given this many seconds and didn't finish.
@@ -95,6 +99,12 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
     /// Whether the test frames were approved.
     public var isApproved: Bool
     public var findings = Findings()
+
+    /// Whether a script stands still at its checkpoint, and has a turn to go on with.
+    var isStandingStill: Bool {
+        request.isTurn && findings.standsStill == true && findings.program != nil
+            && [.waiting, .rendering, .paused].contains(state)
+    }
 
     /// The state as it looks after the service or the Mac restarted. Nothing renders any more.
     public var afterRestart: JobRecord {

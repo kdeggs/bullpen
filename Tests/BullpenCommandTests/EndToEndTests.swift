@@ -378,6 +378,36 @@ final class EndToEndTests: Sendable {
         #expect(end.state == .failed && end.reason == "The script ended with code 3")
     }
 
+    @Test("A paused script stays at its checkpoint while the service restarts, until it is resumed")
+    func restartAtCheckpoint() async throws {
+        let bullpen = products.appending(path: "bullpen").path
+        let steps = folder.appending(path: "steps")
+        func text() -> String { (try? String(contentsOf: steps, encoding: .utf8)) ?? "" }
+        let script =
+            "for i in 1 2 3 4; do echo $i >> steps; sleep 1; '\(bullpen)' checkpoint || exit 9; done; echo end >> steps"
+        async let turn = self.bullpen("turn", "--cpu", "--", "/bin/sh", "-c", script)
+        for _ in 0..<100 where !text().contains("2") { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(try await self.bullpen("pause", "1").code == 0)
+        for _ in 0..<50
+        where try await self.bullpen("status", "1", "--json").json(JobReport.self).state != .paused {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let before = text()
+        kill(service.processIdentifier, SIGKILL)
+        try await Task.sleep(for: .seconds(2))
+        let next = Process()
+        try start(next)
+        defer { next.terminate() }
+        try await Task.sleep(for: .seconds(4))
+        #expect(text() == before && !before.contains("end"), "\(text())")
+        #expect(try await self.bullpen("status", "1", "--json").json(JobReport.self).state == .paused)
+        #expect(try await self.bullpen("resume", "1").code == 0)
+        #expect(try await turn.code == 0)
+        #expect(text() == "1\n2\n3\n4\nend\n")
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(try await self.bullpen("status", "1", "--json").json(JobReport.self).state == .finished)
+    }
+
     @Test("A script that ends while nobody looks gives its place back, and isn't taken for finished")
     func lostTurn() async throws {
         let turn = Process()
