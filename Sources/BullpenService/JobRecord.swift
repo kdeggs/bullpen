@@ -1,4 +1,5 @@
 import BullpenCore
+import BullpenFrames
 import BullpenMac
 import BullpenPrograms
 import BullpenProtocol
@@ -27,6 +28,8 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         public var allowPauses: Bool
         /// A script that runs in its caller's own terminal and only asked for a turn.
         public var isTurn = false
+        /// Whether frames that are in the output folder already make room for the new ones. The old ones are kept apart.
+        public var replaces = false
         public var note: String?
     }
 
@@ -41,6 +44,17 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         public var folder: String?
         /// Which version of the scene the program loaded last.
         public var version: String?
+        /// When the scene file was saved, as it was when the program loaded it.
+        public var sceneSavedAt: Date?
+        /// Linked files that couldn't be read, so a change in them goes unnoticed.
+        public var uncheckedFiles: [String]?
+        /// What the owner should know about the output folder.
+        public var warnings: [String]?
+        /// The drive the frames go to. Another one with the same name isn't used.
+        public var volume: OutputFolder.Volume?
+        /// From earlier jobs with the same command.
+        public var pastSecondsPerFrame: Double?
+        public var pastSeconds: Double?
         /// The program that was started last, from before it ran until it was surely gone. After the service restarts, it
         /// may still be running.
         public var program: ProcessIdentity?
@@ -53,6 +67,8 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
     /// What a restart must not forget. Whether a program is open right now isn't part of it.
     public enum State: String, Hashable, Sendable, Codable {
         case waiting, rendering, paused
+        /// Ends after the frame that is rendering.
+        case stopping
         case needsApproval = "needs_approval"
         case finished, failed, cancelled
 
@@ -76,6 +92,7 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
     public var afterRestart: JobRecord {
         var record = self
         if record.state == .rendering { record.state = .waiting }
+        if record.state == .stopping { record.state = .cancelled }
         return record
     }
 }
@@ -106,4 +123,22 @@ public struct FrameRecord: Hashable, Sendable {
     /// Why the last try failed.
     public var reason: String?
     public var at: Date
+}
+
+/// One line in the log of a job: something that happened, in one plain sentence.
+public struct JobEvent: Hashable, Sendable {
+    public enum Kind: String, Hashable, Sendable, Codable {
+        case added, started, loaded, frame, retry
+        case setAside = "set_aside"
+        case paused, resumed, blocked
+        case needsApproval = "needs_approval"
+        case approved
+        case finished, failed, cancelled, changed
+    }
+
+    /// Counts up over all jobs.
+    public var number: Int
+    public var at: Date
+    public var kind: Kind
+    public var text: String
 }

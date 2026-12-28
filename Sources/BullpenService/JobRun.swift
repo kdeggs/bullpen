@@ -125,6 +125,8 @@ public actor JobRun {
         if isInterrupted { throw Stop(outcome: .interrupted) }
     }
 
+    private func note(_ kind: JobEvent.Kind, _ text: String) { store.note(kind, text, for: id, at: clock()) }
+
     // MARK: Files
 
     /// Does something with the files in a folder, and gives up when the drive doesn't answer.
@@ -223,15 +225,21 @@ public actor JobRun {
                 isOpen = true
                 // The program has the scene in memory now, so this is the version it renders from here on.
                 let files = facts.files.map { URL(filePath: $0) }
-                var version: String?
-                if let scene = files.first {
-                    version = await self.version(of: scene, and: files)
-                }
-                try goOn()
                 let loading = clock().timeIntervalSince(began)
+                let before = try store.job(id)?.findings.version
+                let version = await version(of: files)
+                try goOn()
+                note(
+                    .loaded, "\(facts.program ?? "The render program") is ready after \(Words.clock(loading))"
+                )
+                if let before, let now = version?.id, now != before {
+                    note(.changed, "The scene has changed since it was loaded last")
+                }
                 let job = try store.change(id) {
                     $0.findings.scene = facts
-                    $0.findings.version = version
+                    $0.findings.version = version?.id
+                    $0.findings.sceneSavedAt = version?.savedAt
+                    $0.findings.uncheckedFiles = version?.unchecked
                     $0.findings.loadingSeconds = loading
                     $0.findings.folder = $0.request.folder ?? facts.folder
                 }
@@ -244,21 +252,34 @@ public actor JobRun {
             } catch let failure as FrameFailure {
                 try goOn()
                 guard attempt < rules.retries else { throw Stop(outcome: .failed(failure.sentence)) }
+                note(.retry, "\(failure.sentence). Retry \(attempt + 1) of \(rules.retries)")
             }
         }
         fatalError("The loop above only ends by returning or throwing")
     }
 
     /// Without an answer in time, nobody can say which version it is. The render still works, so it isn't asked again.
-    private func version(of scene: URL, and files: [URL]) async -> String? {
-        guard canReadScene else { return nil }
+    private func version(of files: [URL]) async -> (id: String?, savedAt: Date?, unchecked: [String])? {
+        guard let scene = files.first else { return nil }
+        guard canReadScene else { return (nil, nil, files.map { $0.path(percentEncoded: false) }) }
         // Apart from the frames, which may go into the same folder.
         let place = "Scene \(scene.standardized.path(percentEncoded: false))"
         let result = await DriveWork.shared.run(in: place, patience: rules.drivePatience, wait: wait) { _ in
-            SceneVersion.of(files: files).id
+            (SceneVersion.of(files: files), Self.savedAt(scene))
         }
         canReadScene = result != nil
-        return try? result?.get()
+        guard let (version, savedAt) = try? result?.get() else {
+            return (nil, nil, files.map { $0.path(percentEncoded: false) })
+        }
+        return (version.id, savedAt, version.unreadable.map(\.path))
+    }
+
+    /// When a file was saved, for noticing that it changed. May wait for a drive.
+    static func savedAt(_ file: URL) -> Date? {
+        var info = stat()
+        guard stat(file.path(percentEncoded: false), &info) == 0 else { return nil }
+        return Date(
+            timeIntervalSince1970: Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1e9)
     }
 
     private static func stop(for failure: ChildProcess.LaunchFailure) -> Stop {
@@ -268,17 +289,35 @@ public actor JobRun {
     /// Makes sure that frames can be saved in the folder, and finishes what a crash interrupted there.
     private func prepare(_ path: String) async throws {
         let folder = Self.folder(path)
-        _ = try await check(folder)
+        let expected = try store.job(id)?.findings
+        let found = try await check(folder, on: expected?.folder == path ? expected?.volume : nil)
+        let warnings = Self.warnings(about: found)
+        try store.change(id) {
+            $0.findings.folder = path
+            $0.findings.volume = found.volume
+            $0.findings.warnings = warnings.isEmpty ? nil : warnings
+        }
         try await pickUp(FramePlacer(output: folder))
     }
 
     /// macOS may be asking someone whether Bullpen can open the folder. That can take all night, so this gives up.
-    private func check(_ folder: URL) async throws -> OutputFolder {
-        switch await FolderChecks.shared.check(folder, patience: rules.folderPatience) {
+    private func check(_ folder: URL, on volume: OutputFolder.Volume? = nil) async throws -> OutputFolder {
+        switch await FolderChecks.shared.check(folder, on: volume, patience: rules.folderPatience) {
         case nil: throw Self.noAccess(folder.path(percentEncoded: false))
         case .failure(let problem): throw Stop(outcome: .blocked(problem.description))
         case .success(let found): return found
         }
+    }
+
+    static func warnings(about folder: OutputFolder) -> [String] {
+        var warnings: [String] = []
+        if folder.isTemporary {
+            warnings.append("The output folder is temporary. macOS may delete the frames")
+        }
+        if let service = folder.syncedBy {
+            warnings.append("\(service) syncs the output folder. That can slow down the render")
+        }
+        return warnings
     }
 
     private static func noAccess(_ folder: String) -> Stop {
@@ -438,6 +477,14 @@ public actor JobRun {
             } catch let failure as FrameFailure {
                 if case .failed = failure {} else { isOpen = false }
                 reason = failure.sentence
+                if !isInterrupted {
+                    let next =
+                        attempt <= rules.retries
+                        ? "Retry \(attempt) of \(rules.retries)" : "No retries are left, so it is set aside"
+                    note(
+                        attempt <= rules.retries ? .retry : .setAside,
+                        "Frame \(frame) failed: \(failure.sentence). \(next)")
+                }
             } catch let failure as ChildProcess.LaunchFailure {
                 throw Self.stop(for: failure)
             } catch let problem as PlacementProblem {
@@ -505,9 +552,13 @@ public actor JobRun {
         }
         do {
             let (expected, now) = (size, clock())
+            let replaces = job.request.replaces
             let checks = try await onDrive(placer.output) {
-                try placer.place(name, size: expected, now: now).checks
+                try placer.place(name, replacing: replaces, size: expected, now: now).checks
             }
+            let bytes = checks.values.reduce(0) { $0 + $1.byteCount }
+            let time = record.seconds.map { " in \(Words.clock($0))" } ?? ""
+            defer { note(.frame, "Frame \(record.frame) finished\(time), \(Words.disk(bytes))") }
             record.isChecked = !checks.values.contains { $0.proof == .none }
         } catch let problem as PlacementProblem {
             switch problem {
@@ -515,7 +566,11 @@ public actor JobRun {
                 try store.forget([frame.frame], of: id)
                 throw FrameFailure.failed(problem.description)
             // Something that isn't ours. It stays, and the job waits until someone decides.
-            case .exists, .inTheWay: throw Stop(outcome: .inTheWay(problem.description))
+            case .exists:
+                throw Stop(
+                    outcome: .inTheWay(
+                        "\(problem.description). To replace what is there:  bullpen resume \(id) --replace"))
+            case .inTheWay: throw Stop(outcome: .inTheWay(problem.description))
             case .interrupted, .unknownRecord, .system: throw problem
             }
         }
@@ -543,7 +598,7 @@ private final class FolderChecks: Sendable {
     private let asking = Mutex<[URL: [UUID: CheckedContinuation<Answer?, Never>]]>([:])
 
     /// `nil` when the time is up.
-    func check(_ folder: URL, patience: Duration) async -> Answer? {
+    func check(_ folder: URL, on volume: OutputFolder.Volume? = nil, patience: Duration) async -> Answer? {
         let ticket = UUID()
         return await withCheckedContinuation { continuation in
             let isFirst = asking.withLock {
@@ -553,7 +608,9 @@ private final class FolderChecks: Sendable {
             }
             if isFirst {
                 Thread.detachNewThread { [self] in
-                    let answer = Result { () throws(FolderProblem) in try OutputFolder.check(folder) }
+                    let answer = Result { () throws(FolderProblem) in
+                        try OutputFolder.check(folder, on: volume)
+                    }
                     let waiting = asking.withLock { $0.removeValue(forKey: folder) } ?? [:]
                     for one in waiting.values { one.resume(returning: answer) }
                 }

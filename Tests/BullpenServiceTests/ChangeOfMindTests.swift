@@ -75,7 +75,7 @@ struct ChangeOfMindTests {
         _ name: String, _ change: (inout JobRecord.Request) -> Void = { _ in }
     ) throws -> JobRecord.Request {
         var request = JobRecord.Request(
-            name: name, command: ["blender"], directory: "/", environment: [:],
+            name: name, command: ["blender", "-b", "shot.blend", "-a"], directory: "/", environment: [:],
             sender: Sender(name: "Script"),
             frames: try FrameSet(parsing: "1-3"), workload: .gpu, memoryBytes: 1 << 30,
             expectedSeconds: 7200, waitsFor: [], allowPauses: true)
@@ -621,7 +621,7 @@ struct ChangeOfMindTests {
         mac.state.withLock { $0.freeDisk = 1_000_000_000 }
         await shot.frame.open()
         try await waitUntil("it stands still") {
-            await engine.state(of: try #require(try store.job(job.id))).state == .pausedForJob
+            await engine.state(of: try #require(try store.job(job.id))).state == .paused
         }
         await engine.decide()
         #expect(await shot.runs == 1)
@@ -826,9 +826,9 @@ struct ChangeOfMindTests {
         let unknown = slow("unknown")
         await unknown.closing.open()
         let engine = try engine(["long": long, "unknown": unknown])
-        var limits = Limits()
-        limits.quickJob = 0.2
-        await engine.set(limits, order: .automatic)
+        var settings = Settings()
+        settings.limits.quickJob = 0.2
+        await engine.set(settings)
         _ = try await engine.add(try request("long"))
         try await waitUntil("it renders") { await long.frame.reached == 1 }
         let job = try await engine.add(try request("unknown") { $0.expectedSeconds = nil })

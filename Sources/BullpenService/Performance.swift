@@ -60,6 +60,7 @@ public actor TurnRun: Performance {
     private var callers: [CheckedContinuation<Bool, Never>] = []
     private var running: CheckedContinuation<JobRun.Outcome, Never>?
     private var closing: [CheckedContinuation<Void, Never>] = []
+    private var cancelWatchers: [CheckedContinuation<Void, Never>] = []
     private var shouldPause: (@Sendable () async -> Bool)?
 
     public init() {}
@@ -92,6 +93,14 @@ public actor TurnRun: Performance {
         return await withCheckedContinuation { callers.append($0) }
     }
 
+    /// Returns once somebody cancelled the turn, or it ended. The caller stops its script then.
+    public func cancelled() async -> Bool {
+        if case .ended = phase { return isCancelled }
+        if isCancelled { return true }
+        await withCheckedContinuation { cancelWatchers.append($0) }
+        return isCancelled
+    }
+
     /// Between two frames: gives the place away if someone needs it, and waits to get it back. Returns whether the script
     /// may go on.
     public func checkpoint() async -> Bool {
@@ -110,14 +119,17 @@ public actor TurnRun: Performance {
         phase = .ended(outcome)
         finish(outcome)
         answer(false)
-        for one in closing { one.resume() }
+        for one in closing + cancelWatchers { one.resume() }
         closing = []
+        cancelWatchers = []
     }
 
     /// Its place is only free once the script has really stopped, and only its caller knows that.
     public func interrupt() {
         isCancelled = true
         answer(false)
+        for one in cancelWatchers { one.resume() }
+        cancelWatchers = []
     }
 
     /// A script that is paused at a checkpoint stands still by itself. One that was cancelled there still has to end.

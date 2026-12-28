@@ -9,7 +9,12 @@ public struct MacReading: Sendable {
     public var freeMemory: Int64
     /// Renders that Bullpen didn't start and that use the GPU, by name.
     public var outsideGPUJobs: [String]
+    /// Anything that keeps every job from starting right now, apart from what the settings say.
     public var hold: MacHold?
+    /// `nil` on a Mac without a battery.
+    public var power: PowerState?
+    /// How long nobody has touched the Mac, if macOS says.
+    public var idleSeconds: Double?
     /// The memory of each program that was asked about, with everything it started.
     public var memory: [ProcessIdentity: Int64]
     /// Programs from before a restart that are still running.
@@ -17,7 +22,8 @@ public struct MacReading: Sendable {
 
     public init(
         totalMemory: Int64, freeMemory: Int64, outsideGPUJobs: [String] = [], hold: MacHold? = nil,
-        memory: [ProcessIdentity: Int64] = [:], stillRunning: Set<ProcessIdentity> = []
+        memory: [ProcessIdentity: Int64] = [:], stillRunning: Set<ProcessIdentity> = [],
+        power: PowerState? = nil, idleSeconds: Double? = nil
     ) {
         self.totalMemory = totalMemory
         self.freeMemory = freeMemory
@@ -25,6 +31,8 @@ public struct MacReading: Sendable {
         self.hold = hold
         self.memory = memory
         self.stillRunning = stillRunning
+        self.power = power
+        self.idleSeconds = idleSeconds
     }
 }
 
@@ -42,23 +50,29 @@ public protocol MacReader: Sendable {
 /// Reads the Mac this runs on. It only looks.
 public struct ThisMac: MacReader {
     private let drives = FreeSpace()
+    private let gpu = GPUHistory()
 
     public init() {}
 
     public func read(ours: Set<ProcessIdentity>, leftOver: Set<ProcessIdentity>) async -> MacReading? {
         guard let memory = FreeMemory.now(), let processes = ProcessTable.now() else { return nil }
-        return Self.reading(
-            of: processes, memory: (memory.total, memory.free), ours: ours, leftOver: leftOver)
+        var reading = Self.reading(
+            of: processes, memory: (memory.total, memory.free), ours: ours, leftOver: leftOver,
+            heavyOnGPU: gpu.heavy())
+        reading.power = PowerState.now()
+        reading.idleSeconds = IdleTime.now()
+        return reading
     }
 
     static func reading(
         of processes: ProcessTable, memory: (total: Int64, free: Int64), ours: Set<ProcessIdentity>,
-        leftOver: Set<ProcessIdentity>
+        leftOver: Set<ProcessIdentity>, heavyOnGPU: Set<Int32> = []
     ) -> MacReading {
         let running = ours.filter(processes.isRunning)
         let stillRunning = leftOver.filter(processes.isRunning)
         // A program that outlived the service is Bullpen's own, so it isn't counted a second time as someone else's.
-        let outside = OutsideRenders.find(in: processes, ours: running.union(stillRunning).map(\.pid))
+        let outside = OutsideRenders.find(
+            in: processes, ours: running.union(stillRunning).map(\.pid), heavyOnGPU: heavyOnGPU)
         var reading = MacReading(
             totalMemory: memory.total, freeMemory: memory.free,
             outsideGPUJobs: outside.filter(\.isGPUJob).map(\.name), stillRunning: stillRunning)
@@ -67,6 +81,24 @@ public struct ThisMac: MacReader {
     }
 
     public func freeSpace(at folder: String) -> Int64? { drives.now(at: folder) }
+}
+
+/// Remembers how busy each program kept the GPU for the last minute or so.
+private final class GPUHistory: Sendable {
+    private let readings = Mutex<[(at: ContinuousClock.Instant, use: GPUUse)]>([])
+
+    /// Programs that have used most of the GPU for a minute.
+    func heavy() -> Set<Int32> {
+        readings.withLock { readings in
+            let now = ContinuousClock.now
+            // Shorter stretches come out uneven.
+            if readings.last.map({ now - $0.at >= .seconds(10) }) ?? true, let use = GPUUse.now() {
+                readings.append((now, use))
+                readings.removeAll { now - $0.at > .seconds(100) }
+            }
+            return GPUUse.heavy(in: readings.map(\.use))
+        }
+    }
 }
 
 /// Remembers how much space each drive has, and looks again in the background. A network drive may take forever to

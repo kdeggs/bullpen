@@ -2,8 +2,6 @@
 
 Most scripts should run the `bullpen` command with `--json`. This page is for programs that connect to the service directly.
 
-> The service isn't built yet. The message formats below are fixed by tests, and the list of questions is still growing.
-
 ## Connection
 
 The service listens on a Unix socket that only your user account can open: `~/Library/Application Support/Bullpen/bullpend.sock`. Set `BULLPEN_HOME` to use another folder. Each message is one line of JSON, up to 4 MB.
@@ -29,10 +27,32 @@ Check `code` in programs and show `message` to people. If the service couldn't r
 
 | Question | What it does |
 | --- | --- |
+| `about` | Which version of the service this is |
 | `status` | The whole queue: rendering, in line and lately ended |
-| `show` | One job |
+| `show` | One job, with all its `details` |
+| `log` | What happened to a job, line by line. `after` leaves out the lines you have |
 | `add` | Put a job in the queue |
-| `control` | Pause, resume, cancel, approve, or stop a job after its current frame |
+| `control` | Pause, resume, cancel, approve, or stop a job after its current frame. `resume_replacing` also lets files that are in the way make room |
+| `priority` | Give a job another place in line: `automatic`, `first`, `background`, `next`, `after:12` or `hold` |
+| `note` | Change the note a job carries |
+| `settings` | List the settings, or change one with `name` and `value` |
+| `mac` | How this Mac is doing |
+
+### A turn for your own script
+
+Your program runs the script itself, and Bullpen only says when:
+
+1. `turn` puts it in line and answers with the job.
+2. `turn_wait` answers once there is room. With `"may_run": false` the job was cancelled, and the script must not run.
+3. Run the script. `turn_cancelled` answers if somebody cancels it meanwhile, so that you can stop it.
+4. `turn_checkpoint`, between two frames, gives the place away if another job needs it and answers when it is back. Any program may ask this, also over another connection.
+5. `turn_end` says how it ended, with `exit_code`.
+
+The turn belongs to the connection that asked for it. When that closes, the turn ends too.
+
+### Who is asking
+
+`add`, `control`, `priority`, `note` and `turn` carry a `sender`: a `name`, and the `project` folder if there is one. The same name in the same project counts as the same sender. `"is_person": true` stands for the owner of the Mac, who may change every job. This prevents mistakes between agents of one person. It isn't a security barrier.
 
 ## Rules
 

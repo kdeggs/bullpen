@@ -1,0 +1,285 @@
+import BullpenCore
+import BullpenFrames
+import BullpenMac
+import BullpenPrograms
+import BullpenProtocol
+import Foundation
+import Testing
+
+@testable import BullpenService
+
+/// What the owner's settings, the drive and earlier jobs do to a job.
+@Suite("Sharing the Mac", .timeLimit(.minutes(1)))
+struct SharingTests {
+    private let home: URL
+    private let output: URL
+    private let store: Store
+    private let mac = PretendMac()
+    private let counter = Counter()
+    private let made = Shared([String: PretendJob]())
+
+    init() throws {
+        home = FileManager.default.temporaryDirectory.appending(path: "bullpen-\(UUID().uuidString)")
+        output = home.appending(path: "frames")
+        store = try Store(folder: home.appending(path: "service"))
+    }
+    private func remove() { try? FileManager.default.removeItem(at: home) }
+
+    private func request(_ name: String, _ change: (inout JobRecord.Request) -> Void = { _ in })
+        -> JobRecord.Request
+    {
+        var request = JobRecord.Request(
+            name: name, command: ["blender", "-b", "\(name).blend", "-a"], directory: "/", environment: [:],
+            sender: Sender(name: "Script"), folder: output.path, frames: FrameSet([1, 2, 3]), workload: .gpu,
+            memoryBytes: 1 << 30, expectedSeconds: 7200, waitsFor: [], allowPauses: true)
+        change(&request)
+        return request
+    }
+    private func engine(_ settings: Settings = Settings(), clock: @escaping @Sendable () -> Date = { Date() })
+        throws
+        -> Engine
+    {
+        try Engine(store: store, mac: mac, settings: settings, clock: clock) { [counter, made] job in
+            let one = PretendJob(job.request.name, frames: 3, isHeld: true, counter: counter)
+            made.withLock { $0[job.request.name] = one }
+            return one
+        }
+    }
+    private func running(_ name: String) async throws -> PretendJob {
+        try await waitUntil("\(name) runs") { made.withLock { $0[name] } != nil }
+        let job = made.withLock { $0[name]! }
+        await job.frameBegins()
+        return job
+    }
+    private func state(_ id: JobID, _ engine: Engine) async throws -> (JobReport.State, String?) {
+        await engine.state(of: try #require(try store.job(id)))
+    }
+
+    @Test("Stop ends a job after its frame, and resume takes it up again")
+    func stop() async throws {
+        defer { remove() }
+        let engine = try engine()
+        let job = try await engine.add(request("shot"))
+        let shot = try await running("shot")
+        try await engine.stop(job.id)
+        #expect(try await state(job.id, engine) == (.rendering, "Stopping after this frame"))
+        await shot.finishFrame()
+        try await waitUntil("it stopped") { try store.job(job.id)?.state == .cancelled }
+        #expect(try store.job(job.id)?.endedAt != nil)
+        #expect(try store.events(of: job.id).last?.text == "Stopped after the frame")
+        made.withLock { $0 = [:] }
+        try await engine.resume(job.id)
+        _ = try await running("shot")
+        // The service may go away before the frame ends. The wish stays.
+        try store.change(job.id) { $0.state = .stopping }
+        #expect(try store.job(job.id)?.afterRestart.state == .cancelled)
+        try await engine.cancel(job.id)
+        // Without a program there is no frame to wait for.
+        mac.state.withLock { $0.hold = .queuePaused }
+        let waiting = try await engine.add(request("waiting"))
+        try await engine.stop(waiting.id)
+        #expect(try store.job(waiting.id)?.state == .cancelled)
+    }
+
+    @Test("A low battery pauses a render between two frames, and it goes on with power")
+    func battery() async throws {
+        defer { remove() }
+        let engine = try engine()
+        let job = try await engine.add(request("shot"))
+        let shot = try await running("shot")
+        mac.state.withLock { $0.power = PowerState(isOnBattery: true, percent: 15) }
+        await engine.decide()
+        await shot.finishFrame()
+        try await waitUntil("it pauses") { try await state(job.id, engine).0 == .paused }
+        await engine.decide()
+        #expect(try await state(job.id, engine) == (.paused, "Waiting for power. The battery is at 15%"))
+        mac.state.withLock { $0.power = PowerState(isOnBattery: false, percent: 15) }
+        await engine.decide()
+        await shot.frameBegins()
+        #expect(try await state(job.id, engine).0 == .rendering)
+        try await engine.cancel(job.id)
+    }
+
+    @Test("While somebody uses the Mac, one job runs at a time, whatever it uses")
+    func oneAtATime() async throws {
+        defer { remove() }
+        mac.state.withLock { $0.idle = 10 }
+        let engine = try engine()
+        let render = try await engine.add(request("render"))
+        _ = try await running("render")
+        let export = try await engine.add(request("export") { $0.workload = .cpu })
+        try await settle()
+        #expect(try await state(export.id, engine) == (.waiting, "Queued behind render"))
+        mac.state.withLock { $0.idle = 1000 }
+        await engine.decide()
+        _ = try await running("export")
+        #expect(counter.most == 2)
+        for id in [render.id, export.id] { try await engine.cancel(id) }
+    }
+
+    @Test("Long renders keep to their hours, and short ones don't have to")
+    func hours() async throws {
+        defer { remove() }
+        var settings = Settings()
+        settings.hours = .init(start: 22 * 60, end: 7 * 60)
+        let evening = Calendar.current.date(
+            from: DateComponents(year: 2027, month: 1, day: 4, hour: 21, minute: 0))!
+        let time = Shared(evening)
+        let engine = try engine(settings, clock: { time.withLock { $0 } })
+        let long = try await engine.add(request("long"))
+        #expect(try await state(long.id, engine) == (.waiting, "Waiting for its set hours"))
+        let short = try await engine.add(request("short") { $0.expectedSeconds = 600 })
+        _ = try await running("short")
+        try await engine.cancel(short.id)
+        time.withLock { $0 += 2 * 3600 }
+        await engine.decide()
+        let job = try await running("long")
+        time.withLock { $0 += 9 * 3600 }
+        await job.finishFrame()
+        try await waitUntil("it pauses in the morning") { try await state(long.id, engine).0 == .paused }
+        try await engine.cancel(long.id)
+    }
+
+    @Test("The last job with the same command says what this one needs")
+    func past() async throws {
+        defer { remove() }
+        let old = try store.add(request("shot"), at: Date())
+        try store.change(old.id) {
+            $0.state = .finished
+            $0.startedAt = Date()
+            $0.findings.memoryBytes = 20 << 30
+        }
+        for frame in 1...3 {
+            try store.record(
+                FrameRecord(
+                    job: old.id, frame: frame, state: .done, files: [], seconds: 60, attempts: 1, at: Date()))
+        }
+        mac.state.withLock { $0.hold = .queuePaused }
+        let engine = try engine()
+        let again = try await engine.add(request("shot") { $0.expectedSeconds = nil })
+        #expect(again.findings.memoryBytes == 20 << 30)
+        let report = try await engine.report(again) { _ in "" }
+        #expect(report.timeLeft == TimeLeft(leastSeconds: 153, mostSeconds: 207, basedOn: .pastRender))
+        let other = try await engine.add(request("other") { $0.expectedSeconds = nil })
+        #expect(try await engine.report(other) { _ in "" }.timeLeft == nil, "nothing to go by")
+    }
+
+    @Test("Time left waits for three frames, and is a range around what is left")
+    func timeLeft() async throws {
+        defer { remove() }
+        mac.state.withLock { $0.hold = .queuePaused }
+        let engine = try engine()
+        let job = try await engine.add(
+            request("shot") {
+                $0.frames = try? FrameSet(parsing: "1-103")
+                $0.expectedSeconds = nil
+            })
+        for (frame, seconds) in [(1, 70.0), (2, 72), (3, 74)] {
+            #expect(try await engine.report(job) { _ in "" }.timeLeft == nil)
+            try store.record(
+                FrameRecord(
+                    job: job.id, frame: frame, state: .done, files: [], seconds: seconds, attempts: 1,
+                    at: Date()))
+        }
+        let left = try #require(try await engine.report(job) { _ in "" }.timeLeft)
+        #expect(left.basedOn == .recentFrames)
+        #expect(left.leastSeconds < 7200 && left.leastSeconds > 6500)
+        #expect(left.mostSeconds > 7200 && left.mostSeconds < 7900)
+    }
+
+    // MARK: Storage
+
+    private func run(_ job: JobID, _ worker: PretendWorker) async -> JobRun.Outcome {
+        var rules = JobRun.Rules()
+        rules.pauseBeforeRetry = .zero
+        return await JobRun(job, store: store, worker: worker, rules: rules).run { false }
+    }
+
+    @Test("Frames that are there already are replaced only when asked, and the old ones are kept")
+    func replacing() async throws {
+        defer { remove() }
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        try Data("old".utf8).write(to: output.appending(path: "2.png"))
+        let job = try store.add(request("shot"), at: Date())
+        guard case .inTheWay(let reason) = await run(job.id, PretendWorker()) else {
+            return #expect(Bool(false))
+        }
+        #expect(reason.hasSuffix("bullpen resume \(job.id) --replace"))
+        try store.change(job.id) { $0.request.replaces = true }
+        let worker = PretendWorker()
+        #expect(await run(job.id, worker) == .finished)
+        #expect(await worker.rendered == [3], "frame 2 was rendered before")
+        #expect(try Data(contentsOf: output.appending(path: "2.png")) == tinyPNG)
+        let kept = FileManager.default.enumerator(
+            at: output.appending(path: ".bullpen/replaced"), includingPropertiesForKeys: nil)
+        let files = (kept?.allObjects as? [URL])?.filter { $0.lastPathComponent == "2.png" } ?? []
+        #expect(try files.map { try Data(contentsOf: $0) } == [Data("old".utf8)])
+    }
+
+    @Test("Another drive with the same name isn't used")
+    func otherDrive() async throws {
+        defer { remove() }
+        let job = try store.add(request("shot"), at: Date())
+        #expect(await run(job.id, PretendWorker()) == .finished)
+        let volume = try #require(try store.job(job.id)?.findings.volume)
+        try store.forget([1], of: job.id)
+        try store.change(job.id) {
+            $0.findings.volume?.id = "another"
+            $0.findings.volume?.name = "Renders"
+        }
+        #expect(
+            await run(job.id, PretendWorker())
+                == .blocked("frames is on another drive than before. Connect Renders"))
+        #expect(!volume.id.isEmpty)
+        #expect(
+            try store.job(job.id)?.findings.warnings == [
+                "The output folder is temporary. macOS may delete the frames"
+            ])
+    }
+
+    @Test("When the scene changes halfway, exactly the older frames are listed")
+    func sceneChanges() async throws {
+        defer { remove() }
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        let scene = home.appending(path: "shot.blend")
+        try Data("one".utf8).write(to: scene)
+        let missing = home.appending(path: "gone.png").path
+        mac.state.withLock { $0.hold = .queuePaused }
+        let engine = try engine()
+        let job = try await engine.add(request("shot"))
+        func details() async throws -> JobReport.Details.Scene? {
+            try await engine.report(try #require(try store.job(job.id)), isDetailed: true) { _ in "" }
+                .details?.scene
+        }
+        let first = PretendWorker(files: [scene.path, missing])
+        _ = await JobRun(job.id, store: store, worker: first).run { await first.rendered.count >= 2 }
+        #expect(try await details()?.changedAt == nil)
+        #expect(try await details()?.uncheckedFiles == 1)
+        try await Task.sleep(for: .milliseconds(20))
+        try Data("two".utf8).write(to: scene)
+        #expect(try await details()?.changedAt != nil, "it changed since it was loaded")
+        #expect(try await details()?.olderFrames == nil)
+        #expect(await run(job.id, PretendWorker(files: [scene.path, missing])) == .finished)
+        #expect(try await details()?.olderFrames == FrameSet([1, 2]))
+        #expect(
+            try store.events(of: job.id).contains {
+                $0.text == "The scene has changed since it was loaded last"
+            })
+    }
+
+    @Test("The log says what failed, what is tried, and what came out")
+    func log() async throws {
+        defer { remove() }
+        let job = try store.add(request("shot") { $0.frames = FrameSet([1, 2]) }, at: Date())
+        let worker = PretendWorker()
+        await worker.on(1, .crash)
+        await worker.always(2, .fail("Out of memory"))
+        _ = await run(job.id, worker)
+        let lines = try store.events(of: job.id).map(\.text)
+        #expect(lines[0].hasPrefix("The render program is ready after"))
+        #expect(lines[1] == "Frame 1 failed: The render program crashed with signal 11. Retry 1 of 3")
+        #expect(lines[3].wholeMatch(of: /Frame 1 finished in [\d.]+ s, \d+ bytes/) != nil)
+        #expect(lines.last == "Frame 2 failed: Out of memory. No retries are left, so it is set aside")
+        #expect(lines.count == 8)
+    }
+}

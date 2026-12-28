@@ -563,7 +563,7 @@ struct JobRunTests {
 
     private func gpuRequest(_ name: String) throws -> JobRecord.Request {
         JobRecord.Request(
-            name: name, command: ["blender"], directory: "/", environment: [:],
+            name: name, command: ["blender", "-b", "shot.blend", "-a"], directory: "/", environment: [:],
             sender: Sender(name: "Script"),
             folder: home.appending(path: name).path, workload: .gpu, memoryBytes: 1 << 20, waitsFor: [],
             allowPauses: true)

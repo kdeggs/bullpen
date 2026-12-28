@@ -38,7 +38,7 @@ struct EngineTests {
         _ name: String, frames: String = "1-3", _ change: (inout JobRecord.Request) -> Void = { _ in }
     ) throws -> JobRecord.Request {
         var request = JobRecord.Request(
-            name: name, command: ["blender"], directory: "/", environment: [:],
+            name: name, command: ["blender", "-b", "shot.blend", "-a"], directory: "/", environment: [:],
             sender: Sender(name: "Script"),
             frames: try FrameSet(parsing: frames), workload: .gpu, memoryBytes: 1 << 30,
             expectedSeconds: 7200,

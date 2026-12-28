@@ -1,0 +1,377 @@
+import BullpenCore
+import BullpenMac
+import BullpenPrograms
+import BullpenProtocol
+import Foundation
+
+/// Answers one client. Every question goes through here, whether it comes from the app, the command or a script.
+public actor Desk {
+    private let engine: Engine
+    private let store: Store
+    private let workshop: Workshop
+    private let station: MacStation
+    private let caller: ProcessIdentity?
+    /// Turns that this client holds or waits for. They end with it.
+    private var turns: Set<JobID> = []
+    private var isClosed = false
+
+    public init(
+        engine: Engine, store: Store, workshop: Workshop, station: MacStation, caller: ProcessIdentity?
+    ) {
+        self.engine = engine
+        self.store = store
+        self.workshop = workshop
+        self.station = station
+        self.caller = caller
+    }
+
+    /// Talks to a client until it leaves. Its questions are answered side by side, because some take hours.
+    public static func serve(_ connection: Connection, at desk: Desk) async {
+        do {
+            for try await line in connection.lines {
+                Task {
+                    let answer = await desk.answer(line)
+                    // A client that left has no use for it.
+                    try? connection.send(answer)
+                }
+            }
+        } catch {
+            let problem = Problem(.badRequest, "The message is too long")
+            if let line = try? Wire.line(refusing: nil, because: problem) { try? connection.send(line) }
+        }
+        connection.close()
+        await desk.close()
+    }
+
+    /// The client is gone, and with it everybody who could say how its scripts end.
+    private func close() async {
+        isClosed = true
+        for id in turns { await engine.endTurn(id, .failed("The terminal that ran it was closed")) }
+        turns = []
+    }
+
+    // MARK: Questions
+
+    func answer(_ line: Data) async -> Data {
+        var id: Int?
+        let problem: Problem
+        do {
+            let envelope = try Wire.envelope(of: line)
+            id = envelope.id
+            return try await answer(envelope, line)
+        } catch let refusal as BullpenProtocol.Refusal {
+            id = refusal.id
+            problem = refusal.problem
+        } catch let found as Problem {
+            problem = found
+        } catch let refusal as Engine.Refusal {
+            problem = Problem(.notPossibleNow, refusal.description)
+        } catch {
+            problem = Problem(.internalError, "Bullpen can't do that right now: \(error)")
+        }
+        return (try? Wire.line(refusing: id, because: problem)) ?? Data()
+    }
+
+    private func answer(_ envelope: Wire.Envelope, _ line: Data) async throws -> Data {
+        func reply<A: Ask>(_ type: A.Type, _ work: (A) async throws -> A.Answer) async throws -> Data {
+            let ask = try Wire.ask(type, from: line)
+            return try Wire.line(answering: envelope.id, with: try await work(ask))
+        }
+        switch envelope.ask {
+        case AboutAsk.name:
+            return try await reply(AboutAsk.self) { _ in .init(version: Bullpen.version, process: getpid()) }
+        case StatusAsk.name: return try await reply(StatusAsk.self) { _ in try await status() }
+        case ShowAsk.name:
+            return try await reply(ShowAsk.self) { try await report($0.job, isDetailed: true) }
+        case LogAsk.name: return try await reply(LogAsk.self) { try log($0) }
+        case AddAsk.name: return try await reply(AddAsk.self) { try await add($0) }
+        case ControlAsk.name: return try await reply(ControlAsk.self) { try await control($0) }
+        case PriorityAsk.name:
+            return try await reply(PriorityAsk.self) { ask in
+                let job = try changeable(ask.job, by: ask.sender, to: "change its place")
+                if case .byHand(.after(let other)) = ask.placement { _ = try find(other) }
+                // Going first can pause somebody else's render.
+                if ask.placement == .first || ask.placement == .byHand(.next) {
+                    try mayGoAhead(job, asking: ask.sender)
+                }
+                try await engine.place(ask.job, ask.placement)
+                return try await report(ask.job)
+            }
+        case NoteAsk.name:
+            return try await reply(NoteAsk.self) { ask in
+                _ = try changeable(ask.job, by: ask.sender, to: "change its note")
+                try store.change(ask.job) { $0.request.note = ask.note.isEmpty ? nil : ask.note }
+                return try await report(ask.job)
+            }
+        case SettingsAsk.name: return try await reply(SettingsAsk.self) { try await settings($0) }
+        case MacAsk.name: return try await reply(MacAsk.self) { _ in try await mac() }
+        case TurnAsk.name: return try await reply(TurnAsk.self) { try await turn($0) }
+        case TurnWaitAsk.name:
+            return try await reply(TurnWaitAsk.self) { .init(mayRun: try await run(of: $0.job).itsTurn()) }
+        case TurnCheckpointAsk.name:
+            return try await reply(TurnCheckpointAsk.self) {
+                .init(mayRun: try await run(of: $0.job).checkpoint())
+            }
+        case TurnCancelledAsk.name:
+            return try await reply(TurnCancelledAsk.self) {
+                .init(mayRun: try await !run(of: $0.job).cancelled())
+            }
+        case TurnEndAsk.name:
+            return try await reply(TurnEndAsk.self) { ask in
+                _ = try find(ask.job)
+                turns.remove(ask.job)
+                await engine.endTurn(
+                    ask.job,
+                    ask.exitCode == 0 ? .finished : .failed("The script ended with code \(ask.exitCode)"))
+                return try await report(ask.job)
+            }
+        default: throw Problem(.unknownAsk, "This version of Bullpen doesn't know \"\(envelope.ask ?? "")\"")
+        }
+    }
+
+    // MARK: Jobs
+
+    private func find(_ id: JobID) throws -> JobRecord {
+        guard let job = try store.job(id) else { throw Problem(.noSuchJob, "There is no job \(id)") }
+        return job
+    }
+
+    private func report(_ id: JobID, isDetailed: Bool = false) async throws -> JobReport {
+        try await engine.report(try find(id), isDetailed: isDetailed, log: workshop.log)
+    }
+
+    private func status() async throws -> StatusAsk.Answer {
+        var (rendering, waiting): ([JobReport], [(place: Int, report: JobReport)]) = ([], [])
+        for job in try store.queue() {
+            let report = try await engine.report(job, log: workshop.log)
+            if report.state == .rendering {
+                rendering.append(report)
+            } else {
+                waiting.append((await engine.line(of: job.id) ?? .max, report))
+            }
+        }
+        var ended: [JobReport] = []
+        for job in try store.history(limit: 10) {
+            ended.append(try await engine.report(job, log: workshop.log))
+        }
+        return .init(
+            rendering: rendering,
+            line: waiting.sorted { ($0.place, $0.report.job) < ($1.place, $1.report.job) }.map(\.report),
+            ended: ended)
+    }
+
+    private func log(_ ask: LogAsk) throws -> LogAsk.Answer {
+        _ = try find(ask.job)
+        return .init(
+            lines: try store.events(of: ask.job, after: ask.after ?? 0).map {
+                .init(number: $0.number, at: $0.at, kind: $0.kind.rawValue, text: $0.text)
+            })
+    }
+
+    /// Only the sender of a job and the owner of the Mac may change it.
+    private func changeable(_ id: JobID, by sender: Sender, to change: String) throws -> JobRecord {
+        let job = try find(id)
+        guard sender.owns(job.request.sender) else {
+            throw Problem(
+                .needsApproval,
+                "Job \(id) belongs to \(job.request.sender.name). Only they or the owner of this Mac can \(change)"
+            )
+        }
+        return job
+    }
+
+    /// Moving to the front holds up whatever is there. Among an agent's own jobs that is its own business.
+    private func mayGoAhead(_ job: JobRecord, asking sender: Sender) throws {
+        guard sender.isPerson != true else { return }
+        let other = try store.queue().first { $0.id != job.id && !sender.owns($0.request.sender) }
+        if let other {
+            throw Problem(
+                .needsApproval,
+                "That would go ahead of \(other.request.name), which belongs to \(other.request.sender.name). Only the owner of this Mac can allow it"
+            )
+        }
+    }
+
+    private func control(_ ask: ControlAsk) async throws -> JobReport {
+        let words =
+            switch ask.action {
+            case .pause: "pause it"
+            case .resume, .resumeReplacing: "resume it"
+            case .cancel: "cancel it"
+            case .approve: "approve its test frames"
+            case .stopAfterFrame: "stop it"
+            }
+        let job = try changeable(ask.job, by: ask.sender, to: words)
+        func refuse(_ why: String) -> Problem { Problem(.notPossibleNow, "\(job.request.name) \(why)") }
+        switch ask.action {
+        case .pause:
+            guard !job.state.hasEnded else { throw refuse("has ended already") }
+            try await engine.pause(ask.job)
+        case .resume, .resumeReplacing:
+            guard job.state != .finished else { throw refuse("is finished already") }
+            guard !job.request.isTurn || !job.state.hasEnded else {
+                throw refuse("ran in a terminal of its own. Start it there again")
+            }
+            guard job.state != .needsApproval else { throw refuse("needs approval first") }
+            try await engine.resume(ask.job, replacing: ask.action == .resumeReplacing)
+        case .cancel:
+            guard !job.state.hasEnded else { throw refuse("has ended already") }
+            try await engine.cancel(ask.job)
+        case .stopAfterFrame:
+            guard !job.state.hasEnded else { throw refuse("has ended already") }
+            try await engine.stop(ask.job)
+        case .approve:
+            guard job.state == .needsApproval else { throw refuse("has no test frames to approve") }
+            try await engine.approve(ask.job)
+        }
+        return try await report(ask.job)
+    }
+
+    // MARK: New jobs
+
+    private func add(_ ask: AddAsk) async throws -> JobReport {
+        guard let program = ask.command.first, !program.isEmpty else {
+            throw Problem(.badRequest, "There is no command to run")
+        }
+        guard ask.directory.hasPrefix("/"), ask.folder?.hasPrefix("/") ?? true else {
+            throw Problem(.badRequest, "Folders have to be whole paths, starting with /")
+        }
+        var blender: BlenderCommand?
+        if ask.frameCommand == nil, BlenderCommand.isBlender(ask.command) {
+            do throws(BlenderCommand.Problem) { blender = try BlenderCommand(ask.command) } catch {
+                // A script of its own may render. It runs as one piece.
+                guard error == .noFramesAsked else { throw Problem(.badRequest, error.sentence) }
+            }
+        }
+        if let frameCommand = ask.frameCommand {
+            if let problem = CommandWorker.problem(with: frameCommand) { throw Problem(.badRequest, problem) }
+            guard ask.frames != nil else {
+                throw Problem(.badRequest, "A command for one frame needs to know which frames to render")
+            }
+            guard ask.folder != nil else {
+                throw Problem(.badRequest, "A command for one frame needs an output folder")
+            }
+        }
+        if blender == nil, ask.frameCommand == nil {
+            for (value, name) in [
+                (ask.frames, "a frame range"), (ask.testFrames, "test frames"),
+                (ask.firstFrames, "first frames"),
+            ] where value != nil {
+                throw Problem(
+                    .badRequest,
+                    "This command runs as one piece, so \(name) can't be used. Give the command for one frame too"
+                )
+            }
+        }
+        try check(waitsFor: ask.waitsFor)
+        var request = JobRecord.Request(
+            name: ask.name ?? Self.name(for: ask.command), command: ask.command, directory: ask.directory,
+            environment: ask.environment, sender: ask.sender, folder: ask.folder,
+            frames: ask.frames ?? blender?.frames, frameCommand: ask.frameCommand, testFrames: ask.testFrames,
+            firstFrames: ask.firstFrames, workload: ask.workload ?? Self.workload(of: ask.command),
+            memoryBytes: ask.memoryBytes, expectedSeconds: ask.expectedSeconds, waitsFor: ask.waitsFor ?? [],
+            allowPauses: ask.allowPauses ?? true, note: ask.note)
+        request.replaces = ask.replaces ?? false
+        let placement = try check(ask.placement, for: ask.sender)
+        let job = try await engine.add(request, placement: placement)
+        return try await report(job.id, isDetailed: true)
+    }
+
+    private func check(waitsFor: [JobID]?) throws {
+        for id in waitsFor ?? [] { _ = try find(id) }
+    }
+
+    private func check(_ placement: Placement?, for sender: Sender) throws -> Placement {
+        guard let placement else { return .automatic }
+        if case .byHand(.after(let other)) = placement { _ = try find(other) }
+        if sender.isPerson != true, placement == .first || placement == .byHand(.next),
+            let other = try store.queue().first(where: { !sender.owns($0.request.sender) })
+        {
+            throw Problem(
+                .needsApproval,
+                "That would go ahead of \(other.request.name), which belongs to \(other.request.sender.name). Only the owner of this Mac can allow it"
+            )
+        }
+        return placement
+    }
+
+    /// The scene or script in the command says more than the name of the program.
+    static func name(for command: [String]) -> String {
+        func last(_ path: String) -> String { path.split(separator: "/").last.map(String.init) ?? path }
+        if let scene = command.dropFirst().first(where: { $0.lowercased().hasSuffix(".blend") }) {
+            return String(last(scene).dropLast(6))
+        }
+        let scripts = [".py", ".sh", ".js", ".rb", ".pl", ".command"]
+        let script = command.first { word in scripts.contains { word.lowercased().hasSuffix($0) } }
+        return last(script ?? command.first ?? "job")
+    }
+
+    /// Careful by default: a job counts as a GPU job unless it is known not to be one.
+    static func workload(of command: [String]) -> Workload {
+        let program = command.first?.split(separator: "/").last.map { $0.lowercased() } ?? ""
+        if program == "ffmpeg" || program.hasPrefix("ffmpeg-") { return .cpu }
+        if BlenderCommand.isBlender(command), let device = command.firstIndex(of: "--cycles-device"),
+            device + 1 < command.count, command[device + 1].uppercased() == "CPU"
+        {
+            return .cpu
+        }
+        return .gpu
+    }
+
+    // MARK: Turns
+
+    private func turn(_ ask: TurnAsk) async throws -> JobReport {
+        try check(waitsFor: ask.waitsFor)
+        let placement = try check(ask.placement, for: ask.sender)
+        let request = JobRecord.Request(
+            name: ask.name ?? Self.name(for: ask.command), command: ask.command, directory: ask.directory,
+            environment: [:], sender: ask.sender, workload: ask.workload ?? Self.workload(of: ask.command),
+            memoryBytes: ask.memoryBytes, expectedSeconds: ask.expectedSeconds, waitsFor: ask.waitsFor ?? [],
+            allowPauses: ask.allowPauses ?? false, isTurn: true)
+        let (id, _) = try await engine.turn(request, placement: placement, caller: caller)
+        turns.insert(id)
+        // It may have left while its turn was put in line.
+        if isClosed { await close() }
+        return try await report(id)
+    }
+
+    private func run(of id: JobID) async throws -> TurnRun {
+        guard let run = await engine.turnRun(id) else {
+            let job = try find(id)
+            throw Problem(.notPossibleNow, "The turn of \(job.request.name) is over")
+        }
+        return run
+    }
+
+    // MARK: Settings and the Mac
+
+    private func settings(_ ask: SettingsAsk) async throws -> SettingsAsk.Answer {
+        var settings = await engine.settings
+        var keys = Settings.keys
+        if let name = ask.name {
+            let key = try Settings.key(name)
+            keys = [key]
+            if let value = ask.value {
+                try settings.set(name, to: value)
+                try store.set(name, to: key.typed(settings))
+                await engine.set(settings)
+            }
+        }
+        return .init(
+            settings: keys.map {
+                .init(name: $0.name, title: $0.title, value: $0.typed(settings), text: $0.shown(settings))
+            })
+    }
+
+    private func mac() async throws -> MacReport {
+        guard var report = await station.report() else {
+            throw Problem(.internalError, "macOS didn't answer")
+        }
+        // Without a queue, nobody has looked for a while.
+        await engine.decide()
+        let (rendering, hold) = await engine.usingTheGPU()
+        report.rendering = rendering
+        report.hold = hold
+        return report
+    }
+}

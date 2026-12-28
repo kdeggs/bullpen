@@ -1,3 +1,8 @@
+/// Which Bullpen this is.
+public enum Bullpen {
+    public static let version = "0.1.0"
+}
+
 /// The version of the messages between the service and its clients.
 ///
 /// A new `minor` adds things an older client can ignore. A new `major` means they can't talk.
