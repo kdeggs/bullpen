@@ -20,6 +20,7 @@ public enum Words {
     /// A time to plan with: `40 s`, `14 min`, `2 h 45 min`, `3 days`.
     public static func length(_ seconds: Double) -> String {
         let seconds = sensible(seconds)
+        if seconds > 0, seconds < 0.95 { return "under 1 s" }
         if seconds < 59.5 { return "\(Int(seconds.rounded())) s" }
         let minutes = Int((seconds / 60).rounded())
         if minutes < 60 { return "\(minutes) min" }

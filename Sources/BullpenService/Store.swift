@@ -140,7 +140,9 @@ public final class Store: @unchecked Sendable {
 
     /// Jobs whose program may still be running, whatever their state is.
     public func withPrograms() throws -> [JobRecord] {
-        try jobs("WHERE json_extract(findings, '$.program') IS NOT NULL ORDER BY id")
+        try jobs(
+            "WHERE json_extract(findings, '$.program') IS NOT NULL OR json_extract(findings, '$.steps') IS NOT NULL "
+                + "ORDER BY id")
     }
 
     /// The jobs that ended last, newest first.

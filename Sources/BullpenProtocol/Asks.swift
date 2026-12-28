@@ -262,6 +262,37 @@ public struct TurnAsk: Ask {
     }
 }
 
+/// For a script that already runs inside a job. Answers once it may run in the place that job holds.
+///
+/// Processor work may run at once, and graphics work runs one at a time within a job.
+public struct TurnInsideAsk: Ask {
+    public static let name = "turn_inside"
+    public var job: JobID
+    public var command: [String]
+    public var workload: Workload?
+    /// The program that runs now. Send this again with it once the script has started, and after the service restarted.
+    /// Its place stays taken for as long as it runs.
+    public var process: Int32?
+
+    public init(job: JobID, command: [String], workload: Workload? = nil, process: Int32? = nil) {
+        self.job = job
+        self.command = command
+        self.workload = workload
+        self.process = process
+    }
+
+    public struct Answer: Codable, Hashable, Sendable {
+        /// If not, the job was cancelled, unless `needsTurn` is true.
+        public var mayRun: Bool
+        /// The program isn't part of that job, or the job holds no place now. Ask for a `turn` instead.
+        public var needsTurn: Bool?
+        public init(mayRun: Bool, needsTurn: Bool? = nil) {
+            self.mayRun = mayRun
+            self.needsTurn = needsTurn
+        }
+    }
+}
+
 /// Answers once the script may run, or never will.
 public struct TurnWaitAsk: Ask {
     public static let name = "turn_wait"

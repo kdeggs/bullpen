@@ -320,15 +320,17 @@ The `bullpen` command is an equal way in, for people, scripts and AI agents. It 
 | `bullpen status` | What is running, next, waiting and finished |
 | `bullpen show <job>` | Everything about one job, for picking up where someone left off |
 | `bullpen log <job>` | Read or follow its log |
-| `bullpen wait <job>` | Return when it finishes, fails or needs an answer |
+| `bullpen wait <job>` | Return when it finishes, fails, or needs somebody |
 | `bullpen priority <job> <level>` | Set a job to first, background or a fixed place in line, or give it back to Automatic |
 | `bullpen pause`, `resume`, `stop`, `cancel` | Control a job |
+| `bullpen note <job> <text>` | Leave a note for whoever picks it up next |
 | `bullpen approve <job>` | Accept the test frames and render the rest |
 | `bullpen check <folder>` | Check rendered frames for problems |
 | `bullpen rerender <folder> <frames>` | Render chosen frames again |
 | `bullpen export <folder>` | Encode frames and audio to video |
 | `bullpen mac` | Live readings for this Mac |
 | `bullpen settings` | See or change limits |
+| `bullpen service` | Install, restart or remove the background service |
 | `bullpen guide` | How scripts and AI agents use Bullpen |
 | `bullpen checkpoint` | Called by a script between its frames, to allow a break there |
 | `bullpen feedback` | Save a draft about a missing feature, for the owner to review and post. Without options, it lists the drafts |
@@ -349,8 +351,11 @@ The `bullpen` command is an equal way in, for people, scripts and AI agents. It 
 | 4 | Waiting for the owner's approval |
 | 5 | Still running when `--timeout` ran out |
 | 6 | The job was cancelled |
+| 7 | Can't go on until somebody does something, such as resuming it |
 
-`bullpen turn` returns whatever your own command returned. If Bullpen itself is the problem, it returns 125.
+`bullpen turn` returns whatever your own command returned, and ends the same way if a signal ended it, so Ctrl-C also stops a loop around it. If Bullpen itself is the problem, it returns 125. Inside a job that has its turn already, `turn` runs the command in the place of that job: CPU steps right away, GPU steps one at a time. In a CPU job, a GPU step takes turns with the jobs that wait for the GPU, by how long each has waited. It keeps the GPU until its program is gone, even if the job around it was cancelled or the service restarted. Cancelling a turn also ends what the script started, and its place is free once all of that is gone.
+
+Leaving `bullpen run` while the job goes on returns 5, or 130 after Ctrl-C, so that nothing after it takes the render for finished.
 
 ### JSON
 

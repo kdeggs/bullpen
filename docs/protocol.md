@@ -49,7 +49,11 @@ Your program runs the script itself, and Bullpen only says when:
 5. `turn_checkpoint`, between two frames, gives the place away if another job needs it and answers when it is back. Any program may ask this, also over another connection.
 6. `turn_end` says how it ended, with `exit_code`.
 
+A script that runs inside a job already has that job's number in the variable `BULLPEN_JOB`. Send `turn_inside` with it first. With `"may_run": true` the script may run in the place that job holds. Send the question again with the script's number in `process` once it has started, and after the service restarted. The step then counts until that program is gone. GPU steps of one job run one at a time, and a GPU step in a CPU job takes turns with the jobs that wait for the GPU. At a `turn_checkpoint` inside a step, the whole job gives its place away. With `"needs_turn": true` the program isn't part of that job, so ask for a `turn` as usual.
+
 The turn belongs to the connection that asked for it, and only that one can use the other questions about it, apart from `turn_checkpoint`. When it closes, the turn ends with the script, or at once if none was named.
+
+A script goes on while the service restarts, and keeps its place. Connect again from the same program and send `turn_end` when it has ended. `show` tells you if somebody cancelled it meanwhile.
 
 ### Who is asking
 
@@ -58,7 +62,7 @@ The turn belongs to the connection that asked for it, and only that one can use 
 ## Rules
 
 - **Versions.** The number before the dot changes only when old clients stop working. The number after it changes when something is added. Check `v` before reading the rest.
-- **Newer services.** Ignore fields you don't know, and expect new words in `state`, `based_on` and `code`. A job has ended when it has `ended_at`. Treat an unknown state that has ended, and an unknown `code`, as a failure.
+- **Newer services.** Ignore fields you don't know, and expect new words in `state`, `based_on` and `code`. A job has ended when it has `ended_at`. Treat an unknown state that has ended, and an unknown `code`, as a failure. With `"needs_answer": true` a job goes on only when somebody approves or resumes it.
 - **Unknown values are left out.** They are never zero or a guess.
 - **Times** are ISO 8601 in UTC, to the second. Lengths of time are in seconds, and sizes in bytes.
 - **Forecasts** are a range, and say what they are based on. Both ends are the same if the sender gave one time.

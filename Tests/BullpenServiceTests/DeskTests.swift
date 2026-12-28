@@ -409,6 +409,20 @@ struct DeskTests {
         try await close()
     }
 
+    @Test("A script that needs more memory than this Mac can give is refused, and isn't left waiting")
+    func tooBigTurn() async throws {
+        var ask = turn("one")
+        // The pretend Mac has 128 GB, and 8 of them stay free.
+        ask.memoryBytes = 121 << 30
+        let words = "Needs 121 GB of memory. Renders on this Mac can use up to 120 GB"
+        let (client, big) = (try client(), ask)
+        await #expect(throws: Problem(.notPossibleNow, words)) { try await client.ask(big) }
+        #expect(try store.queue().isEmpty)
+        ask.memoryBytes = 120 << 30
+        _ = try await client.ask(ask)
+        try await close()
+    }
+
     @Test("A turn ends with the terminal that asked for it")
     func closedTerminal() async throws {
         var client: Client? = try client()
@@ -484,6 +498,8 @@ struct DeskTests {
         let listening = Task { try await client.ask(TurnCancelledAsk(job: job)).mayRun }
         let waiting = Task { try await client.ask(TurnWaitAsk(job: job)).mayRun }
         try await settle()
+        // A running script asked before the cancel, and has its answer.
+        if isRunning { #expect(try await waiting.value) }
         _ = try await self.client().ask(ControlAsk(job: job, action: .cancel, sender: person))
         #expect(try await listening.value == false)
         #expect(try await waiting.value == isRunning)

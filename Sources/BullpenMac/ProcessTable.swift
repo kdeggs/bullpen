@@ -89,7 +89,27 @@ public struct ProcessTable: Sendable {
     ///
     /// A process that left the group and whose parent has quit belongs to launchd, and can't be traced back.
     public func members(of leader: Int32) -> [RunningProcess] {
-        var found = processes.filter { $0.group == leader || $0.pid == leader }
+        withDescendants(processes.filter { $0.group == leader || $0.pid == leader })
+    }
+
+    /// The process with this number, and everything it and its children started.
+    public func descendants(of pid: Int32) -> [RunningProcess] {
+        withDescendants(byPID[pid].map { [$0] } ?? [])
+    }
+
+    /// The programs this one runs in, nearest first.
+    public func ancestors(of pid: Int32) -> [ProcessIdentity] {
+        var found: [ProcessIdentity] = []
+        var next = byPID[pid]?.parent
+        while let parent = next.flatMap({ byPID[$0] }), !found.contains(parent.identity) {
+            found.append(parent.identity)
+            next = parent.parent
+        }
+        return found
+    }
+
+    private func withDescendants(_ start: [RunningProcess]) -> [RunningProcess] {
+        var found = start
         var seen = Set(found.map(\.pid))
         var next = 0
         while next < found.count {

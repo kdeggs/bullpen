@@ -383,10 +383,9 @@ struct SharingTests {
         await worker.always(2, .fail("Out of memory"))
         _ = await run(job.id, worker)
         let lines = try store.events(of: job.id).map(\.text)
-        #expect(lines[0].hasPrefix("The render program is ready after"))
-        #expect(lines[1] == "Frame 1 failed: The render program crashed with signal 11. Retry 1 of 3")
-        #expect(lines[3].wholeMatch(of: /Frame 1 finished in [\d.]+ s, \d+ bytes/) != nil)
+        #expect(lines[0] == "Frame 1 failed: The render program crashed with signal 11. Retry 1 of 3")
+        #expect(lines[1].wholeMatch(of: /Frame 1 finished in [\d.]+ s, \d+ bytes/) != nil)
         #expect(lines.last == "Frame 2 failed: Out of memory. No retries are left, so it is set aside")
-        #expect(lines.count == 8)
+        #expect(lines.count == 6)
     }
 }

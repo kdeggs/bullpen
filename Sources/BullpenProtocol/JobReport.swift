@@ -40,6 +40,11 @@ public struct JobReport: Codable, Hashable, Sendable {
     public var note: String?
     /// Where it stands in line, unless Bullpen decides.
     public var placement: Placement?
+    /// It goes on only when somebody does something: approves it, or resumes it. Anything else it waits for, such as
+    /// power, a drive or its hours, ends by itself.
+    public var needsAnswer: Bool?
+    /// The jobs that have to end or take a break before this one can start. Only in the answer to `show`.
+    public var behind: [JobID]?
     /// Only in the answer to `show`.
     public var details: Details?
 

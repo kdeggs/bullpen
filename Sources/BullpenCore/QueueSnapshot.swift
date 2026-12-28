@@ -127,7 +127,7 @@ public struct JobFacts: Hashable, Sendable, Identifiable {
         self.isWithinSetHours = isWithinSetHours
     }
 
-    var isRendering: Bool { if case .rendering = phase { true } else { false } }
+    public var isRendering: Bool { if case .rendering = phase { true } else { false } }
     var isOnBreak: Bool { if case .onBreak = phase { true } else { false } }
     var isLoaded: Bool { phase == .onBreak(loaded: true) }
     /// What it will still take on top of what it already holds.
