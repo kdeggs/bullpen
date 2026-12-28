@@ -322,7 +322,7 @@ A job saves its command, its folder, `PATH` and the variables its sender names. 
 
 ## The command line
 
-The `bullpen` command is an equal way in, for people, scripts and AI agents. It does everything the app does, except approve what an agent asks for: skipping the wait, changing someone else's job or installing an update, works with the app closed, and shows up in the app's queue and history.
+The `bullpen` command is an equal way in, for people, scripts and AI agents. It works with the app closed and shows up in the app's queue and history. It does everything the app does, except approve what an agent asks for, such as skipping the wait, changing someone else's job or installing an update.
 
 | Command | What it does |
 | --- | --- |
@@ -498,7 +498,7 @@ Each line is done when its test passes. The step is the one in the build order t
 | R1 | An update costs no frame | Changing between two builds during a Blender render, a script with checkpoints and a command in one piece loses no finished frame. Bullpen says what it waits for, cancelling changes nothing, and the queue resumes by itself | 2 |
 | R2 | A failed update undoes itself | A new version that crashes, never answers or has changed the queue file each leave the previous one running with the same queue | 2 |
 | R3 | Only a genuine release is installed | A changed, an older and a differently signed download are each refused, and the installed version keeps running | 5 |
-| R4 | Updating is the owner's choice | GitHub is asked at most once a day, and never by itself before the owner said yes. An agent's request waits for approval, and a copy built from source is left as it is | 5 |
+| R4 | Updating is the owner's choice | By itself, Bullpen asks GitHub at most once a day, and not at all before the owner said yes. An agent's request to install waits for approval, and a copy built from source is left as it is | 5 |
 | R5 | A release can update itself | While a job renders, an installed release updates from GitHub to the next one, in the app and with the command. All parts report the same version, and a release that Apple hasn't checked is refused | 6 |
 | U1 | Everyone can use the app | Every screen works with VoiceOver and the keyboard alone, in both looks | 6 |
 | U2 | Bullpen stays out of the way | Every speed limit above is met during a real render | 6 |
