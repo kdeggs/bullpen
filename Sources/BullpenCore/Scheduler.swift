@@ -226,7 +226,7 @@ private struct Round {
     /// Reasons that have nothing to do with room.
     func standingReason(_ job: JobFacts) -> WaitReason? {
         if job.placement == .byHand(.hold) { return .onHold }
-        let unfinished = job.waitsFor.filter { jobs[$0] != nil }
+        let unfinished = job.waitsFor.filter { jobs[$0] != nil || snapshot.standingStill.contains($0) }
         if !unfinished.isEmpty { return .jobs(unfinished.sorted()) }
         if let hold = snapshot.mac.hold { return .mac(hold) }
         if !job.isWithinSetHours { return .setHours }
@@ -235,6 +235,9 @@ private struct Round {
         }
         if let need = job.memoryNeed, need > mostMemory { return .tooBig(needs: need, most: mostMemory) }
         // Right behind another job means not before it.
+        if !job.isOnBreak, let target = job.target, snapshot.standingStill.contains(target) {
+            return .turn(after: target)
+        }
         if !job.isOnBreak, let target = job.target.flatMap({ jobs[$0] }), !target.isRendering,
             !decision.start.contains(target.id), !isInLoop(job)
         {

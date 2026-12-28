@@ -47,6 +47,10 @@ public struct FrameSet: Hashable, Sendable {
         FrameSet(ranges: ranges + other.ranges)
     }
 
+    public func intersection(_ other: FrameSet) -> FrameSet {
+        subtracting(subtracting(other))
+    }
+
     public func subtracting(_ other: FrameSet) -> FrameSet {
         var result: [ClosedRange<Int>] = []
         var index = 0

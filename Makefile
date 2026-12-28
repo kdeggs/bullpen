@@ -16,6 +16,7 @@ build: ## Build everything
 
 test: ## Run the fast tests. Never starts a real renderer
 	$(NICE) xcrun swift test -j $(JOBS)
+	cd Programs/blender && python3 -B -m unittest test_driver
 
 format: ## Format the Swift code
 	xcrun swift-format format --in-place --recursive $(SWIFT_FILES)

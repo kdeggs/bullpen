@@ -1,0 +1,280 @@
+import BullpenCore
+import BullpenProtocol
+import Foundation
+
+/// The queue, its history and the settings, in one SQLite file that only the owner can open.
+///
+/// Every change is on disk before the call returns, so a service that is killed at any moment comes back with the same
+/// queue.
+public final class Store: @unchecked Sendable {
+    private let database: Database
+    /// The reason this class may be shared: every use of `database` goes through `locked`.
+    private let lock = NSLock()
+    private let claim: Claim
+    /// Tells this queue apart from others that render into the same folders.
+    public let id: String
+
+    @discardableResult
+    private func locked<Result>(_ work: (Database) throws -> Result) rethrows -> Result {
+        try lock.withLock { try work(database) }
+    }
+
+    /// The version of the tables. A newer Bullpen adds steps to `prepare`, and never changes an old one.
+    private static let version = 1
+
+    /// - Parameter patience: How long an earlier service may take to let go of the queue.
+    public init(folder: URL, patience: Duration = .seconds(5)) throws {
+        let files = FileManager.default
+        try files.createDirectory(
+            at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        // The folder may be older than this version of Bullpen.
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        claim = try Claim(folder.appending(path: "lock").path, patience: patience)
+        let opened = try Database(path: folder.appending(path: "bullpen.sqlite").path)
+        try Self.prepare(opened)
+        id = try opened.run("SELECT id FROM queue")[0].text("id")
+        database = opened
+    }
+
+    private static func prepare(_ database: Database) throws {
+        try database.run("PRAGMA journal_mode = WAL")
+        // The Mac may lose power right after a frame is recorded.
+        try database.run("PRAGMA synchronous = FULL")
+        try database.run("PRAGMA fullfsync = ON")
+        try database.run("PRAGMA foreign_keys = ON")
+        try database.together {
+            let current = try database.run("PRAGMA user_version")[0].integer("user_version")
+            guard current <= version else {
+                throw Database.Failure(message: "The queue file comes from a newer version of Bullpen")
+            }
+            if current < 1 {
+                // Numbers are never used twice, because people and logs refer to them.
+                try database.run(
+                    """
+                    CREATE TABLE job (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT, state TEXT NOT NULL, request TEXT NOT NULL,
+                        placement TEXT NOT NULL, placedAt REAL NOT NULL, addedAt REAL NOT NULL, startedAt REAL,
+                        endedAt REAL, reason TEXT, isApproved INTEGER NOT NULL, findings TEXT NOT NULL)
+                    """)
+                try database.run("CREATE INDEX jobState ON job (state)")
+                try database.run(
+                    """
+                    CREATE TABLE frame (
+                        job INTEGER NOT NULL REFERENCES job (id) ON DELETE CASCADE, frame INTEGER NOT NULL,
+                        state TEXT NOT NULL, files TEXT NOT NULL, seconds REAL, attempts INTEGER NOT NULL,
+                        scene TEXT, digest TEXT, isChecked INTEGER NOT NULL, reason TEXT, at REAL NOT NULL,
+                        PRIMARY KEY (job, frame)) WITHOUT ROWID
+                    """)
+                try database.run("CREATE TABLE queue (id TEXT NOT NULL)")
+                try database.run("INSERT INTO queue (id) VALUES (lower(hex(randomblob(4))))")
+                try database.run("CREATE TABLE setting (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            }
+            try database.run("PRAGMA user_version = \(version)")
+        }
+    }
+
+    // MARK: Jobs
+
+    /// Puts a job in the queue and gives it its number.
+    public func add(
+        _ request: JobRecord.Request, placement: Placement = .automatic, at now: Date
+    ) throws -> JobRecord {
+        try locked { database in
+            try database.run(
+                """
+                INSERT INTO job (state, request, placement, placedAt, addedAt, isApproved, findings)
+                VALUES (?, ?, ?, ?, ?, 0, ?)
+                """,
+                [
+                    .text(JobRecord.State.waiting.rawValue), .text(try Self.json(request)),
+                    .text(placement.description), Self.value(now), Self.value(now),
+                    .text(try Self.json(JobRecord.Findings())),
+                ])
+            return JobRecord(
+                id: JobID(database.lastID), request: request, state: .waiting, placement: placement,
+                placedAt: now, addedAt: now, isApproved: false)
+        }
+    }
+
+    /// Changes a job in one step, so two changes at the same moment can't undo each other.
+    @discardableResult
+    public func change(_ id: JobID, _ change: (inout JobRecord) throws -> Void) throws -> JobRecord? {
+        try locked { database in
+            try database.together {
+                let rows = try database.run("SELECT * FROM job WHERE id = ?", [Self.value(id)])
+                guard var record = try rows.first.map(Self.job) else { return nil }
+                try change(&record)
+                try database.run(
+                    """
+                    UPDATE job SET state = ?, request = ?, placement = ?, placedAt = ?, startedAt = ?,
+                    endedAt = ?, reason = ?, isApproved = ?, findings = ? WHERE id = ?
+                    """,
+                    [
+                        .text(record.state.rawValue), .text(try Self.json(record.request)),
+                        .text(record.placement.description), Self.value(record.placedAt),
+                        Self.value(record.startedAt), Self.value(record.endedAt),
+                        record.reason.map { .text($0) } ?? .null, .integer(record.isApproved ? 1 : 0),
+                        .text(try Self.json(record.findings)), Self.value(id),
+                    ])
+                return record
+            }
+        }
+    }
+
+    public func job(_ id: JobID) throws -> JobRecord? {
+        try jobs("WHERE id = ?", [Self.value(id)]).first
+    }
+
+    /// Every job that hasn't ended, oldest first.
+    public func queue() throws -> [JobRecord] {
+        try jobs("WHERE state NOT IN ('finished', 'failed', 'cancelled') ORDER BY id")
+    }
+
+    /// Jobs whose program may still be running, whatever their state is.
+    public func withPrograms() throws -> [JobRecord] {
+        try jobs("WHERE json_extract(findings, '$.program') IS NOT NULL ORDER BY id")
+    }
+
+    /// The jobs that ended last, newest first.
+    public func history(limit: Int) throws -> [JobRecord] {
+        try jobs(
+            "WHERE state IN ('finished', 'failed', 'cancelled') ORDER BY endedAt DESC, id DESC LIMIT ?",
+            [.integer(Int64(limit))])
+    }
+
+    private func jobs(_ which: String, _ values: [Database.Value] = []) throws -> [JobRecord] {
+        try locked { try $0.run("SELECT * FROM job \(which)", values).map(Self.job) }
+    }
+
+    // MARK: Frames
+
+    public func record(_ frame: FrameRecord) throws {
+        try locked { database in
+            _ = try database.run(
+                """
+                INSERT OR REPLACE INTO frame
+                    (job, frame, state, files, seconds, attempts, scene, digest, isChecked, reason, at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    Self.value(frame.job), .integer(Int64(frame.frame)), .text(frame.state.rawValue),
+                    .text(try Self.json(frame.files)), frame.seconds.map { .real($0) } ?? .null,
+                    .integer(Int64(frame.attempts)), frame.scene.map { .text($0) } ?? .null,
+                    frame.digest.map { .text($0) } ?? .null, .integer(frame.isChecked ? 1 : 0),
+                    frame.reason.map { .text($0) } ?? .null,
+                    Self.value(frame.at),
+                ])
+        }
+    }
+
+    /// Forgets frames, because their files are gone or they should render again.
+    public func forget(_ frames: [Int], of job: JobID) throws {
+        try locked { database in
+            try database.together {
+                for frame in frames {
+                    try database.run(
+                        "DELETE FROM frame WHERE job = ? AND frame = ?",
+                        [Self.value(job), .integer(Int64(frame))])
+                }
+            }
+        }
+    }
+
+    public func frames(of job: JobID) throws -> [FrameRecord] {
+        try locked { database in
+            try database.run("SELECT * FROM frame WHERE job = ? ORDER BY frame", [Self.value(job)])
+                .map(Self.frame)
+        }
+    }
+
+    // MARK: Settings
+
+    public func setting(_ name: String) throws -> String? {
+        try locked { database in
+            try database.run("SELECT value FROM setting WHERE name = ?", [.text(name)]).first?.text("value")
+        }
+    }
+
+    /// Sets a value, or goes back to the usual one with `nil`.
+    public func set(_ name: String, to value: String?) throws {
+        try locked { database in
+            if let value {
+                try database.run(
+                    "INSERT OR REPLACE INTO setting (name, value) VALUES (?, ?)", [.text(name), .text(value)])
+            } else {
+                try database.run("DELETE FROM setting WHERE name = ?", [.text(name)])
+            }
+        }
+    }
+
+    // MARK: Rows
+
+    private static func job(_ row: Database.Row) throws -> JobRecord {
+        let placement = try row.text("placement")
+        guard let place = Placement(placement) else { throw newer(placement) }
+        return JobRecord(
+            id: JobID(try row.integer("id")), request: try value(try row.text("request")),
+            state: try state(try row.text("state")), placement: place,
+            placedAt: date(try row.real("placedAt")), addedAt: date(try row.real("addedAt")),
+            startedAt: row.isNull("startedAt") ? nil : date(try row.real("startedAt")),
+            endedAt: row.isNull("endedAt") ? nil : date(try row.real("endedAt")),
+            reason: row.isNull("reason") ? nil : try row.text("reason"),
+            isApproved: try row.integer("isApproved") != 0,
+            findings: try value(try row.text("findings")))
+    }
+
+    private static func frame(_ row: Database.Row) throws -> FrameRecord {
+        FrameRecord(
+            job: JobID(try row.integer("job")), frame: try row.integer("frame"),
+            state: try state(try row.text("state")), files: try value(try row.text("files")),
+            seconds: row.isNull("seconds") ? nil : try row.real("seconds"),
+            attempts: try row.integer("attempts"),
+            scene: row.isNull("scene") ? nil : try row.text("scene"),
+            digest: row.isNull("digest") ? nil : try row.text("digest"),
+            isChecked: try row.integer("isChecked") != 0,
+            reason: row.isNull("reason") ? nil : try row.text("reason"), at: date(try row.real("at")))
+    }
+
+    private static func state<S: RawRepresentable<String>>(_ text: String) throws -> S {
+        guard let state = S(rawValue: text) else { throw newer(text) }
+        return state
+    }
+
+    private static func newer(_ text: String) -> Database.Failure {
+        Database.Failure(message: "\"\(text)\" in the queue file comes from a newer version of Bullpen")
+    }
+
+    private static func date(_ seconds: Double) -> Date { Date(timeIntervalSince1970: seconds) }
+    private static func value(_ id: JobID) -> Database.Value { .integer(Int64(id.number)) }
+    private static func value(_ date: Date?) -> Database.Value {
+        date.map { .real($0.timeIntervalSince1970) } ?? .null
+    }
+    private static func json(_ value: some Encodable) throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return String(decoding: try encoder.encode(value), as: UTF8.self)
+    }
+    private static func value<V: Decodable>(_ text: String) throws -> V {
+        try JSONDecoder().decode(V.self, from: Data(text.utf8))
+    }
+}
+
+/// Makes sure that only one service uses a queue. Two would each start jobs. The claim ends with the program.
+private final class Claim: Sendable {
+    private let file: Int32
+
+    /// If this throws after the file was opened, `deinit` still closes it.
+    init(_ path: String, patience: Duration) throws {
+        file = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        guard file >= 0 else {
+            throw Database.Failure(message: "The queue can't be locked: \(String(cString: strerror(errno)))")
+        }
+        let end = ContinuousClock.now + patience
+        repeat {
+            if flock(file, LOCK_EX | LOCK_NB) == 0 { return }
+            usleep(50_000)
+        } while ContinuousClock.now < end
+        throw Database.Failure(message: "Another Bullpen service is using this queue")
+    }
+    deinit { if file >= 0 { close(file) } }
+}

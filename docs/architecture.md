@@ -24,7 +24,7 @@ flowchart LR
 | --- | --- | --- |
 | `BullpenCore` | Jobs, scheduling, forecasts | In progress |
 | `BullpenProtocol` | Messages between service and clients | In progress |
-| `BullpenService` | Database, processes, storage, recovery | Planned |
-| `BullpenPrograms` | Blender, ffmpeg and any command | Planned |
-| `BullpenMac` | Mac readings | Planned |
-| `BullpenFrames` | Reading and checking frames | Planned |
+| `BullpenService` | Database, processes, storage, recovery | In progress |
+| `BullpenPrograms` | Blender, ffmpeg and any command | In progress |
+| `BullpenMac` | Mac readings | In progress |
+| `BullpenFrames` | Reading and checking frames | In progress |

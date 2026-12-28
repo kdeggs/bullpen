@@ -8,15 +8,20 @@ public struct QueueSnapshot: Sendable {
     public var order: LineOrder
     /// Jobs that are waiting, rendering or on a break. The order doesn't matter.
     public var jobs: [JobFacts]
+    /// Jobs that can't run now and haven't ended either, such as paused ones. Jobs that wait for them, or are placed right
+    /// behind them, keep waiting.
+    public var standingStill: Set<JobID>
 
     public init(
-        now: Date, mac: MacState, limits: Limits = Limits(), order: LineOrder = .automatic, jobs: [JobFacts]
+        now: Date, mac: MacState, limits: Limits = Limits(), order: LineOrder = .automatic, jobs: [JobFacts],
+        standingStill: Set<JobID> = []
     ) {
         self.now = now
         self.mac = mac
         self.limits = limits
         self.order = order
         self.jobs = jobs
+        self.standingStill = standingStill
     }
 }
 
