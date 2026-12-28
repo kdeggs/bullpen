@@ -1,11 +1,11 @@
 import BullpenCore
 import BullpenFrames
 import BullpenMac
-import BullpenPrograms
 import BullpenProtocol
 import Foundation
 import Testing
 
+@testable import BullpenPrograms
 @testable import BullpenService
 
 @Suite("Running one job", .timeLimit(.minutes(1)))
@@ -215,6 +215,70 @@ struct JobRunTests {
         let worker = commandWorker("/bin/sh", "-c", "ln -s nowhere \"$0/$1.png\"", "{into}", "{frame}")
         #expect(await run(job, worker) == .failed("Frame 1 failed on every retry. The rest is finished"))
         #expect(try store.frames(of: job).first?.reason == "1.png is in the way. It isn't an ordinary file")
+    }
+
+    @Test("A finished frame that can't be looked at isn't taken for a missing one")
+    func unreadableFrame() async throws {
+        defer { remove() }
+        let job = try add()
+        let inside = output.appending(path: "beauty")
+        try FileManager.default.createDirectory(at: inside, withIntermediateDirectories: true)
+        try tinyPNG.write(to: inside.appending(path: "1.png"))
+        try store.record(
+            FrameRecord(job: job, frame: 1, state: .done, files: ["beauty/1.png"], attempts: 1, at: Date()))
+        chmod(inside.path, 0)
+        let worker = PretendWorker()
+        guard case .blocked(let reason) = await run(job, worker) else { return #expect(Bool(false)) }
+        #expect(!reason.contains("own record"), "the reason is the folder")
+        chmod(inside.path, 0o755)
+        #expect(await worker.rendered.isEmpty)
+        #expect(await run(job, worker) == .finished)
+        #expect(await worker.rendered == [2, 3])
+    }
+
+    @Test("A frame that is rendered while the drive is too slow to read it is used later")
+    func slowToRead() async throws {
+        defer { remove() }
+        let job = try add()
+        let worker = PretendWorker()
+        let folder = output
+        let isBack = DispatchSemaphore(value: 0)
+        await worker.afterEachFrame { frame in
+            guard frame == 2 else { return }
+            // Something else keeps the drive busy.
+            _ = await DriveWork.shared.run(in: folder, patience: .milliseconds(1), wait: .init()) {
+                isBack.wait()
+            }
+        }
+        var rules = JobRun.Rules()
+        rules.drivePatience = .seconds(1)
+        let first = JobRun(job, store: store, worker: worker, rules: rules)
+        #expect(await first.run { false } == .blocked("The drive with frames doesn't answer"))
+        isBack.signal()
+        let later = PretendWorker()
+        #expect(await run(job, later) == .finished)
+        #expect(await later.rendered == [3])
+    }
+
+    @Test("A scene that takes very long to read holds up neither the frames next to it nor the render")
+    func slowScene() async throws {
+        defer { remove() }
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let scene = output.appending(path: "shot.blend")
+        try Data("scene".utf8).write(to: scene)
+        let isBack = DispatchSemaphore(value: 0)
+        defer { isBack.signal() }
+        _ = await DriveWork.shared.run(
+            in: "Scene \(scene.standardized.path(percentEncoded: false))", patience: .milliseconds(1),
+            wait: .init()
+        ) { _ in isBack.wait() }
+        var rules = JobRun.Rules()
+        rules.drivePatience = .seconds(1)
+        let job = try add()
+        let running = JobRun(job, store: store, worker: PretendWorker(files: [scene.path]), rules: rules)
+        #expect(await running.run { false } == .finished)
+        // Nobody knows, so nothing is claimed.
+        #expect(try store.frames(of: job).allSatisfy { $0.scene == nil })
     }
 
     @Test("Two jobs can render into the same folder at the same time")
@@ -532,7 +596,7 @@ struct JobRunTests {
             }
         }
         var rules = JobRun.Rules()
-        rules.drivePatience = .milliseconds(300)
+        rules.drivePatience = .seconds(1)
         let first = JobRun(job, store: store, worker: worker, rules: rules)
         #expect(await first.run { false } == .blocked("The drive with frames doesn't answer"))
         #expect(await !worker.isOpen, "its program must not keep the GPU")

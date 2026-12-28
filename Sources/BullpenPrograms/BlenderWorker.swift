@@ -32,14 +32,11 @@ public actor BlenderWorker: FrameWorker {
     /// knows that it can use the frame.
     public static let finishedMark = ".finished"
 
-    private let queue = DispatchSerialQueue(label: "Blender")
-    /// Starting a program can wait for a drive, so it happens away from everything else.
-    public nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
-
     private let setup: ChildProcess.Setup
     private let asked: FrameSet?
     private let patience: Duration
     private var isInterrupted = false
+    private let wait = DriveWork.Wait()
     private var events: AsyncStream<Event>.Iterator?
     public private(set) var program: ChildProcess?
 
@@ -59,8 +56,17 @@ public actor BlenderWorker: FrameWorker {
 
     public func open(willRun: @escaping ChildProcess.WillRun) async throws -> SceneFacts {
         guard !isInterrupted else { throw FrameFailure.interrupted }
-        let program = try ChildProcess(setup, willRun: willRun)
+        let program: ChildProcess
+        do {
+            program = try await ChildProcess.launch(setup, wait: wait, willRun: willRun)
+        } catch {
+            throw isInterrupted ? FrameFailure.interrupted : error
+        }
         self.program = program
+        guard !isInterrupted else {
+            await program.stop(patience: .seconds(3))
+            throw await gone()
+        }
         events = Self.events(from: program).makeAsyncIterator()
         while let event = await next() {
             switch event.event {
@@ -105,6 +111,7 @@ public actor BlenderWorker: FrameWorker {
 
     public func interrupt() async {
         isInterrupted = true
+        wait.cutShort()
         await program?.stop(patience: .seconds(3))
     }
 

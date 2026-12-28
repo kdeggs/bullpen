@@ -18,6 +18,8 @@ public final class ChildProcess: @unchecked Sendable {
         public var hasChannel: Bool
         /// Whether it only counts as ended once everything it started has ended too. Otherwise that is ended with it.
         public var waitsForChildren = false
+        /// How long its folder and its log may take to open.
+        public var patience: Duration = .seconds(30)
 
         public init(
             command: [String], directory: String, environment: [String: String], log: String,
@@ -44,6 +46,8 @@ public final class ChildProcess: @unchecked Sendable {
             /// The folder the program should work in.
             case folder(String)
             case log(String)
+            /// One of the two didn't answer.
+            case access
         }
         public var program: String
         public var part = Part.program
@@ -60,6 +64,8 @@ public final class ChildProcess: @unchecked Sendable {
             case (.folder(let path), ENOENT): "The folder \(path) isn't there"
             case (.folder(let path), _): "The folder \(path) can't be opened: \(reason)"
             case (.log(let path), _): "The log \(path) can't be written: \(reason)"
+            case (.access, _):
+                "\(program) can't start yet. macOS may be waiting for someone to allow access to its folder"
             case (.program, ENOENT): "\(program) wasn't found"
             case (.program, EACCES): "\(program) can't be run. It isn't a program, or it isn't allowed"
             case (.program, _): "\(program) didn't start: \(reason)"
@@ -81,7 +87,26 @@ public final class ChildProcess: @unchecked Sendable {
     private var isStopping = false
     private var waiting: [UUID: CheckedContinuation<Ending?, Never>] = [:]
 
-    public init(_ setup: Setup, willRun: WillRun = { _ in }) throws {
+    /// Starts a program without waiting forever for its folder or its log. A start that takes too long is given up, and
+    /// that program never runs. Cutting `wait` short does the same at once.
+    package static func launch(
+        _ setup: Setup, wait: DriveWork.Wait, willRun: @escaping WillRun
+    ) async throws -> ChildProcess {
+        let place = "Start in \(setup.directory) with \(setup.log)"
+        let result = await DriveWork.shared.run(in: place, patience: setup.patience, wait: wait) { commit in
+            try ChildProcess(setup) { id in
+                try commit()
+                try willRun(id)
+            }
+        }
+        guard let result else {
+            throw LaunchFailure(program: setup.command.first ?? "", part: .access, code: ETIMEDOUT)
+        }
+        return try result.get()
+    }
+
+    /// Waits as long as the folder and the log take to open. `launch` doesn't.
+    init(_ setup: Setup, willRun: WillRun = { _ in }) throws {
         waitsForChildren = setup.waitsForChildren
         let program = setup.command.first ?? ""
         let path = Self.find(program, in: setup.environment["PATH"], from: setup.directory)

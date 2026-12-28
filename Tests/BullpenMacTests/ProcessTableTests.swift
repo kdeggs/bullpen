@@ -57,6 +57,10 @@ struct ProcessTableTests {
         #expect(ProcessTable([process(11, group: 10)]).isRunning(program), "its child goes on")
         #expect(!ProcessTable([process(10, group: 10, startedAt: 2)]).isRunning(program))
         #expect(!ProcessTable([process(11, group: 11)]).isRunning(program))
+        // After the Mac restarted, the same number is somebody else's.
+        let old = ProcessIdentity(pid: 10, startedAt: 1, session: "before")
+        #expect(!ProcessTable([process(11, group: 10)]).isRunning(old))
+        #expect(!ProcessTable([process(10, group: 10)]).isRunning(old))
     }
 
     @Test("A program that leads no group still counts with its children")
@@ -186,6 +190,20 @@ struct LeftOverProgramTests {
         #expect(!ProcessGroup.hasOthers(than: program.pid))
         #expect(ProcessTable.identity(of: program.pid) == nil)
         waitpid(program.pid, nil, 0)
+    }
+
+    @Test("A group that got the number of a program from before the Mac restarted gets no signal")
+    func afterRestartOfMac() async throws {
+        let program = try start("sleep 30 & exec sleep 0.1")
+        waitpid(program.pid, nil, 0)
+        #expect(ProcessGroup.hasOthers(than: program.pid))
+        var old = program
+        old.session = "before"
+        await LeftOverProgram.stop(old, patience: .milliseconds(200))
+        #expect(ProcessGroup.hasOthers(than: program.pid))
+        // This one is from the tests themselves.
+        await LeftOverProgram.stop(program, patience: .milliseconds(200))
+        #expect(!ProcessGroup.hasOthers(than: program.pid))
     }
 
     @Test("A program with the same number that isn't the one, or that leads no group, gets no signal")

@@ -434,6 +434,47 @@ struct ChangeOfMindTests {
         }
     }
 
+    @Test("What the Mac looked like before a program closed doesn't decide what starts after it")
+    func readingFromBefore() async throws {
+        defer { remove() }
+        let long = SlowJob("long", counter, isMeasured: true)
+        let big = slow("big")
+        let engine = try engine(["long": long, "big": big])
+        mac.state.withLock { $0.free = 120 << 30 }
+        _ = try await engine.add(try request("long") { $0.memoryBytes = 40 << 30 })
+        try await waitUntil("it renders") { await long.frame.reached == 1 }
+        mac.state.withLock {
+            $0.free = 80 << 30
+            $0.memory = 40 << 30
+        }
+        await engine.decide()
+        _ = try await engine.add(
+            try request("big") {
+                $0.memoryBytes = 100 << 30
+                $0.workload = .cpu
+            }, placement: .first)
+        await long.frame.open()
+        try await waitUntil("it closes") { await long.closing.reached == 1 }
+        // The program closes while this is being read.
+        let reading = Gate()
+        mac.state.withLock { $0.slow = reading }
+        let looking = Task { await engine.decide() }
+        try await waitUntil("the Mac is being read") { await reading.reached == 1 }
+        await long.closing.open()
+        try await waitUntil("it closed") { await !long.isLoaded }
+        try await settle()
+        mac.state.withLock {
+            $0.slow = nil
+            $0.free = 120 << 30
+        }
+        await reading.open()
+        await looking.value
+        try await waitUntil("the big one runs") { await big.runs == 1 }
+        #expect(await long.runs == 1, "there was no room for it")
+        await finish(big)
+        try await waitUntil("both finish") { try store.queue().isEmpty }
+    }
+
     @Test("The most memory a job has used is remembered for next time")
     func remembersMemory() async throws {
         defer { remove() }
@@ -675,12 +716,15 @@ struct ChangeOfMindTests {
         defer { remove() }
         for (macRestarted, expected) in [(false, JobRecord.State.paused), (true, .finished)] {
             let old = try leaveBehind { $0.command = ["ffmpeg"] }
-            mac.state.withLock { $0.startOfMac = Date(timeIntervalSince1970: macRestarted ? 1000 : 0) }
+            if macRestarted {
+                try store.change(old) { $0.findings.program?.session = "before" }
+                mac.state.withLock { $0.stillRunning = [] }
+            }
             let again = slow("old")
             await finish(again)
             let engine = try engine(["old": again])
             await engine.decide()
-            #expect(await again.runs == 0)
+            if !macRestarted { #expect(await again.runs == 0) }
             mac.state.withLock { $0.stillRunning = [] }
             await engine.decide()
             try await waitUntil("it is decided") { try state(old) == expected }

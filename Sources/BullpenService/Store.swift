@@ -263,6 +263,7 @@ public final class Store: @unchecked Sendable {
 private final class Claim: Sendable {
     private let file: Int32
 
+    /// If this throws after the file was opened, `deinit` still closes it.
     init(_ path: String, patience: Duration) throws {
         file = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
         guard file >= 0 else {
@@ -273,8 +274,7 @@ private final class Claim: Sendable {
             if flock(file, LOCK_EX | LOCK_NB) == 0 { return }
             usleep(50_000)
         } while ContinuousClock.now < end
-        close(file)
         throw Database.Failure(message: "Another Bullpen service is using this queue")
     }
-    deinit { close(file) }
+    deinit { if file >= 0 { close(file) } }
 }

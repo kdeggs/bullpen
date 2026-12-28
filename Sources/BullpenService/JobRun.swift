@@ -63,6 +63,7 @@ public actor JobRun {
     private var isInterrupted = false
     private var rest = Rest()
     private let wait = DriveWork.Wait()
+    private var canReadScene = true
 
     /// - Parameter startOfMac: When the Mac started. Without it, frames that were finished while no service was running
     ///   are rendered again.
@@ -89,6 +90,8 @@ public actor JobRun {
             outcome = try await render(shouldPause)
         } catch let stop as Stop {
             outcome = stop.outcome
+        } catch let problem as PlacementProblem {
+            outcome = .blocked(problem.description)
         } catch {
             outcome = .blocked(Self.noRecord(error))
         }
@@ -214,25 +217,15 @@ public actor JobRun {
         for attempt in 0... {
             if attempt > 0 { await rest.begin(rules.pauseBeforeRetry).value }
             try goOn()
-            if let folder = try store.job(id)?.request.directory {
-                guard await DriveWork.shared.answers(folder, patience: rules.folderPatience, wait: wait)
-                else {
-                    try goOn()
-                    throw Self.noAccess(folder)
-                }
-            }
             let began = clock()
             do {
                 let facts = try await worker.open(willRun: willRun)
                 isOpen = true
                 // The program has the scene in memory now, so this is the version it renders from here on.
                 let files = facts.files.map { URL(filePath: $0) }
-                // Without an answer in time, nobody can say which version it is. The render still works.
                 var version: String?
                 if let scene = files.first {
-                    version = try? await onDrive(scene.deletingLastPathComponent()) {
-                        SceneVersion.of(files: files).id
-                    }
+                    version = await self.version(of: scene, and: files)
                 }
                 try goOn()
                 let loading = clock().timeIntervalSince(began)
@@ -254,6 +247,18 @@ public actor JobRun {
             }
         }
         fatalError("The loop above only ends by returning or throwing")
+    }
+
+    /// Without an answer in time, nobody can say which version it is. The render still works, so it isn't asked again.
+    private func version(of scene: URL, and files: [URL]) async -> String? {
+        guard canReadScene else { return nil }
+        // Apart from the frames, which may go into the same folder.
+        let place = "Scene \(scene.standardized.path(percentEncoded: false))"
+        let result = await DriveWork.shared.run(in: place, patience: rules.drivePatience, wait: wait) { _ in
+            SceneVersion.of(files: files).id
+        }
+        canReadScene = result != nil
+        return try? result?.get()
     }
 
     private static func stop(for failure: ChildProcess.LaunchFailure) -> Stop {
@@ -310,6 +315,7 @@ public actor JobRun {
             (alone, found) = try await onDrive(placer.output) {
                 // The check cleans up after itself, so the folder may not exist yet.
                 try FileManager.default.createDirectory(at: placer.output, withIntermediateDirectories: true)
+                let folder = try placer.folderNumber()
                 // A program that outlives the service still finishes its frame, and nobody was there to place it.
                 let finished = try startOfMac.map { try placer.finished(since: $0) } ?? []
                 let alone = finished.compactMap { name -> Int? in
@@ -323,7 +329,17 @@ public actor JobRun {
                     // Another job may be rendering into the same folder right now.
                     return try store.job(owner.job)?.state.hasEnded ?? true
                 }
-                return (alone, records.map { ($0, Self.look(for: $0, stagedAs: names[$0.frame]!, placer)) })
+                let found = try records.map { record in
+                    (
+                        record,
+                        try Self.look(for: record, stagedAs: names[record.frame]!, placer, since: startOfMac)
+                    )
+                }
+                // A drive that went away meanwhile looks as if every frame were gone.
+                guard try placer.folderNumber() == folder else {
+                    throw PlacementProblem.system(file: placer.output.lastPathComponent, code: ENODEV)
+                }
+                return (alone, found)
             }
         } catch let stop as Stop {
             throw stop
@@ -352,19 +368,33 @@ public actor JobRun {
         }
     }
 
-    private static func look(for record: FrameRecord, stagedAs name: String, _ placer: FramePlacer) -> Found {
-        guard record.state == .placing else {
-            // It was read in full before. Now it only has to be there.
-            let areThere = record.files.allSatisfy {
-                let file = placer.output.appending(path: $0)
-                return FileManager.default.fileExists(atPath: file.path(percentEncoded: false))
-            }
-            return areThere ? .inPlace : .missing
+    private static func look(
+        for record: FrameRecord, stagedAs name: String, _ placer: FramePlacer, since startOfMac: Date?
+    ) throws -> Found {
+        // It was read in full before. Now it only has to be there.
+        if record.state == .done { return try placer.arePlaced(record.files) ? .inPlace : .missing }
+        guard let digest = record.digest else {
+            // It was rendered, and nobody could read it yet.
+            guard let startOfMac else { return .missing }
+            return try placer.wasSaved(name, since: startOfMac) ? .staged : .missing
         }
         // The crash came around the move. The name alone doesn't say whose file is there now.
-        guard !record.files.isEmpty, let digest = record.digest else { return .missing }
-        if (try? FrameDigest.of(record.files, in: placer.output)) == digest { return .inPlace }
+        if try matches(
+            digest, { () throws(FrameProblem) in try FrameDigest.of(record.files, in: placer.output) })
+        {
+            return .inPlace
+        }
         return (try? placer.digest(name)) == digest ? .staged : .missing
+    }
+
+    /// A file that is missing or being written is another one. A file that can't be read may be the one.
+    private static func matches(_ digest: String, _ read: () throws(FrameProblem) -> String) throws -> Bool {
+        do throws(FrameProblem) {
+            return try read() == digest
+        } catch {
+            if case .unreadable = error.kind { throw PlacementProblem.notWhole(error) }
+            return false
+        }
     }
 
     /// Places a frame that was rendered before. If it isn't usable after all, it renders again.
@@ -450,15 +480,19 @@ public actor JobRun {
     private func place(_ frame: FrameRecord, with placer: FramePlacer, job: JobRecord) async throws {
         let name = stagingName(frame.frame)
         var record = frame
+        // The program is done with it. If the drive doesn't answer from here on, it is still known to be rendered.
+        try store.record(record)
         do {
             (record.files, record.digest) = try await onDrive(placer.output) {
                 (try placer.staged(name), try placer.digest(name))
             }
         } catch let problem as PlacementProblem {
             if case .system = problem { throw problem }
+            try store.forget([frame.frame], of: id)
             throw FrameFailure.failed(problem.description)
         }
         guard !record.files.isEmpty else {
+            try store.forget([frame.frame], of: id)
             throw FrameFailure.failed("The render program saved no file for frame \(frame.frame)")
         }
         // From here on a crash can leave the file in place without a record that it is done.

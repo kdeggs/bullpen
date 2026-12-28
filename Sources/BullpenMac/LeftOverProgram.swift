@@ -18,11 +18,12 @@ public enum LeftOverProgram {
         }
     }
 
-    /// The program itself, or what it left behind in its group. macOS gives no new process the number of a group that
-    /// still has members.
+    /// The program itself, or what it left behind in its group. Until the Mac restarts, macOS gives no new process the
+    /// number of a group that still has members.
     private static func isRunning(_ program: ProcessIdentity) -> Bool {
         if let now = ProcessTable.identity(of: program.pid) { return now == program }
-        return ProcessGroup.hasOthers(than: program.pid)
+        return program.session == ProcessIdentity.thisSession
+            && ProcessGroup.hasOthers(than: program.pid)
     }
 
     private static func leadsItsGroup(_ program: ProcessIdentity) -> Bool {

@@ -15,8 +15,8 @@ Two mistakes would break the promises Bullpen makes: acting on a program from tw
 - A job takes up its place until its program is gone, whatever its state says.
 - A program is started suspended, saved with the job, and only then allowed to run. If it can't be saved, it never runs. If the service ends in between, macOS ends the suspended program.
 - What a program started counts as part of it. When the program fails or is stopped, that is ended with it. When a command that runs as one piece ends well, its job waits for what is still running.
-- File work happens apart from the job and has a time limit. When a drive doesn't answer, the job closes its program, gives its place back and is tried again later.
-- After a restart, a program that is still running counts until it is gone. Bullpen looks up the process number together with its start time right before any signal, so a signal can't reach another program with the same number.
+- File work and starting a program happen apart from the job and have a time limit. When a drive doesn't answer, the job closes its program, gives its place back and is tried again later.
+- After a restart, a program that is still running counts until it is gone. Bullpen looks up the process number together with its start time and the current session of the Mac right before any signal, so a signal can't reach another program with the same number.
 
 ## Consequences
 

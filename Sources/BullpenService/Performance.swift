@@ -139,10 +139,6 @@ public actor TurnRun: Performance {
 
 /// A command that can't be split into frames. It runs from start to end.
 public actor CommandRun: Performance {
-    private let queue = DispatchSerialQueue(label: "Whole command")
-    /// Starting a program can wait for a drive, so it happens away from everything else.
-    public nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
-
     private var setup: ChildProcess.Setup
     private let retries: Int
     private let pauseBeforeRetry: Duration
@@ -171,17 +167,14 @@ public actor CommandRun: Performance {
         for attempt in 0...retries {
             if attempt > 0, !isInterrupted { await rest.begin(pauseBeforeRetry).value }
             if isInterrupted { return .interrupted }
-            guard await DriveWork.shared.answers(setup.directory, patience: .seconds(5), wait: wait) else {
-                return isInterrupted
-                    ? .interrupted : .blocked("Waiting for macOS to allow access to \(setup.directory)")
-            }
-            if isInterrupted { return .interrupted }
             do {
-                let started = try ChildProcess(setup, willRun: willRun)
+                let started = try await ChildProcess.launch(setup, wait: wait, willRun: willRun)
                 program = started
+                if isInterrupted { await started.stop() }
                 last = await started.end()
                 program = nil
             } catch let failure as ChildProcess.LaunchFailure {
+                if isInterrupted { return .interrupted }
                 return failure.mayPass ? .blocked(failure.sentence) : .failed(failure.sentence)
             } catch {
                 return .blocked(JobRun.noRecord(error))

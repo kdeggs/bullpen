@@ -6,15 +6,12 @@ import Foundation
 /// `{frame}` becomes the frame number, `{frame:4}` the same with leading zeros, and `{into}` the folder the command
 /// has to save in.
 public actor CommandWorker: FrameWorker {
-    private let queue = DispatchSerialQueue(label: "Command")
-    /// Starting a program can wait for a drive, so it happens away from everything else.
-    public nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
-
     private let command: [String]
     private let setup: ChildProcess.Setup
     private let frames: FrameSet?
     private var willRun: ChildProcess.WillRun = { _ in }
     private var isInterrupted = false
+    private let wait = DriveWork.Wait()
     public private(set) var program: ChildProcess?
 
     public init(_ command: [String], frames: FrameSet?, setup: ChildProcess.Setup) {
@@ -60,9 +57,15 @@ public actor CommandWorker: FrameWorker {
         var setup = setup
         setup.command = Self.fill(
             command, frame: frame, into: folder.hasSuffix("/") ? String(folder.dropLast()) : folder)
-        let started = try ChildProcess(setup, willRun: willRun)
+        let started: ChildProcess
+        do {
+            started = try await ChildProcess.launch(setup, wait: wait, willRun: willRun)
+        } catch {
+            throw isInterrupted ? FrameFailure.interrupted : error
+        }
         program = started
         defer { program = nil }
+        if isInterrupted { await started.stop() }
         let ending = await started.end()
         // Nothing stays open between frames, so a failure never means starting something again first.
         if isInterrupted { throw FrameFailure.interrupted }
@@ -72,6 +75,7 @@ public actor CommandWorker: FrameWorker {
     public func close() async {}
     public func interrupt() async {
         isInterrupted = true
+        wait.cutShort()
         await program?.stop()
     }
 }

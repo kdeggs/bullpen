@@ -1,16 +1,29 @@
 import Darwin
 import Foundation
 
-/// One run of one program. macOS reuses process numbers, so the number alone could mean a different program later.
+/// One run of one program. macOS reuses process numbers, so the number alone could mean a different program later, above
+/// all after the Mac restarted.
 public struct ProcessIdentity: Hashable, Sendable, Codable {
     public var pid: Int32
     /// Microseconds since 1970. A whole number, so it survives being stored and compared.
     public var startedAt: Int64
+    /// Identifies the time from one start of the Mac to the next.
+    public var session: String
 
-    public init(pid: Int32, startedAt: Int64) {
+    public init(pid: Int32, startedAt: Int64, session: String = Self.thisSession) {
         self.pid = pid
         self.startedAt = startedAt
+        self.session = session
     }
+
+    /// The time since the Mac started last. It stays the same when somebody changes the clock.
+    public static let thisSession: String = {
+        var size = 0
+        guard sysctlbyname("kern.bootsessionuuid", nil, &size, nil, 0) == 0, size > 0 else { return "" }
+        var text = [UInt8](repeating: 0, count: size)
+        guard sysctlbyname("kern.bootsessionuuid", &text, &size, nil, 0) == 0 else { return "" }
+        return String(decoding: text.prefix { $0 != 0 }, as: UTF8.self)
+    }()
 
     public var startTime: Date { Date(timeIntervalSince1970: Double(startedAt) / 1_000_000) }
 }
@@ -63,11 +76,12 @@ public struct ProcessTable: Sendable {
 
     /// Whether the program is still there, or, if it led a group, anything it left behind in that group.
     ///
-    /// macOS doesn't give a number to a new process while a group still has it, so what is left in the group belongs to
-    /// this program.
+    /// Until the Mac restarts, macOS doesn't give a number to a new process while a group still has it. So what is left in
+    /// the group belongs to this program.
     public func isRunning(_ program: ProcessIdentity) -> Bool {
         if let process = byPID[program.pid] { return process.identity == program }
-        return processes.contains { $0.group == program.pid }
+        return program.session == ProcessIdentity.thisSession
+            && processes.contains { $0.group == program.pid }
     }
 
     /// The process with this number, its group if it leads one, and everything they started, in whatever group that is

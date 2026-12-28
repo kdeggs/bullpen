@@ -14,13 +14,10 @@ public struct MacReading: Sendable {
     public var memory: [ProcessIdentity: Int64]
     /// Programs from before a restart that are still running.
     public var stillRunning: Set<ProcessIdentity>
-    /// When the Mac started.
-    public var startOfMac: Date?
 
     public init(
         totalMemory: Int64, freeMemory: Int64, outsideGPUJobs: [String] = [], hold: MacHold? = nil,
-        memory: [ProcessIdentity: Int64] = [:], stillRunning: Set<ProcessIdentity> = [],
-        startOfMac: Date? = nil
+        memory: [ProcessIdentity: Int64] = [:], stillRunning: Set<ProcessIdentity> = []
     ) {
         self.totalMemory = totalMemory
         self.freeMemory = freeMemory
@@ -28,7 +25,6 @@ public struct MacReading: Sendable {
         self.hold = hold
         self.memory = memory
         self.stillRunning = stillRunning
-        self.startOfMac = startOfMac
     }
 }
 
@@ -65,8 +61,7 @@ public struct ThisMac: MacReader {
         let outside = OutsideRenders.find(in: processes, ours: running.union(stillRunning).map(\.pid))
         var reading = MacReading(
             totalMemory: memory.total, freeMemory: memory.free,
-            outsideGPUJobs: outside.filter(\.isGPUJob).map(\.name), stillRunning: stillRunning,
-            startOfMac: ProcessTable.startOfMac())
+            outsideGPUJobs: outside.filter(\.isGPUJob).map(\.name), stillRunning: stillRunning)
         for program in running { reading.memory[program] = processes.memory(of: program.pid) }
         return reading
     }

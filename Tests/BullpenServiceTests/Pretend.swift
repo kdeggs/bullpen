@@ -15,21 +15,25 @@ final class PretendMac: MacReader {
         var outside: [String] = []
         var hold: MacHold?
         var stillRunning: Set<ProcessIdentity> = []
-        var startOfMac: Date?
         /// What each program takes, once it is asked for.
         var memory: Int64 = 1 << 20
         var freeDisk: Int64?
+        /// Holds back what was read until a test opens it.
+        var slow: Gate?
     }
     let state = Shared(State())
 
     func read(ours: Set<ProcessIdentity>, leftOver: Set<ProcessIdentity>) async -> MacReading? {
-        state.withLock { state in
+        let slow = state.withLock { $0.slow }
+        let reading = state.withLock { state in
             MacReading(
                 totalMemory: 128 << 30, freeMemory: state.free, outsideGPUJobs: state.outside,
                 hold: state.hold,
                 memory: Dictionary(uniqueKeysWithValues: ours.map { ($0, state.memory) }),
-                stillRunning: state.stillRunning.intersection(leftOver), startOfMac: state.startOfMac)
+                stillRunning: state.stillRunning.intersection(leftOver))
         }
+        await slow?.wait()
+        return reading
     }
     func freeSpace(at folder: String) -> Int64? { state.withLock { $0.freeDisk } }
 }
@@ -168,6 +172,7 @@ actor PretendWorker: FrameWorker {
     private(set) var rendered: [Int] = []
     private(set) var opened = 0
     private(set) var isOpen = false
+    private var isInterrupted = false
     private var plan: [Int: [Behavior]] = [:]
     private var openings: [FrameFailure] = []
     private let scene: SceneFacts
@@ -189,6 +194,7 @@ actor PretendWorker: FrameWorker {
     func afterEachFrame(_ work: @escaping @Sendable (Int) async -> Void) { afterFrame = work }
 
     func open(willRun: @escaping ChildProcess.WillRun) async throws -> SceneFacts {
+        if isInterrupted { throw FrameFailure.interrupted }
         opened += 1
         if !openings.isEmpty { throw openings.removeFirst() }
         isOpen = true
@@ -198,6 +204,7 @@ actor PretendWorker: FrameWorker {
     func render(_ frame: Int, into folder: String, progress: @escaping @Sendable (Int, Int) -> Void)
         async throws
     {
+        if isInterrupted { throw FrameFailure.interrupted }
         #expect(isOpen, "asked for a frame while no program was open")
         rendered.append(frame)
         progress(1, 2)
@@ -216,5 +223,8 @@ actor PretendWorker: FrameWorker {
     }
 
     func close() { isOpen = false }
-    func interrupt() { isOpen = false }
+    func interrupt() {
+        isInterrupted = true
+        isOpen = false
+    }
 }

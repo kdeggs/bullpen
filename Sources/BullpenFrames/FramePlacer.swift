@@ -98,14 +98,36 @@ public struct FramePlacer: Sendable {
             guard try moves.look(folder.appending(path: Self.finishedMark))?.isFile == true else {
                 return false
             }
-            let files = try staged(id) + [Self.finishedMark]
-            return files.allSatisfy { file in
+            return try wasSaved(id, since: start)
+        }
+    }
+
+    /// Whether there are staged files for this frame, all of them saved since the Mac started.
+    public func wasSaved(_ id: String, since start: Date) throws -> Bool {
+        let folder = hidden.staging.appending(path: id, directoryHint: .isDirectory)
+        let files = try staged(id)
+        return !files.isEmpty
+            && files.allSatisfy { file in
                 guard let stamp = FileBytes.Stamp(path: folder.appending(path: file).plainPath) else {
                     return false
                 }
                 return Double(stamp.changed) / 1e9 > start.timeIntervalSince1970
             }
+    }
+
+    /// Whether all of these are in the output folder. Throws when that can't be found out.
+    public func arePlaced(_ files: [String]) throws -> Bool {
+        try files.allSatisfy { try moves.look(output.appending(path: $0)) != nil }
+    }
+
+    /// Identifies the output folder itself, so that a drive that goes away shows. Throws when there is none.
+    public func folderNumber() throws -> UInt64 {
+        // Follows a link to a folder on another drive.
+        var info = stat()
+        guard stat(output.plainPath, &info) == 0 else {
+            throw PlacementProblem.system(file: output.lastPathComponent, code: errno)
         }
+        return info.st_ino
     }
 
     private func deleteStaging(_ id: String) throws {

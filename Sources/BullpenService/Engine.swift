@@ -76,6 +76,8 @@ public actor Engine {
     private var frontSince: [JobID: Date] = [:]
     /// The times each long render stood still for quick jobs.
     private var given: [JobID: [ClosedRange<Date>]] = [:]
+    /// Counts programs that went away.
+    private var changes = 0
     private var isDeciding = false
     private var mustDecideAgain = false
 
@@ -125,11 +127,20 @@ public actor Engine {
         guard !isDeciding else { return }
         isDeciding = true
         defer { isDeciding = false }
+        var rereads = 0
         while mustDecideAgain {
             mustDecideAgain = false
             let programs = Set(active.values.compactMap(\.program.identity))
             let before = Set(leftOver.values.map(\.program))
+            let changesBefore = changes
             guard let reading = await mac.read(ours: programs, leftOver: before) else { return }
+            if changes != changesBefore, rereads < 5 {
+                // A program closed meanwhile, so this is no longer how the Mac looks.
+                rereads += 1
+                mustDecideAgain = true
+                continue
+            }
+            rereads = 0
             // Nothing waits in there, so the queue can't change halfway.
             decide(reading, askedAbout: before)
         }
@@ -177,7 +188,7 @@ public actor Engine {
     private func letGo(_ reading: MacReading, askedAbout before: Set<ProcessIdentity>) {
         for (id, left) in leftOver
         where before.contains(left.program) && !reading.stillRunning.contains(left.program) {
-            let isFromBefore = reading.startOfMac.map { left.program.startTime < $0 } ?? false
+            let isFromBefore = left.program.session != ProcessIdentity.thisSession
             do {
                 try store.change(id) {
                     if $0.findings.program == left.program { $0.findings.program = nil }
@@ -325,6 +336,7 @@ public actor Engine {
             outcome = .failed("\(error)")
         }
         active[id] = nil
+        changes += 1
         // From here on, nothing of it runs any more.
         ended[id] = outcome
         writeDownEnds()
@@ -338,6 +350,7 @@ public actor Engine {
         while !active[id]!.mustLeave {
             if active[id]!.mustClose {
                 await performance.close()
+                changes += 1
                 active[id]!.mustClose = false
                 active[id]!.isLoaded = false
                 // A reading from before the close must not count it again.
@@ -352,6 +365,7 @@ public actor Engine {
                 if active[id]!.isOver { continue }
                 active[id]!.isLoaded = isLoaded
                 if !isLoaded, !job.request.isTurn {
+                    changes += 1
                     active[id]!.program.identity = nil
                     active[id]!.memory = 0
                 }
