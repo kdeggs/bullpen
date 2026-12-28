@@ -181,7 +181,8 @@ struct CallerTests {
         #expect(name("/opt/bin/codex") == "Codex")
         #expect(name("/opt/claude/versions/2.1.0") == "Claude Code")
         #expect(name("/opt/bin/node", ["node", "/opt/bin/claude"]) == "Claude Code")
-        #expect(name("claude") == "Claude Code")
+        #expect(name("claude") == "Claude Code" && name("2.1.0") == "Claude Code")
+        #expect(name("/opt/bin/codex-aarch64-apple-darwin") == "Codex" && name("codex-aarch64-ap") == "Codex")
         #expect(name("/bin/zsh", ["zsh", "-c", "codex"]) == nil)
         #expect(name(nil) == nil)
     }

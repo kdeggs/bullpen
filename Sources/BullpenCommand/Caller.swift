@@ -46,9 +46,15 @@ enum Caller {
     static func agent(running program: RunningProcess) -> String? {
         for path in [program.executable].compactMap(\.self) + (program.arguments ?? []).prefix(2) {
             let parts = path.split(separator: "/")
-            if parts.last == "codex" { return "Codex" }
-            // The program can also be named after its version, inside a folder of this name.
-            if parts.last == "claude" || path.contains("/claude/versions/") { return "Claude Code" }
+            // Its download is named after the kind of Mac.
+            if parts.last == "codex" || parts.last?.hasPrefix("codex-aarch64") == true { return "Codex" }
+            // The program can also be named after its version, inside a folder of this name. A sandbox may leave only
+            // the version.
+            if parts.last == "claude" || path.contains("/claude/versions/")
+                || path.wholeMatch(of: /\d+\.\d+\.\d+/) != nil
+            {
+                return "Claude Code"
+            }
         }
         return nil
     }

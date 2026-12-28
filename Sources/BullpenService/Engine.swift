@@ -587,8 +587,9 @@ public actor Engine {
                 }
                 let isForJob = active[id]!.breakFor != nil
                 let other = active[id]!.breakFor.flatMap { try? store.job($0) }?.request.name
-                store.note(.paused, other.map { "Paused for \($0)" } ?? "Paused", for: id, at: clock())
-                if other == nil, (try? store.job(id))?.state == .paused { notedPauses.insert(id) }
+                let isNoted = store.note(
+                    .paused, other.map { "Paused for \($0)" } ?? "Paused", for: id, at: clock())
+                if isNoted, other == nil, (try? store.job(id))?.state == .paused { notedPauses.insert(id) }
                 active[id]!.mustRender = false
                 active[id]!.breakFor = nil
                 // Only what other jobs take counts as given to them, and not a wait for power or room.
