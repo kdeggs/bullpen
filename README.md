@@ -56,7 +56,7 @@ cd bullpen
 make check
 ```
 
-The [architecture](docs/architecture.md) and the [design decisions](docs/decisions/README.md) explain how it fits together.
+The app and the command talk to one background service through a [documented interface](docs/protocol.md). The [architecture](docs/architecture.md) and the [design decisions](docs/decisions/README.md) explain how it fits together.
 
 ## Contributing
 
