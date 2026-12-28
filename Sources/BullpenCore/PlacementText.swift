@@ -19,7 +19,9 @@ extension Placement: LosslessStringConvertible, Codable {
         case "next": self = .byHand(.next)
         case "hold": self = .byHand(.hold)
         default:
-            guard text.hasPrefix("after:"), let number = Int(text.dropFirst(6)), number > 0 else { return nil }
+            guard text.hasPrefix("after:"), let number = Int(text.dropFirst(6)), number > 0 else {
+                return nil
+            }
             self = .byHand(.after(JobID(number)))
         }
     }
@@ -28,7 +30,8 @@ extension Placement: LosslessStringConvertible, Codable {
         let container = try decoder.singleValueContainer()
         let text = try container.decode(String.self)
         guard let placement = Placement(text) else {
-            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Not a placement: \(text)")
+            throw DecodingError.dataCorruptedError(
+                in: container, debugDescription: "Not a placement: \(text)")
         }
         self = placement
     }

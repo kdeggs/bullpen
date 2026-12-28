@@ -8,3 +8,4 @@ Choices that are hard to reverse, with their reasons. To change one, add a new r
 | [0002](0002-plain-launch-agent.md) | Install the service as a plain launch agent |
 | [0003](0003-one-blender-per-job.md) | Keep one Blender open per job and stage every frame |
 | [0004](0004-try-a-break-before-asking.md) | Try a break before asking for it |
+| [0005](0005-ask-for-folder-access-first.md) | Check folder access before a job starts, and run as a Standard agent |

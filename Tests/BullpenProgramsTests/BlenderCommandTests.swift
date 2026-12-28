@@ -15,8 +15,14 @@ struct BlenderCommandTests {
         arguments: [
             ("blender -b shot.blend -a", "blender -b shot.blend -P driver.py"),
             ("blender -b shot.blend -s 10 -e 20 -a", "blender -b shot.blend -s 10 -e 20 -P driver.py"),
-            ("blender -b shot.blend -o /out/f_ -F PNG -f 1", "blender -b shot.blend -o /out/f_ -F PNG -P driver.py"),
-            ("blender -b shot.blend -P setup.py -a -- --night", "blender -b shot.blend -P setup.py -P driver.py -- --night"),
+            (
+                "blender -b shot.blend -o /out/f_ -F PNG -f 1",
+                "blender -b shot.blend -o /out/f_ -F PNG -P driver.py"
+            ),
+            (
+                "blender -b shot.blend -P setup.py -a -- --night",
+                "blender -b shot.blend -P setup.py -P driver.py -- --night"
+            ),
             ("blender -b shot.blend -f 1 -f 5", "blender -b shot.blend -P driver.py"),
             // Without -b, Blender would open a window.
             ("blender shot.blend -a", "blender -b shot.blend -P driver.py"),
@@ -27,15 +33,21 @@ struct BlenderCommandTests {
 
     @Test("Only an option renders, not a value or a script's own argument that looks like one")
     func looksLikeAnOption() throws {
-        #expect(throws: BlenderCommand.Problem.noFramesAsked) { try driven("blender -b shot.blend -P own.py -- -a") }
+        #expect(throws: BlenderCommand.Problem.noFramesAsked) {
+            try driven("blender -b shot.blend -P own.py -- -a")
+        }
         #expect(throws: BlenderCommand.Problem.noFramesAsked) { try driven("blender -b shot.blend -o -a") }
     }
 
     @Test("Frames after -f are read, and -a leaves them to the scene")
     func frames() throws {
-        #expect(try BlenderCommand(["blender", "-b", "a.blend", "-f", "1,5..8"]).frames == FrameSet(parsing: "1,5-8"))
+        #expect(
+            try BlenderCommand(["blender", "-b", "a.blend", "-f", "1,5..8"]).frames
+                == FrameSet(parsing: "1,5-8"))
         #expect(try BlenderCommand(["blender", "-b", "a.blend", "-a"]).frames == nil)
-        #expect(try BlenderCommand(["blender", "a.blend", "-f", "1", "-f", "5"]).frames == FrameSet(parsing: "1,5"))
+        #expect(
+            try BlenderCommand(["blender", "a.blend", "-f", "1", "-f", "5"]).frames
+                == FrameSet(parsing: "1,5"))
     }
 
     @Test("Says what is wrong with a command it can't split")

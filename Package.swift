@@ -18,7 +18,8 @@ let package = Package(
         .target(
             name: "BullpenService",
             dependencies: [
-                "BullpenCore", "BullpenPrograms", "BullpenProtocol", .product(name: "GRDB", package: "GRDB.swift"),
+                "BullpenCore", "BullpenPrograms", "BullpenProtocol",
+                .product(name: "GRDB", package: "GRDB.swift"),
             ]),
         .testTarget(name: "BullpenCoreTests", dependencies: ["BullpenCore"]),
         .testTarget(name: "BullpenProtocolTests", dependencies: ["BullpenProtocol"]),

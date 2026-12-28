@@ -7,7 +7,8 @@ import Testing
 
 @Suite("Storage")
 struct StoreTests {
-    private let folder = FileManager.default.temporaryDirectory.appending(path: "bullpen-\(UUID().uuidString)")
+    private let folder = FileManager.default.temporaryDirectory.appending(
+        path: "bullpen-\(UUID().uuidString)")
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
     private func request(_ name: String = "Opening shot") throws -> JobRecord.Request {

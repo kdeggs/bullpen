@@ -202,7 +202,8 @@ public final class Store: Sendable {
             id: JobID(row["id"]), request: try value(row["request"]),
             state: try state(row["state"]), placement: try value(row["placement"]),
             placedAt: date(row["placedAt"]), addedAt: date(row["addedAt"]),
-            startedAt: (row["startedAt"] as Double?).map(date), endedAt: (row["endedAt"] as Double?).map(date),
+            startedAt: (row["startedAt"] as Double?).map(date),
+            endedAt: (row["endedAt"] as Double?).map(date),
             reason: row["reason"], isApproved: row["isApproved"])
     }
 

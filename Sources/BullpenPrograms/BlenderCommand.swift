@@ -17,7 +17,8 @@ public struct BlenderCommand: Hashable, Sendable {
             switch self {
             case .noFramesAsked:
                 "This Blender command doesn't render frames by itself. Add -a or -f, or give the command for one frame"
-            case .relativeFrame(let text): "Bullpen can't tell which frame -f \(text) means. Use the frame's number"
+            case .relativeFrame(let text):
+                "Bullpen can't tell which frame -f \(text) means. Use the frame's number"
             case .missingValue(let option): "\(option) needs a value"
             case .badFrames(let text): "\"\(text)\" isn't a list of frames"
             }
@@ -83,16 +84,21 @@ public struct BlenderCommand: Hashable, Sendable {
         if text.hasPrefix("+") || text.hasPrefix("-") { throw .relativeFrame(text) }
         // Blender writes a range as 1..10.
         let plain = text.replacing("..", with: "-")
-        guard let frames = try? FrameSet(parsing: [earlier?.description, plain].compactMap(\.self).joined(separator: ","))
+        guard
+            let frames = try? FrameSet(
+                parsing: [earlier?.description, plain].compactMap(\.self).joined(separator: ","))
         else { throw .badFrames(text) }
         return frames
     }
 
     /// Options whose next word is a value, so that a value such as `-a` isn't taken for an option.
     private static let takesValue: Set<String> = [
-        "-s", "--frame-start", "-e", "--frame-end", "-j", "--frame-jump", "-o", "--render-output", "-E", "--engine",
-        "-t", "--threads", "-F", "--render-format", "-x", "--use-extension", "-S", "--scene", "-P", "--python",
-        "--python-text", "--python-expr", "--python-exit-code", "--addons", "--log", "--log-level", "--log-file",
+        "-s", "--frame-start", "-e", "--frame-end", "-j", "--frame-jump", "-o", "--render-output", "-E",
+        "--engine",
+        "-t", "--threads", "-F", "--render-format", "-x", "--use-extension", "-S", "--scene", "-P",
+        "--python",
+        "--python-text", "--python-expr", "--python-exit-code", "--addons", "--log", "--log-level",
+        "--log-file",
         "--gpu-backend", "--gpu-vsync", "--debug-value", "--app-template", "--verbose", "--cycles-device",
         "--command", "-c",
     ]

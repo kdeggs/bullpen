@@ -15,7 +15,9 @@ struct PlacementTextTests {
         #expect(Placement(text) == placement)
     }
 
-    @Test("Anything else is refused", arguments: ["", "First", "after:", "after:0", "after:-1", "after:x", "last"])
+    @Test(
+        "Anything else is refused",
+        arguments: ["", "First", "after:", "after:0", "after:-1", "after:x", "last"])
     func refuses(text: String) {
         #expect(Placement(text) == nil)
     }
