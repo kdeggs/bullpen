@@ -104,7 +104,7 @@ Every waiting job says why it is waiting and what has to happen next. Settings c
 ### Sharing the Mac
 
 - Decide what can run together from free memory, GPU load and what each job used last time.
-- Start careful: one GPU job at a time until there is real history on that Mac.
+- Start careful: one GPU job at a time, until the owner raises the limit.
 - Set limits by hand at any time: jobs at once, memory to keep free, lowest disk space.
 - While someone is using the Mac, set no limits, run one job at a time, or pause. Hold long renders for set hours: any job estimated at more than an hour, or with no estimate.
 - On laptops, pause at a chosen battery level and continue on power.
