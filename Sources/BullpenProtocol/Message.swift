@@ -128,15 +128,24 @@ public enum Wire {
 
     private struct Asking<A: Ask>: Encodable {
         let version: ProtocolVersion, id: Int, ask: String, with: A
-        enum CodingKeys: String, CodingKey { case version = "v", id, ask, with }
+        enum CodingKeys: String, CodingKey {
+            case version = "v"
+            case id, ask, with
+        }
     }
     private struct Answering<Answer: Encodable>: Encodable {
         let version: ProtocolVersion, id: Int, answer: Answer
-        enum CodingKeys: String, CodingKey { case version = "v", id, answer }
+        enum CodingKeys: String, CodingKey {
+            case version = "v"
+            case id, answer
+        }
     }
     private struct Refusing: Encodable {
         let version: ProtocolVersion, id: Int, problem: Problem
-        enum CodingKeys: String, CodingKey { case version = "v", id, problem }
+        enum CodingKeys: String, CodingKey {
+            case version = "v"
+            case id, problem
+        }
     }
     private struct AskBody<A: Ask>: Decodable { let with: A }
     private struct AnswerBody<Answer: Decodable>: Decodable { let answer: Answer?, problem: Problem? }
