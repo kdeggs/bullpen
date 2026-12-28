@@ -210,12 +210,16 @@ public final class Store: @unchecked Sendable {
     // MARK: Events
 
     /// Adds a line to the log of a job. The log is for people, so a line that can't be written stops nothing.
-    public func note(_ kind: JobEvent.Kind, _ text: String, for job: JobID, at now: Date) {
-        _ = try? locked { database in
+    ///
+    /// - Returns: Whether it was written down.
+    @discardableResult
+    public func note(_ kind: JobEvent.Kind, _ text: String, for job: JobID, at now: Date) -> Bool {
+        let written = try? locked { database in
             try database.run(
                 "INSERT INTO event (job, at, kind, text) VALUES (?, ?, ?, ?)",
                 [Self.value(job), Self.value(now), .text(kind.rawValue), .text(text)])
         }
+        return written != nil
     }
 
     /// The lines after a number, oldest first.

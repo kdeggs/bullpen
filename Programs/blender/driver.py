@@ -115,7 +115,15 @@ class Driver:
         paths = {os.path.normpath(path) for path in [self.bpy.data.filepath, *linked] if path}
         # Blender comes with files of its own, such as brushes. Those change with Blender, not with the scene.
         own = os.path.normpath(self.bpy.utils.resource_path("LOCAL")) + os.sep
-        return sorted(path for path in paths if not path.startswith(own))
+        # It also names a folder for simulation caches next to each scene, even if nothing was ever saved in it.
+        caches = {
+            os.path.join(os.path.dirname(path), "blendcache_" + os.path.basename(path).removesuffix(".blend"))
+            for path in paths if path.endswith(".blend")
+        }
+        return sorted(
+            path for path in paths
+            if not path.startswith(own) and (path not in caches or os.path.exists(path))
+        )
 
     def output_nodes(self):
         """The File Output nodes of the scene, also inside groups. They save files of their own with every frame."""

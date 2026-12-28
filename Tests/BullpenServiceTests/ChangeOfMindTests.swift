@@ -154,6 +154,67 @@ struct ChangeOfMindTests {
         await finish(next)
     }
 
+    @Test("A pause is in the log once")
+    func pauseIsNotedOnce() async throws {
+        defer { remove() }
+        let shot = slow("shot")
+        let engine = try engine(["shot": shot])
+        let job = try await engine.add(try request("shot"))
+        try await waitUntil("it renders") { await shot.frame.reached == 1 }
+        try await engine.pause(job.id)
+        await shot.frame.open()
+        try await waitUntil("it closes") { await shot.closing.reached == 1 }
+        await shot.closing.open()
+        try await waitUntil("it is gone") {
+            let paused = try #require(try store.job(job.id))
+            return await engine.state(of: paused).state == .paused
+        }
+        #expect(try state(job.id) == .paused)
+        #expect(try store.events(of: job.id).map(\.text) == ["Added by Script", "Started", "Paused"])
+    }
+
+    @Test("A pause that couldn't be written down at first still gets into the log")
+    func pauseIsNotedLater() async throws {
+        defer { remove() }
+        let shot = slow("shot")
+        let engine = try engine(["shot": shot])
+        let job = try await engine.add(try request("shot"))
+        try await waitUntil("it renders") { await shot.frame.reached == 1 }
+        try await engine.pause(job.id)
+        var file: OpaquePointer?
+        #expect(sqlite3_open(home.appending(path: "bullpen.sqlite").path, &file) == SQLITE_OK)
+        defer { sqlite3_close(file) }
+        let refuse = "CREATE TRIGGER refuse BEFORE INSERT ON event BEGIN SELECT RAISE(ABORT, 'no'); END"
+        #expect(sqlite3_exec(file, refuse, nil, nil, nil) == SQLITE_OK)
+        await shot.frame.open()
+        try await waitUntil("it closes") { await shot.closing.reached == 1 }
+        #expect(sqlite3_exec(file, "DROP TRIGGER refuse", nil, nil, nil) == SQLITE_OK)
+        await shot.closing.open()
+        try await waitUntil("it is in the log") { try store.events(of: job.id).last?.text == "Paused" }
+    }
+
+    @Test("The log says it when somebody pauses a job that stands still already")
+    func pauseWhileStandingStill() async throws {
+        defer { remove() }
+        let shot = slow("shot")
+        let engine = try engine(["shot": shot])
+        let job = try await engine.add(try request("shot"))
+        try await waitUntil("it renders") { await shot.frame.reached == 1 }
+        mac.state.withLock { $0.hold = .queuePaused }
+        await engine.decide()
+        await finish(shot)
+        try await waitUntil("it stands still") {
+            try store.events(of: job.id).last?.text == "Paused"
+        }
+        try await engine.pause(job.id)
+        try await waitUntil("it is gone") {
+            let paused = try #require(try store.job(job.id))
+            return await engine.state(of: paused).state == .paused
+        }
+        #expect(
+            try store.events(of: job.id).map(\.text) == ["Added by Script", "Started", "Paused", "Paused"])
+    }
+
     @Test("What a person asks for while the program closes is what happens", arguments: ["cancel", "resume"])
     func whileClosing(_ wish: String) async throws {
         defer { remove() }

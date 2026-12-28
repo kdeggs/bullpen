@@ -57,6 +57,7 @@ Never stop a render you didn't start, inside or outside Bullpen. To go ahead of 
 
 - **The service can't be reached** (exit code 3, or 125 from `turn`): the message says what to change. If the user hasn't asked for Bullpen, do the work without it.
 - **You aren't recognized:** add `--as "Your name"` to commands that change something.
+- **Blender ends with code 134 and names `MetalKernelPipeline`:** Blender 5.2 sometimes crashes while it gets the GPU ready. A Bullpen job tries again by itself. In your own script, set `CYCLES_METAL_DISABLE_BINARY_ARCHIVES=1` for Blender, or start it again.
 - **Something is missing:** finish the work your own way, then save a draft for the user. Nothing is posted.
 
 ```

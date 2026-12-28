@@ -10,7 +10,7 @@ import unittest
 from driver import Channel, Driver
 
 
-def pretend_blender(render, movie=False, engine="CYCLES", nodes=()):
+def pretend_blender(render, movie=False, engine="CYCLES", nodes=(), more=()):
     settings = types.SimpleNamespace(
         filepath="//frames/shot_", use_overwrite=False, use_placeholder=True, is_movie_format=movie,
         resolution_x=3840, resolution_y=2160, resolution_percentage=50, engine=engine, fps=24, fps_base=1.0,
@@ -21,7 +21,10 @@ def pretend_blender(render, movie=False, engine="CYCLES", nodes=()):
         render=settings, frame_start=1, frame_end=240, frame_step=1, cycles=types.SimpleNamespace(samples=128),
         compositing_node_group=types.SimpleNamespace(name="Compositing", nodes=list(nodes)),
     )
-    linked = ["/projects/one/wood.png", "/projects/one/textures/../wood.png", "/blender/5.2/brushes.blend"]
+    linked = [
+        "/projects/one/wood.png", "/projects/one/textures/../wood.png", "/blender/5.2/brushes.blend",
+        "/projects/one/blendcache_shot", *more,
+    ]
     bpy = types.SimpleNamespace(
         data=types.SimpleNamespace(filepath="/projects/one/shot.blend"),
         path=types.SimpleNamespace(abspath=lambda path: path.replace("//", "/projects/one/")),
@@ -62,6 +65,15 @@ class DriverTests(unittest.TestCase):
             "files": ["/projects/one/shot.blend", "/projects/one/wood.png"], "samples": 128,
             "sizeOfEveryFile": True,
         }])
+
+    def test_a_cache_folder_counts_unless_blender_only_made_up_its_name(self):
+        used = os.path.join(self.folder.name, "blendcache_smoke")
+        os.mkdir(used)
+        scene = os.path.join(self.folder.name, "smoke.blend")
+        lost = "/projects/one/caches/blendcache_smoke"
+        _, told = self.run_driver(pretend_blender(save_a_frame, more=[scene, used, lost]))
+        self.assertEqual(
+            told[0]["files"], sorted(["/projects/one/shot.blend", "/projects/one/wood.png", scene, used, lost]))
 
     def test_image_sizes_are_the_ones_blender_uses(self):
         for width, height, scale, size in [(2560, 1440, 70, (1792, 1008)), (100, 90, 29, (29, 26)), (33, 7, 50, (16, 3))]:

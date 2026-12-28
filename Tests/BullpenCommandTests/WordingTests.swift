@@ -1,4 +1,5 @@
 import BullpenCore
+import BullpenMac
 import BullpenProtocol
 import Foundation
 import Testing
@@ -161,6 +162,29 @@ struct CallerTests {
         #expect(sender([:]) == Sender(name: "Script", project: "/tmp/somewhere"))
         #expect(sender([:], as: "Other agent", isTerminal: true).isPerson == nil)
         #expect(sender(["BULLPEN_AS": "Other agent"]).name == "Other agent")
+    }
+
+    @Test("If one agent started another, the nearer one is the sender")
+    func agentInsideAgent() {
+        let both = ["CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "s", "CODEX_THREAD_ID": "t"]
+        #expect(Caller.agent(in: both, startedBy: { "Codex" })! == ("Codex", "t"))
+        #expect(Caller.agent(in: both, startedBy: { "Claude Code" })! == ("Claude Code", "s"))
+        // The sandbox of Codex hides the programs above it.
+        #expect(Caller.agent(in: both, startedBy: { nil })! == ("Codex", "t"))
+
+        func name(_ executable: String?, _ arguments: [String] = []) -> String? {
+            Caller.agent(
+                running: RunningProcess(
+                    identity: ProcessIdentity(pid: 2, startedAt: 0), parent: 1, group: 2,
+                    executable: executable, arguments: arguments))
+        }
+        #expect(name("/opt/bin/codex") == "Codex")
+        #expect(name("/opt/claude/versions/2.1.0") == "Claude Code")
+        #expect(name("/opt/bin/node", ["node", "/opt/bin/claude"]) == "Claude Code")
+        #expect(name("claude") == "Claude Code" && name("2.1.0") == "Claude Code")
+        #expect(name("/opt/bin/codex-aarch64-apple-darwin") == "Codex" && name("codex-aarch64-ap") == "Codex")
+        #expect(name("/bin/zsh", ["zsh", "-c", "codex"]) == nil)
+        #expect(name(nil) == nil)
     }
 
     @Test("Every folder of a repository is the same project")
