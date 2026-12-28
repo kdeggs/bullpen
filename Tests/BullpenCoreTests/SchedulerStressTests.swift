@@ -3,8 +3,8 @@ import Testing
 
 @testable import BullpenCore
 
-// These tests are written from the scheduling rules, not from the scheduler. `RuleBook` is a second opinion on
-// every decision. Where a rule can be read in two ways, it accepts both.
+// `RuleBook` checks every decision against the scheduling rules, without using the scheduler's own code. Where a
+// rule can be read in two ways, it accepts both.
 
 /// Something a decision got wrong. `rule` groups faults, `detail` says what happened.
 private struct Fault: Hashable, CustomStringConvertible {
@@ -107,8 +107,8 @@ private struct RuleBook {
             if !companions.isEmpty { return false }
             if strict, outsideJobs > 0 { return false }
         }
-        if job.workload == .graphics {
-            let graphics = companions.count { $0.workload == .graphics } + outsideJobs
+        if job.workload == .gpu {
+            let graphics = companions.count { $0.workload == .gpu } + outsideJobs
             if graphics >= limits.graphicsJobs { return false }
         }
         if job.memoryNeed == nil {
@@ -242,8 +242,8 @@ private struct RuleBook {
             guard let job = byID[id] else { continue }
             if isBlocked(job) { fail("start blocked", "starts \(id)") }
             let others = busy.subtracting([id])
-            if job.workload == .graphics {
-                let count = busy.count { byID[$0]?.workload == .graphics } + snapshot.mac.outsideGraphicsJobs
+            if job.workload == .gpu {
+                let count = busy.count { byID[$0]?.workload == .gpu } + snapshot.mac.outsideGraphicsJobs
                 if count > limits.graphicsJobs { fail("graphics limit", "starts \(id), \(count) at once") }
             }
             if !others.isEmpty, job.memoryNeed == nil { fail("runs alone", "starts \(id) next to \(others)") }
@@ -473,8 +473,8 @@ private struct RuleBook {
             isAboutRoom = true
         case .outsideRender:
             expect(
-                snapshot.mac.outsideGraphicsJobs > 0 && (job.workload == .graphics || job.memoryNeed == nil))
-            let graphics = busy.count { byID[$0]?.workload == .graphics } + snapshot.mac.outsideGraphicsJobs
+                snapshot.mac.outsideGraphicsJobs > 0 && (job.workload == .gpu || job.memoryNeed == nil))
+            let graphics = busy.count { byID[$0]?.workload == .gpu } + snapshot.mac.outsideGraphicsJobs
             expect(graphics >= limits.graphicsJobs || job.memoryNeed == nil, "there is room")
             isAboutRoom = true
         case .memory(let needs, let available):
@@ -563,7 +563,7 @@ private struct RuleBook {
     private func checkRoom(for front: JobFacts, _ fail: Report) {
         guard snapshot.order == .automatic, !hasToWait(front) else { return }
         // Nobody knows when an outside render ends, so nothing has to stand still for it.
-        if snapshot.mac.outsideGraphicsJobs > 0, front.workload == .graphics || front.memoryNeed == nil {
+        if snapshot.mac.outsideGraphicsJobs > 0, front.workload == .gpu || front.memoryNeed == nil {
             return
         }
         // Other programs may be what keeps the front job from fitting, and waiting for those is no use.
@@ -646,7 +646,7 @@ private func randomSnapshot(seed: UInt64) -> QueueSnapshot {
             }
         let since = start.addingTimeInterval(-ages.removeLast())
         var job = JobFacts(
-            id: id, phase: phase, workload: random.chance(75) ? .graphics : .processor, placement: placement,
+            id: id, phase: phase, workload: random.chance(75) ? .gpu : .cpu, placement: placement,
             placedAt: since.addingTimeInterval(Double.random(in: 0...30, using: &random)), waitingSince: since
         )
         job.memoryNeed = random.chance(80) ? random.gigabytes(1...(random.chance(15) ? 80 : 24)) : nil
@@ -851,7 +851,7 @@ private func reduced(_ snapshot: QueueSnapshot, seed: UInt64, rule: String) -> Q
         attempt { $0.jobs[index].freeDisk = nil }
         attempt { $0.jobs[index].isWithinSetHours = true }
         attempt { $0.jobs[index].frontSince = nil }
-        attempt { $0.jobs[index].workload = .graphics }
+        attempt { $0.jobs[index].workload = .gpu }
     }
     return best
 }
@@ -942,7 +942,7 @@ private final class SimulatedJob {
 
     let id: JobID
     let added: Double
-    var workload = Workload.graphics
+    var workload = Workload.gpu
     var placement = Placement.automatic
     var memory: Int64 = 4 << 30
     var frames = 1
@@ -1136,7 +1136,7 @@ private struct SimulatedService {
             begin(job, isTrial: decision.trials.contains(id), host: decision.guests[id])
         }
         let running = present.filter(\.isRunning)
-        if running.count(where: { $0.workload == .graphics }) > limits.graphicsJobs {
+        if running.count(where: { $0.workload == .gpu }) > limits.graphicsJobs {
             report("too many graphics jobs")
         }
         if running.count > 1, running.contains(where: { !$0.isMeasured }) {
@@ -1211,10 +1211,10 @@ struct SchedulerOverTimeTests {
             job.frameTime = Double.random(in: 20...200, using: &random)
             job.loading = 15
             job.memory = random.gigabytes(1...20)
-            job.workload = random.chance(70) ? .graphics : .processor
+            job.workload = random.chance(70) ? .gpu : .cpu
         }
         let processor = arrivals(every: 2 * hour, until: end, from: 2000, using: &random) { job, random in
-            job.workload = .processor
+            job.workload = .cpu
             job.frames = Int.random(in: 10...50, using: &random)
             job.memory = random.gigabytes(1...16)
         }
@@ -1246,7 +1246,7 @@ struct SchedulerOverTimeTests {
         let small = arrivals(every: 500, until: 12 * hour, from: 1, using: &random) { job, random in
             job.frames = 20
             job.frameTime = Double.random(in: 45...75, using: &random)
-            job.workload = random.chance(50) ? .graphics : .processor
+            job.workload = random.chance(50) ? .gpu : .cpu
             job.canBreak = random.chance(50)
         }
         let big = SimulatedJob(999, added: 2 * hour)
@@ -1310,7 +1310,7 @@ struct SchedulerOverTimeTests {
                 .automatic, .automatic, .first, .background, .byHand(.next),
                 .byHand(.after(JobID(max(1, job.id.number - 1)))),
             ])
-            job.workload = random.chance(75) ? .graphics : .processor
+            job.workload = random.chance(75) ? .gpu : .cpu
             job.frames = random.pick([1, 3, 30, 60])
             job.frameTime = Double.random(in: 20...120, using: &random)
             job.loading = random.pick([5, 60, 200])
@@ -1342,7 +1342,7 @@ struct SchedulerOverTimeTests {
 struct SchedulerEdgeCaseTests {
     private func job(
         _ number: Int, age: Double, _ placement: Placement = .automatic, _ phase: JobFacts.Phase = .waiting,
-        workload: Workload = .graphics, need: Int64? = 1, used: Int64? = nil, seconds: Double = 7200,
+        workload: Workload = .gpu, need: Int64? = 1, used: Int64? = nil, seconds: Double = 7200,
         loading: Double = 0, given: Double = 0
     ) -> JobFacts {
         let holds = phase != .waiting && phase != .onBreak(loaded: false)
@@ -1431,7 +1431,7 @@ struct SchedulerEdgeCaseTests {
     func roomWhileClosing() {
         let decision = decide(
             job(1, age: 9000, .automatic, open, need: 34, seconds: 1200),
-            job(2, age: 100, .first, workload: .processor, need: 27, seconds: 276),
+            job(2, age: 100, .first, workload: .cpu, need: 27, seconds: 276),
             job(3, age: 1400, .byHand(.next), need: 19), job(4, age: 3500, need: 2), free: 21)
         #expect(decision.start == [])
     }
@@ -1442,7 +1442,7 @@ struct SchedulerEdgeCaseTests {
         let decision = decide(
             job(1, age: 8000, .byHand(.next), open, need: 14, seconds: 480),
             job(2, age: 20000, .background, need: 12, seconds: 320),
-            job(3, age: 10, workload: .processor, need: 36, seconds: 200), free: 42)
+            job(3, age: 10, workload: .cpu, need: 36, seconds: 200), free: 42)
         #expect(decision.close == [JobID(1): JobID(3)])
         #expect(decision.start == [])
     }
@@ -1452,7 +1452,7 @@ struct SchedulerEdgeCaseTests {
         // Job 1 was asked to stop for job 2. By now it is almost done, so it carries on, and job 3 fits beside it.
         let decision = decide(
             job(
-                1, age: 9000, .automatic, .rendering(breakFor: JobID(2)), workload: .processor, need: 43,
+                1, age: 9000, .automatic, .rendering(breakFor: JobID(2)), workload: .cpu, need: 43,
                 seconds: 200), job(2, age: 100, need: 14, seconds: 200), job(3, age: 5000, need: 5), free: 17)
         #expect(decision.breaks == [:])
         #expect(decision.start == [JobID(3)])
@@ -1462,9 +1462,9 @@ struct SchedulerEdgeCaseTests {
     func breakMovesToAnotherJob() {
         // Job 1 was asked to stop for job 2, which fits without that. Then nothing keeps job 4 from starting.
         let decision = decide(
-            job(1, age: 9000, .background, .rendering(breakFor: JobID(2)), workload: .processor, need: 6),
-            job(2, age: 10, .first, need: 21), job(3, age: 5000, workload: .processor, need: 26),
-            job(4, age: 100, workload: .processor, need: 10), free: 51, graphicsJobs: 2)
+            job(1, age: 9000, .background, .rendering(breakFor: JobID(2)), workload: .cpu, need: 6),
+            job(2, age: 10, .first, need: 21), job(3, age: 5000, workload: .cpu, need: 26),
+            job(4, age: 100, workload: .cpu, need: 10), free: 51, graphicsJobs: 2)
         #expect(decision.start.contains(JobID(2)))
         #expect(!decision.waiting.values.contains(.roomKeptFor(JobID(2))))
     }
@@ -1474,8 +1474,8 @@ struct SchedulerEdgeCaseTests {
         // Job 1 stops for job 4. Job 3 still waits for job 2 to start, whatever the memory looks like then.
         let decision = decide(
             job(1, age: 9000, .automatic, rendering, need: 6),
-            job(2, age: 1000, workload: .processor, need: 20),
-            job(3, age: 20000, .byHand(.after(JobID(2))), workload: .processor, need: 24),
+            job(2, age: 1000, workload: .cpu, need: 20),
+            job(3, age: 20000, .byHand(.after(JobID(2))), workload: .cpu, need: 24),
             job(4, age: 11000, .first, need: 21), free: 54)
         #expect(decision.breaks == [JobID(1): JobID(4)])
         #expect(decision.waiting[JobID(3)] == .turn(after: JobID(2)))
@@ -1501,7 +1501,7 @@ struct SchedulerEdgeCaseTests {
     @Test("Background doesn't start when another job could use the Mac")
     func backgroundWaits() {
         let decision = decide(
-            job(1, age: 900, .background, rendering, workload: .processor, need: 8),
+            job(1, age: 900, .background, rendering, workload: .cpu, need: 8),
             job(2, age: 800, need: nil),
             job(3, age: 100, .background))
         #expect(decision.breaks == [JobID(1): JobID(2)])

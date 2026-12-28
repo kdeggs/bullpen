@@ -86,18 +86,18 @@ struct WireTests {
         add.frameCommand = ["one", "{frame}"]
         add.testFrames = try FrameSet(parsing: "1,120")
         add.firstFrames = try FrameSet(parsing: "5")
-        add.workload = .graphics
+        add.workload = .gpu
         add.memoryBytes = 1024
         add.expectedSeconds = 60
         add.waitsFor = [JobID(3)]
-        add.allowBreaks = false
+        add.allowPauses = false
         add.note = "hi"
         let expected =
-            #"{"ask":"add","id":2,"v":"1.0","with":{"allow_breaks":false,"command":["./render.sh"],"#
+            #"{"ask":"add","id":2,"v":"1.0","with":{"allow_pauses":false,"command":["./render.sh"],"#
             + #""directory":"/tmp","environment":{"PATH":"/bin"},"expected_seconds":60,"first_frames":"5","#
             + #""folder":"/out","frame_command":["one","{frame}"],"frames":"1-240","memory_bytes":1024,"#
             + #""name":"n","note":"hi","sender":{"name":"Codex","project":"/p","session":"s"},"#
-            + #""test_frames":"1,120","waits_for":[3],"workload":"graphics"}}"#
+            + #""test_frames":"1,120","waits_for":[3],"workload":"gpu"}}"#
         #expect(text(try Wire.line(asking: add, id: 2)) == expected)
         let read = try Wire.ask(AddAsk.self, from: Data(expected.utf8))
         #expect(text(try Wire.line(asking: read, id: 2)) == expected)
@@ -129,15 +129,17 @@ struct WireTests {
     @Test("The fixed words")
     func words() {
         let states: [JobReport.State] = [
-            .held, .waiting, .rendering, .onBreak, .paused, .needsApproval, .finished, .failed, .cancelled,
+            .held, .waiting, .rendering, .pausedForJob, .paused, .needsApproval, .finished, .failed,
+            .cancelled,
         ]
         #expect(
             states.map(\.rawValue) == [
-                "held", "waiting", "rendering", "on_break", "paused", "needs_approval", "finished", "failed",
+                "held", "waiting", "rendering", "paused_for_job", "paused", "needs_approval", "finished",
+                "failed",
                 "cancelled",
             ])
-        let bases: [TimeLeft.Basis] = [.recentFrames, .pastRender, .sender]
-        #expect(bases.map(\.rawValue) == ["recent_frames", "past_render", "sender"])
+        let bases: [TimeLeft.Basis] = [.recentFrames, .pastRender, .submitter]
+        #expect(bases.map(\.rawValue) == ["recent_frames", "past_render", "submitter"])
         let codes: [Problem.Code] = [
             .badRequest, .unknownAsk, .versionMismatch, .noSuchJob, .notPossibleNow, .needsApproval,
             .internalError,
@@ -259,7 +261,7 @@ struct WireTests {
         #expect(ExitCode(for: job(.failed)) == .failed)
         #expect(ExitCode(for: job(.cancelled)) == .cancelled)
         #expect(ExitCode(for: job(.needsApproval)) == .needsApproval)
-        for state in [JobReport.State.held, .waiting, .rendering, .onBreak, .paused] {
+        for state in [JobReport.State.held, .waiting, .rendering, .pausedForJob, .paused] {
             #expect(ExitCode(for: job(state)) == nil)
             // Back in line after a retry, with an old end time.
             #expect(ExitCode(for: job(state, ended: true)) == nil)

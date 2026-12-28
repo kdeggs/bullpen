@@ -52,9 +52,9 @@ struct FrameSetTests {
 
     @Test("Travels as text in JSON")
     func codable() throws {
-        let set = try FrameSet(parsing: "1-61,88")
+        let set = try FrameSet(parsing: "1-60,90")
         let data = try JSONEncoder().encode(["frames": set])
-        #expect(String(decoding: data, as: UTF8.self) == #"{"frames":"1-61,88"}"#)
+        #expect(String(decoding: data, as: UTF8.self) == #"{"frames":"1-60,90"}"#)
         #expect(try JSONDecoder().decode([String: FrameSet].self, from: data)["frames"] == set)
         #expect(try JSONDecoder().decode([FrameSet].self, from: Data(#"[""]"#.utf8)) == [FrameSet()])
     }

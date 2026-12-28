@@ -55,7 +55,7 @@ public struct MacState: Hashable, Sendable {
 public enum MacHold: Hashable, Sendable {
     case battery(percent: Int)
     case someoneIsUsingIt
-    case restingAfterChipReset(until: Date)
+    case recoveringFromGPUReset(until: Date)
     case queuePaused
 }
 
@@ -97,7 +97,7 @@ public struct JobFacts: Hashable, Sendable, Identifiable {
     public var isWithinSetHours: Bool
 
     public init(
-        id: JobID, phase: Phase = .waiting, workload: Workload = .graphics, placement: Placement = .automatic,
+        id: JobID, phase: Phase = .waiting, workload: Workload = .gpu, placement: Placement = .automatic,
         placedAt: Date, waitingSince: Date, frontSince: Date? = nil, memoryNeed: Int64? = nil,
         memoryUsed: Int64 = 0, forecast: Forecast = .unknown, loadingTime: Double = 0, canBreak: Bool = false,
         quickTimeGiven: Double = 0, guestOf: JobID? = nil, waitsFor: Set<JobID> = [], freeDisk: Int64? = nil,

@@ -27,7 +27,7 @@ public struct ShowAsk: Ask {
     public init(job: JobID) { self.job = job }
 }
 
-/// Who submits a job. The same agent in the same project counts as the same sender.
+/// Who submits a job. The same agent in the same project counts as the same one.
 ///
 /// This prevents mistakes between agents of one person. It isn't a security barrier.
 public struct Sender: Codable, Hashable, Sendable {
@@ -69,7 +69,8 @@ public struct AddAsk: Ask {
     public var memoryBytes: Int64?
     public var expectedSeconds: Double?
     public var waitsFor: [JobID]?
-    public var allowBreaks: Bool?
+    /// Whether the job may pause between frames so another job can run.
+    public var allowPauses: Bool?
     public var note: String?
 
     public init(command: [String], directory: String, environment: [String: String], sender: Sender) {

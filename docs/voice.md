@@ -44,7 +44,7 @@ These are Bullpen's own terms. Keep them, and explain each one once, where it is
 
 | Where | How | Example |
 | --- | --- | --- |
-| Status | The state first | Waiting for memory. Needs 18 GB, 15 GB is free |
+| Status | The state first | Waiting for 18 GB of memory, 15 GB is available |
 | Error | What failed, where, and what is safe | Blender crashed on frame 95. Frames 1 to 94 are saved |
 | Request | Name both sides | Move Title card ahead of Opening shot? |
 | After a choice | What is true now | Title card renders after frame 97 |
@@ -65,4 +65,4 @@ The name and the look carry the theme. In words it stays in three queue headings
 | Waiting | Waiting |
 | In the books | Completed |
 
-A setting switches the headings to the plain words. Everything else is literal, and so are the terminal, logs and errors. A theme word never stands for something a person has to act on or could misread. *Warming up* would sound like a renderer loading its scene, so that heading is just *Waiting*.
+A setting switches the headings to the plain words. Everything else is literal, and so are the terminal, logs and errors. A theme word never stands for something a person has to act on or could misread. That is why *Waiting* has no theme word: people look there to see what a job needs.

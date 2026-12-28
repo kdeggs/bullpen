@@ -1,6 +1,6 @@
 # How agents fit in
 
-Bullpen treats an AI agent like any other sender of jobs. This page describes the intended behavior. The command isn't released yet.
+Bullpen treats an AI agent like anyone else who submits jobs. This page describes the intended behavior. The command isn't released yet.
 
 ## Using Bullpen is a choice
 

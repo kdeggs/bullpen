@@ -2,7 +2,7 @@
 
 ## Reporting a problem
 
-Don't open a public issue for a security problem. Use **Report a vulnerability** on this repository's Security tab. While the repository is private, contact its owner directly.
+Don't open a public issue for a security problem. Use **Report a vulnerability** on this repository's Security tab.
 
 ## What to expect from Bullpen
 

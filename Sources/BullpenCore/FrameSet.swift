@@ -78,7 +78,7 @@ extension FrameSet {
         case tooManyFrames(limit: Int)
     }
 
-    /// The most frames one job may ask for. High enough for a feature film, low enough to catch a slip.
+    /// The most frames one job may ask for. High enough for a feature, low enough to catch a typo.
     public static let frameLimit = 1_000_000
 
     /// The largest frame number either way, which is also the largest Blender accepts.
@@ -126,7 +126,7 @@ extension FrameSet {
 }
 
 extension FrameSet: CustomStringConvertible {
-    /// The shortest plain form, such as `1-61,88`. Parsing it gives back the same set.
+    /// The shortest plain form, such as `1-60,90`. Parsing it gives back the same set.
     public var description: String {
         ranges.map { $0.count == 1 ? "\($0.lowerBound)" : "\($0.lowerBound)-\($0.upperBound)" }
             .joined(separator: ",")
