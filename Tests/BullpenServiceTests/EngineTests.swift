@@ -323,7 +323,8 @@ struct EngineTests {
             func close() {}
             func abort() {}
         }
-        let engine = try Engine(store: store, mac: mac, clock: { time.withLock { $0 } }) { job in
+        let clock: @Sendable () -> Date = { time.withLock { $0 } }
+        let engine = try Engine(store: store, mac: mac, clock: clock) { job in
             Drive(isThere: job.request.name == "other" || isThere.withLock { $0 })
         }
         let job = try await engine.add(try request("shot"))
