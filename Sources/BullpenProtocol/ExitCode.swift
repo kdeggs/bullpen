@@ -17,6 +17,7 @@ public enum ExitCode: Int32, Sendable, CaseIterable {
         case .failed: self = .failed
         case .cancelled: self = .cancelled
         case .needsApproval: self = .needsApproval
+        case .held, .waiting, .rendering, .onBreak, .paused: return nil
         default:
             // A state from a newer service. If the job has ended, don't call it a success without knowing.
             guard job.hasEnded else { return nil }

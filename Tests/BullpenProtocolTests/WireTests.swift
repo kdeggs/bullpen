@@ -43,8 +43,18 @@ struct WireTests {
         #expect(text(try Wire.encode(job)) == expected)
         #expect(try Wire.decoder.decode(JobReport.self, from: Data(expected.utf8)) == job)
 
-        job.state = .needsApproval
-        #expect(text(try Wire.encode(job)).contains(#""state":"needs_approval""#))
+        job.reason = "r"
+        job.log = "/l"
+        job.note = "n"
+        job.startedAt = added
+        job.endedAt = added.addingTimeInterval(60)
+        let whole = text(try Wire.encode(job))
+        for field in [
+            #""reason":"r""#, #""log":"/l""#, #""note":"n""#, #""started_at":"2027-01-15T08:00:00Z""#,
+            #""ended_at":"2027-01-15T08:01:00Z""#,
+        ] {
+            #expect(whole.contains(field))
+        }
     }
 
     @Test("Status")
@@ -53,11 +63,13 @@ struct WireTests {
         #expect(text(line) == #"{"ask":"status","id":1,"v":"1.0","with":{}}"#)
         let one =
             #"{"added_at":"2027-01-15T08:00:00Z","command":["c"],"job":1,"name":"a","sent_by":"b","state":"#
+        let ended = one.replacing(#""job""#, with: #""ended_at":"2027-01-15T08:00:00Z","job""#)
         let answer = StatusAsk.Answer(
-            rendering: [job(.rendering)], line: [job(.held)], ended: [job(.failed)])
+            rendering: [job(.rendering)], line: [job(.held)], ended: [job(.failed, ended: true)])
         #expect(
             text(try Wire.line(answering: 1, with: answer))
-                == #"{"answer":{"ended":["# + one + #""failed"}],"line":["# + one + #""held"}],"rendering":["#
+                == #"{"answer":{"ended":["# + ended + #""failed"}],"line":["# + one
+                + #""held"}],"rendering":["#
                 + one + #""rendering"}]},"id":1,"v":"1.0"}"#)
     }
 
@@ -105,7 +117,11 @@ struct WireTests {
         let problem = Problem(.noSuchJob, "There is no job 12")
         let rest = #","problem":{"code":"no_such_job","message":"There is no job 12"},"v":"1.0"}"#
         #expect(text(try Wire.line(refusing: 7, because: problem)) == #"{"id":7"# + rest)
-        #expect(text(try Wire.line(refusing: nil, because: problem)) == #"{"id":null"# + rest)
+        let unread = try Wire.line(refusing: nil, because: problem)
+        #expect(text(unread) == #"{"id":null"# + rest)
+        #expect(Wire.id(of: unread) == nil)
+        #expect(Wire.id(of: try Wire.line(refusing: 7, because: problem)) == 7)
+        #expect(throws: problem) { try Wire.answer(to: ShowAsk.self, from: unread) }
     }
 
     @Test("The fixed words")
@@ -201,6 +217,9 @@ struct WireTests {
         #expect(throws: Refusal(Problem(.badRequest, "The message has a missing or wrong value: id"))) {
             try Wire.envelope(of: Data(#"{"v":"1.0","id":"a1","ask":"show"}"#.utf8))
         }
+        #expect(throws: Refusal(id: 3, Problem(.badRequest, "The message has a missing or wrong value: v"))) {
+            try Wire.envelope(of: Data(#"{"id":3,"ask":"show"}"#.utf8))
+        }
         let long = Data(repeating: 32, count: Wire.longestLine + 1)
         #expect(throws: Refusal(Problem(.badRequest, "The message is too long"))) {
             try Wire.envelope(of: long)
@@ -210,6 +229,9 @@ struct WireTests {
             #"{"v":"1.0","id":3,"ask":"add","with":{"command":[],"directory":"/","sender":{"name":"a"},"#
         #expect(throws: Problem(.badRequest, #""add" has a missing or wrong value: frame_command"#)) {
             try Wire.ask(AddAsk.self, from: Data((add + #""environment":{},"frame_command":1}}"#).utf8))
+        }
+        #expect(throws: Problem(.badRequest, #""add" has a missing or wrong value: waits_for.1"#)) {
+            try Wire.ask(AddAsk.self, from: Data((add + #""environment":{},"waits_for":[1,"b"]}}"#).utf8))
         }
         #expect(throws: Problem(.badRequest, #""add" has a missing or wrong value: environment.myVar"#)) {
             try Wire.ask(AddAsk.self, from: Data((add + #""environment":{"myVar":1}}}"#).utf8))
@@ -236,6 +258,8 @@ struct WireTests {
         #expect(ExitCode(for: job(.needsApproval)) == .needsApproval)
         for state in [JobReport.State.held, .waiting, .rendering, .onBreak, .paused] {
             #expect(ExitCode(for: job(state)) == nil)
+            // Back in line after a retry, with an old end time.
+            #expect(ExitCode(for: job(state, ended: true)) == nil)
         }
         // A state from a newer service: keep waiting, and never call it a success.
         #expect(ExitCode(for: job(.init(rawValue: "verifying"))) == nil)

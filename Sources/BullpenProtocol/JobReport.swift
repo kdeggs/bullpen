@@ -38,8 +38,15 @@ public struct JobReport: Codable, Hashable, Sendable {
     public var log: String?
     public var note: String?
 
-    /// Every job that has ended has an end time, also in a state added later.
-    public var hasEnded: Bool { endedAt != nil || [.finished, .failed, .cancelled].contains(state) }
+    /// The service gives every ended job an end time, and takes it away if the job goes back in line. That way a
+    /// client can also tell for a state added later.
+    public var hasEnded: Bool {
+        switch state {
+        case .finished, .failed, .cancelled: true
+        case .held, .waiting, .rendering, .onBreak, .paused, .needsApproval: false
+        default: endedAt != nil
+        }
+    }
 
     public init(
         job: JobID, name: String, state: State, reason: String? = nil, framesDone: Int? = nil,

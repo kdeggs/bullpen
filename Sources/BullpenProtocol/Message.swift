@@ -82,10 +82,20 @@ public enum Wire {
         guard line.count <= longestLine else {
             throw Refusal(Problem(.badRequest, "The message is too long"))
         }
-        let id = try? decoder.decode(IDOnly.self, from: line).id
+        let id = id(of: line)
         // The version comes first, because everything else may look different in another one.
-        guard let version = try? decoder.decode(VersionOnly.self, from: line).v else {
-            throw Refusal(id: id, Problem(.badRequest, "The message isn't valid Bullpen JSON"))
+        let version: ProtocolVersion
+        do {
+            version = try decoder.decode(VersionOnly.self, from: line).v
+        } catch {
+            let place = place(of: error)
+            throw Refusal(
+                id: id,
+                Problem(
+                    .badRequest,
+                    place.isEmpty
+                        ? "The message isn't valid Bullpen JSON"
+                        : "The message has a missing or wrong value\(place)"))
         }
         guard version.canTalk(to: .current) else {
             throw Refusal(id: id, mismatch(client: version, service: .current))
@@ -113,6 +123,9 @@ public enum Wire {
             throw Problem(.badRequest, "\"\(A.name)\" has a missing or wrong value\(place(of: error))")
         }
     }
+
+    /// Which question an answer or refusal belongs to, or `nil` if the service couldn't read that.
+    public static func id(of line: Data) -> Int? { try? decoder.decode(IDOnly.self, from: line).id }
 
     public static func answer<A: Ask>(to type: A.Type, from line: Data) throws -> A.Answer {
         let version = try decoder.decode(VersionOnly.self, from: line).v
@@ -150,7 +163,8 @@ public enum Wire {
         var names: [String] = []
         for key in path where key.stringValue != "with" {
             // The names of environment variables are the sender's own.
-            names.append(names.last == "environment" ? key.stringValue : inJSON(key.stringValue))
+            let name = names.last == "environment" ? key.stringValue : inJSON(key.stringValue)
+            names.append(key.intValue.map(String.init) ?? name)
         }
         return names.isEmpty ? "" : ": \(names.joined(separator: "."))"
     }

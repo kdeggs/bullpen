@@ -42,7 +42,8 @@ public struct Sender: Codable, Hashable, Sendable {
         self.session = session
     }
 
-    /// Without a project only the same session counts, or any two scripts would own each other's jobs.
+    /// Without a project only the same session counts, or any two scripts would own each other's jobs. So the
+    /// command always sends a project, and for a person in Terminal that is the folder they are in.
     public func owns(_ other: Sender) -> Bool {
         guard name == other.name, project == other.project else { return false }
         return project != nil || (session != nil && session == other.session)
