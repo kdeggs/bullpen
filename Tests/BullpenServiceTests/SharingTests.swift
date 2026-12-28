@@ -264,6 +264,24 @@ struct SharingTests {
         try await engine.cancel(job.id)
     }
 
+    @Test("While a job stands still, its time left does too")
+    func standsStill() async throws {
+        defer { remove() }
+        let time = Shared(Date(timeIntervalSince1970: 1_800_000_000))
+        let engine = try engine(clock: { time.withLock { $0 } })
+        let job = try await engine.add(request("shot"))
+        let shot = try await running("shot")
+        time.withLock { $0 += 600 }
+        mac.state.withLock { $0.hold = .queuePaused }
+        await engine.decide()
+        await shot.finishFrame()
+        try await waitUntil("it stands still") { try await state(job.id, engine).0 == .paused }
+        time.withLock { $0 += 3 * 3600 }
+        let left = try await engine.report(try #require(try store.job(job.id))) { _ in "" }.timeLeft
+        #expect(left == TimeLeft(leastSeconds: 6600, mostSeconds: 6600, basedOn: .submitter))
+        try await engine.cancel(job.id)
+    }
+
     // MARK: Storage
 
     private func run(_ job: JobID, _ worker: PretendWorker) async -> JobRun.Outcome {

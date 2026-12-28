@@ -19,6 +19,9 @@ public actor Desk {
     private var open = 0
     /// Far more than any client needs at once.
     private static let mostQuestions = 200
+    /// Answers that may be on their way at once.
+    private var places = 8
+    private var queued: [CheckedContinuation<Void, Never>] = []
 
     public init(
         engine: Engine, store: Store, workshop: Workshop, station: MacStation, caller: ProcessIdentity?
@@ -41,9 +44,13 @@ public actor Desk {
                     continue
                 }
                 Task {
+                    // An answer is only worked out when the client has taken most of the earlier ones.
+                    let takesLong = Self.mayTakeHours(line)
+                    if !takesLong { await desk.takePlace() }
                     let answer = await desk.answer(line)
                     // A client that left has no use for it.
                     try? await connection.send(answer)
+                    if !takesLong { await desk.leavePlace() }
                     await desk.end()
                 }
             }
@@ -65,6 +72,20 @@ public actor Desk {
         return true
     }
     private func end() { open -= 1 }
+
+    /// Questions that wait for something to happen. They must not hold up the others.
+    private static func mayTakeHours(_ line: Data) -> Bool {
+        let name = (try? Wire.envelope(of: line))?.ask
+        return [TurnWaitAsk.name, TurnCheckpointAsk.name, TurnCancelledAsk.name].contains(name)
+    }
+
+    /// Waits while the client hasn't taken its earlier answers.
+    private func takePlace() async {
+        if places > 0 { places -= 1 } else { await withCheckedContinuation { queued.append($0) } }
+    }
+    private func leavePlace() {
+        if queued.isEmpty { places += 1 } else { queued.removeFirst().resume() }
+    }
 
     /// The client is gone, and with it everybody who could say how its scripts end.
     private func close() async {
@@ -127,7 +148,7 @@ public actor Desk {
                 let job = try changeable(ask.job, by: ask.sender, to: "change its place")
                 if case .byHand(.after(let other)) = ask.placement { _ = try find(other) }
                 try await mayStand(at: ask.placement, job.id, asking: ask.sender)
-                try await engine.place(ask.job, ask.placement)
+                try await engine.place(ask.job, ask.placement, byOwner: ask.sender.isPerson == true)
                 return try await report(ask.job)
             }
         case NoteAsk.name:

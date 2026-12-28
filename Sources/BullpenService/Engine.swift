@@ -21,6 +21,9 @@ public actor Engine {
         var performance: (any Performance)?
         let program = LastProgram()
         let began: Date
+        /// How long it has rendered, up to the last time it stood still.
+        var rendered: Double = 0
+        var renderingSince: Date?
         /// What the scheduler wants: rendering, or standing still for another job.
         var mustRender = true
         /// The scheduler wants the memory of its program, which stands still.
@@ -162,6 +165,7 @@ public actor Engine {
         letGo(reading, askedAbout: before)
         measure(reading)
         let now = clock()
+        if let jobs = try? store.queue() { giveUpPlaces(jobs) }
         guard var jobs = try? store.queue() else { return }
         let queued = Set(jobs.map(\.id))
         // A cancelled job isn't in the queue any more. It still counts until its program is gone.
@@ -315,6 +319,7 @@ public actor Engine {
             if let since = paused.pausedSince { given[id, default: []].append(since...max(since, now)) }
             store.note(.resumed, "Resumed", for: id, at: now)
             active[id]!.mustRender = true
+            active[id]!.renderingSince = now
             active[id]!.breakFor = nil
             active[id]!.pausedSince = nil
             active[id]!.guestOf = nil
@@ -340,6 +345,7 @@ public actor Engine {
         lastReason[id] = blocked[id]?.reason
         blocked[id] = nil
         var one = Active(began: now)
+        one.renderingSince = now
         one.guestOf = host
         one.isTrial = isTrial
         one.folder = job.request.folder ?? job.findings.folder
@@ -425,6 +431,8 @@ public actor Engine {
                 active[id]!.breakFor = nil
                 // Only what other jobs take counts as given to them, and not a wait for power or room.
                 active[id]!.pausedSince = isForJob ? clock() : nil
+                active[id]!.rendered += active[id]!.renderingSince.map { clock().timeIntervalSince($0) } ?? 0
+                active[id]!.renderingSince = nil
                 decideSoon()
             } else {
                 await withCheckedContinuation { asleep[id] = $0 }
@@ -566,10 +574,26 @@ public actor Engine {
     public func add(_ request: JobRecord.Request, placement: Placement = .automatic) async throws -> JobRecord
     {
         let job = try store.add(request, placement: placement, at: clock())
+        try store.change(job.id) { $0.findings.isPlacedByOwner = request.sender.isPerson }
         try useThePast(for: job)
         store.note(.added, "Added by \(request.sender.name)", for: job.id, at: clock())
         await decide()
         return try store.job(job.id) ?? job
+    }
+
+    /// An agent may put its job behind another one of its own. Once that one has left the line, the place behind it is
+    /// the top of the line, and that may belong to somebody who has waited longer.
+    private func giveUpPlaces(_ jobs: [JobRecord]) {
+        let waiting = jobs.filter { active[$0.id] == nil && $0.state == .waiting }
+        for job in waiting {
+            guard case .byHand(.after(let target)) = job.placement, job.findings.isPlacedByOwner != true,
+                !waiting.contains(where: { $0.id == target }),
+                waiting.contains(where: {
+                    $0.addedAt < job.addedAt && !job.request.sender.owns($0.request.sender)
+                })
+            else { continue }
+            _ = try? store.change(job.id) { $0.placement = .automatic }
+        }
     }
 
     /// The last job with the same command says how much memory and time this one will need.
@@ -597,6 +621,7 @@ public actor Engine {
         _ request: JobRecord.Request, placement: Placement = .automatic, caller: ProcessIdentity?
     ) async throws -> (JobID, TurnRun) {
         let job = try store.add(request, placement: placement, at: clock())
+        try store.change(job.id) { $0.findings.isPlacedByOwner = request.sender.isPerson }
         let turn = TurnRun()
         turns[job.id] = (turn, caller)
         await decide()
@@ -685,9 +710,10 @@ public actor Engine {
         await decide()
     }
 
-    public func place(_ id: JobID, _ placement: Placement) async throws {
+    public func place(_ id: JobID, _ placement: Placement, byOwner: Bool = true) async throws {
         let now = clock()
         try store.change(id) {
+            $0.findings.isPlacedByOwner = byOwner
             $0.placement = placement
             $0.placedAt = now
         }
@@ -918,7 +944,10 @@ public actor Engine {
                 mostSeconds: (ahead + left * margin).rounded(), basedOn: .recentFrames)
         }
         // What a whole job takes, less the time it has run. Once that is used up, nobody knows any more.
-        let begun = active[job.id].map { clock().timeIntervalSince($0.began) } ?? 0
+        let begun =
+            active[job.id].map { one in
+                one.rendered + (one.renderingSince.map { clock().timeIntervalSince($0) } ?? 0)
+            } ?? 0
         func rest(_ least: Double, _ most: Double, _ basis: TimeLeft.Basis) -> TimeLeft? {
             guard most > begun else { return nil }
             return TimeLeft(

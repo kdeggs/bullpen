@@ -208,6 +208,29 @@ struct ConnectionTests {
         listener.close()
     }
 
+    @Test("Whoever stops reading halfway leaves nothing behind")
+    func leavesHalfway() async throws {
+        defer { remove() }
+        let listener = try Listener(path)
+        var connections = listener.connections.makeAsyncIterator()
+        for lines in [0, 1, 5, 8, 9, 40] {
+            let sender = Connection(try openSocket())
+            var connection = await connections.next()
+            let sending = Task { for _ in 0..<40 { try await sender.send(Data("line".utf8)) } }
+            if lines > 0 {
+                var read = 0
+                for try await _ in try #require(connection).lines {
+                    read += 1
+                    if read == lines { break }
+                }
+            }
+            connection = nil
+            sender.close()
+            _ = try? await sending.value
+        }
+        listener.close()
+    }
+
     private final class Counted: @unchecked Sendable {
         private let lock = NSLock()
         private var number = 0

@@ -161,6 +161,29 @@ struct DeskTests {
         try await close()
     }
 
+    @Test("An agent doesn't get ahead of others through a job of its own that leaves the line")
+    func sideDoor() async throws {
+        let client = try client()
+        _ = try await client.ask(add("rendering"))
+        let mine = try await client.ask(add("mine")).job
+        let own = try await client.ask(add("own", from: codex)).job
+        let behind = try await client.ask(add("behind", from: codex) { $0.placement = .byHand(.after(own)) })
+            .job
+        let waiting = try await client.ask(
+            add("placed by me", from: person) { $0.placement = .byHand(.after(mine)) }
+        ).job
+        func line() async throws -> [JobID] { try await client.ask(StatusAsk()).line.map(\.job) }
+        #expect(try await line() == [mine, waiting, own, behind])
+        _ = try await client.ask(ControlAsk(job: own, action: .cancel, sender: codex))
+        #expect(try await line() == [mine, waiting, behind])
+        #expect(try store.job(behind)?.placement == .automatic)
+        // What the owner decides stays.
+        _ = try await client.ask(
+            PriorityAsk(job: behind, placement: .byHand(.after(JobID(1))), sender: person))
+        #expect(try await line() == [behind, mine, waiting])
+        try await close()
+    }
+
     @Test("What can't work is refused right away, with what to change")
     func refusals() async throws {
         let client = try client()

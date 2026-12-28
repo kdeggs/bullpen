@@ -98,8 +98,10 @@ public final class Connection: Sendable {
             }
         }
         public func makeAsyncIterator() -> AsyncIterator {
-            // Lines that may lie around unread.
-            let room = DispatchSemaphore(value: 8)
+            // Lines that may lie around unread. It starts at 0, because macOS stops a program that lets go of a
+            // semaphore with less than it started with, and nobody has to read the last lines.
+            let room = DispatchSemaphore(value: 0)
+            for _ in 0..<8 { room.signal() }
             return AsyncIterator(base: connection.read(room).makeAsyncIterator(), room: room)
         }
     }
