@@ -21,16 +21,18 @@ For every word a person sees: the app, the command, notifications, errors and do
 | GPU, CPU | graphics chip, processor |
 | 1:12 per frame | 1:12 a frame |
 | frame rate, 24 fps | film speed, frames a second |
-| audio, video | sound, film |
+| audio, video | sound, or film when you mean a video file |
 | export | make, finish |
 | output, output folder | saves to, where it goes |
 | submitted by | sent by |
 | pause, resume | break, carry on |
 | waiting for the GPU | waits for the graphics chip |
 | queued behind job 12 | waits its turn after job 12 |
-| noise threshold, denoiser, shutter | noise limit, denoise, motion blur |
+| the renderer's own label, such as *Noise Threshold* in Cycles | noise limit |
 | estimated, based on | likely, going by |
 | adjacent frames | neighbors |
+
+Command names are typed exactly as they are, even where the sentence around them uses another word: `bullpen turn` waits for room.
 
 These are Bullpen's own terms. Keep them, and explain each one once, where it is set:
 
@@ -53,6 +55,13 @@ These are Bullpen's own terms. Keep them, and explain each one once, where it is
 
 ## Baseball
 
-The name and the look carry the theme. In words it stays in the queue headings, where a glance at the jobs explains it: *On the mound*, *On deck*, *In the books*. A setting switches them to *Running*, *Next* and *Completed*.
+The name and the look carry the theme. In words it stays in three queue headings of the app, where a glance at the jobs explains it:
 
-Everything else is literal, and so are the terminal, logs, errors and screen reader labels. A theme word never stands for something a person has to act on or could misread. *Warming up* sounds like a renderer loading its scene, so that heading is *Waiting*.
+| Heading | Plain, and what a screen reader says |
+| --- | --- |
+| On the mound | Running |
+| On deck | Next |
+| Waiting | Waiting |
+| In the books | Completed |
+
+A setting switches the headings to the plain words. Everything else is literal, and so are the terminal, logs and errors. A theme word never stands for something a person has to act on or could misread. *Warming up* would sound like a renderer loading its scene, so that heading is just *Waiting*.
