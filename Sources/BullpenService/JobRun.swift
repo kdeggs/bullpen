@@ -14,8 +14,10 @@ public actor JobRun {
         case needsApproval
         case finished
         case failed(String)
-        /// Can't go on until something outside the job changes, such as a file that is in the way or a full disk.
+        /// Can't go on until something outside the job changes, such as a drive that is missing. Worth trying again.
         case blocked(String)
+        /// Can't go on until someone decides, because a file that isn't the job's is in the way.
+        case inTheWay(String)
     }
 
     public struct Rules: Sendable {
@@ -49,6 +51,7 @@ public actor JobRun {
     /// Names of staging folders that other jobs are using, which may be in the same output folder.
     private let othersStaging: @Sendable () async -> Set<String>
     private var isOpen = false
+    private var isAborted = false
     private var scene: SceneVersion?
 
     public init(
@@ -65,7 +68,7 @@ public actor JobRun {
     }
 
     /// Renders until the job ends, needs someone, or `shouldPause` says so between two frames.
-    public func run(shouldPause: @Sendable () async -> Bool) async -> Outcome {
+    public func run(shouldPause: @escaping @Sendable () async -> Bool) async -> Outcome {
         do {
             return try await render(shouldPause)
         } catch let stop as Stop {
@@ -83,6 +86,13 @@ public actor JobRun {
         await worker.close()
     }
 
+    /// Ends the program in the middle of a frame. Finished frames stay.
+    public func abort() async {
+        isAborted = true
+        await worker.abort()
+        await close()
+    }
+
     /// The process group of the open program.
     public var group: pid_t? { get async { await worker.program?.id } }
 
@@ -92,12 +102,14 @@ public actor JobRun {
 
     private func render(_ shouldPause: @Sendable () async -> Bool) async throws -> Outcome {
         guard var job = try store.job(id) else { return .failed("The job is gone") }
+        // A missing drive is noticed before the scene loads for nothing.
+        if let known = job.request.folder ?? job.findings.folder { try await check(Self.folder(known)) }
         if !isOpen { job = try await open() }
         guard let folder = job.findings.folder else {
             throw Stop(
                 outcome: .failed("Bullpen doesn't know where the frames go. Give the job an output folder"))
         }
-        let placer = FramePlacer(output: URL(filePath: folder, directoryHint: .isDirectory))
+        let placer = FramePlacer(output: Self.folder(folder))
         try await check(placer.output)
         try await pickUp(placer)
 
@@ -135,6 +147,8 @@ public actor JobRun {
             }
         }
     }
+
+    private static func folder(_ path: String) -> URL { URL(filePath: path, directoryHint: .isDirectory) }
 
     private static func sentence(_ setAside: FrameSet) -> String {
         setAside.count == 1
@@ -237,6 +251,7 @@ public actor JobRun {
         defer { current = nil }
         for attempt in 1...(rules.retries + 1) {
             if attempt > 1 { try? await Task.sleep(for: rules.pauseBeforeRetry) }
+            if isAborted { throw Stop(outcome: .failed("Cancelled")) }
             let began = clock()
             current = Current(frame: frame, began: began)
             do {
@@ -285,7 +300,7 @@ public actor JobRun {
             case .exists:
                 // Someone else's file. Theirs stays, and the job waits until they decide.
                 try store.forget([frame], of: id)
-                throw Stop(outcome: .blocked(problem.description))
+                throw Stop(outcome: .inTheWay(problem.description))
             default: throw Stop(outcome: .blocked(problem.description))
             }
         }

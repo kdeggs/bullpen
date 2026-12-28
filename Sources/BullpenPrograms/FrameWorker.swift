@@ -49,4 +49,6 @@ public protocol FrameWorker: Sendable {
     ) async throws -> [String]
     /// Lets the program quit after what it is doing.
     func close() async
+    /// Ends the program right away. The frame it is on is lost.
+    func abort() async
 }

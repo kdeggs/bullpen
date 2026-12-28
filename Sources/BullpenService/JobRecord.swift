@@ -1,4 +1,5 @@
 import BullpenCore
+import BullpenMac
 import BullpenPrograms
 import BullpenProtocol
 import Foundation
@@ -24,6 +25,8 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         public var expectedSeconds: Double?
         public var waitsFor: [JobID]
         public var allowPauses: Bool
+        /// A script that runs in its caller's own terminal and only asked for a turn.
+        public var isTurn = false
         public var note: String?
     }
 
@@ -36,6 +39,8 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         public var scene: SceneFacts?
         /// Where the frames go: what the sender said, or else what the scene says.
         public var folder: String?
+        /// The program that was started last. After the service restarts, it may still be running.
+        public var program: ProcessIdentity?
 
         public init() {}
     }

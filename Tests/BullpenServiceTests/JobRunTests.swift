@@ -70,6 +70,7 @@ actor PretendWorker: FrameWorker {
     }
 
     func close() { isOpen = false }
+    func abort() { isOpen = false }
 }
 
 @Suite("Running one job", .timeLimit(.minutes(1)))
@@ -191,7 +192,7 @@ struct JobRunTests {
             FrameRecord(job: job, frame: 2, state: .placing, files: ["2.png"], attempts: 1, at: Date()))
         let later = PretendWorker()
         // The broken file is in the way. It may be someone's, so it isn't overwritten.
-        guard case .blocked(let reason) = await run(job, later) else { return #expect(Bool(false)) }
+        guard case .inTheWay(let reason) = await run(job, later) else { return #expect(Bool(false)) }
         #expect(reason.contains("2.png"))
         #expect(try Data(contentsOf: output.appending(path: "2.png")) == tinyPNG.dropLast(9))
     }
@@ -202,7 +203,9 @@ struct JobRunTests {
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         try Data("mine".utf8).write(to: output.appending(path: "2.png"))
         let job = try add()
-        guard case .blocked(let reason) = await run(job, PretendWorker()) else { return #expect(Bool(false)) }
+        guard case .inTheWay(let reason) = await run(job, PretendWorker()) else {
+            return #expect(Bool(false))
+        }
         #expect(reason.contains("2.png already exists"))
         #expect(try Data(contentsOf: output.appending(path: "2.png")) == Data("mine".utf8))
         #expect(try store.frames(of: job).map(\.frame) == [1])

@@ -88,6 +88,8 @@ public actor BlenderWorker: FrameWorker {
         events = nil
     }
 
+    public func abort() async { await program?.stop(patience: .seconds(3)) }
+
     // MARK: Talking
 
     private func ask(_ request: Request) throws {
