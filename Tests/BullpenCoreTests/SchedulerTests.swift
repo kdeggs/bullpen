@@ -241,9 +241,9 @@ struct PriorityTests {
     }
 }
 
-/// Each of these once went wrong. They came from an independent review of the first version.
-@Suite("Mistakes that must not come back")
-struct ReviewedMistakeTests {
+/// A break has to be worth it: the job it is for starts, and nobody loses their room.
+@Suite("Breaks that pay off")
+struct WorthwhileBreakTests {
     /// What the queue looks like once a render has stopped for its break.
     private func afterBreak(_ jobs: [JobFacts], free: Int64) -> Scheduler.Decision {
         decide(

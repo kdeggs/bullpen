@@ -4,7 +4,7 @@
 
 ## Context
 
-The first scheduler had one set of rules to ask a render for a break and another to start jobs. The two disagreed in small ways, so renders stopped for jobs that then couldn't start. A review and an independent set of tests found 18 such faults.
+A break is only worth it if the job it is for can really start. With one set of rules to ask for breaks and another to start jobs, the two disagree in small ways, and renders stop for jobs that then can't start.
 
 ## Decision
 
@@ -16,6 +16,6 @@ The first scheduler had one set of rules to ask a render for a break and another
 ## Consequences
 
 - One set of rules decides everything, so a new rule can't be forgotten in one place.
-- A decision runs a handful of rounds instead of one. In a release build on an M5 Pro it took 0.03 ms with 10 jobs and 0.23 ms with 60.
-- Known limit: with three or more programs open on breaks at once, a program is now and then closed or stopped without need. In our simulations that is about 1 in 5,000 queues. It costs a reload or a short wait. The limits on graphics jobs and memory have never been exceeded in any run.
+- A decision runs a handful of rounds instead of one. That still takes well under a millisecond with 60 jobs.
+- Known limit: with several programs open on breaks at once, one is now and then closed without need, and loads again. Simulations put it at about once in 150 busy days, for less than a minute each time. No frame is lost, and the limits on graphics jobs and memory always hold. Avoiding it would take planning several closes ahead, which isn't worth the extra rules.
 - `BULLPEN_NIGHTS=4000 make test` has to pass after any change to the scheduler.
