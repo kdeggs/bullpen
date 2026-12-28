@@ -16,14 +16,19 @@ private actor SlowJob: Performance {
     private let name: String
     private let outcome: JobRun.Outcome?
     private let isMeasured: Bool
+    private let staysLoaded: Bool
     private(set) var runs = 0
     private(set) var isLoaded = false
     private(set) var isInterrupted = false
     nonisolated var current: JobRun.Current? { nil }
 
     /// Ends with `outcome`, or when it is done. With `isMeasured`, the tests' own process stands for its program.
-    init(_ name: String, _ counter: Counter, outcome: JobRun.Outcome? = nil, isMeasured: Bool = false) {
+    init(
+        _ name: String, _ counter: Counter, outcome: JobRun.Outcome? = nil, isMeasured: Bool = false,
+        staysLoaded: Bool = true
+    ) {
         self.isMeasured = isMeasured
+        self.staysLoaded = staysLoaded
         self.name = name
         self.counter = counter
         self.outcome = outcome
@@ -39,6 +44,7 @@ private actor SlowJob: Performance {
         counter.begin(name)
         await frame.wait()
         counter.end()
+        isLoaded = staysLoaded
         if isInterrupted { return .interrupted }
         if let outcome { return outcome }
         return await shouldPause() ? .paused : .finished
@@ -314,6 +320,118 @@ struct ChangeOfMindTests {
         #expect(counter.most == 1)
         await finish(big)
         try await waitUntil("both finished") { try store.queue().isEmpty }
+    }
+
+    @Test("Memory that a job gave back between two programs isn't promised to another job")
+    func memoryBetweenPrograms() async throws {
+        defer { remove() }
+        let long = SlowJob("long", counter, isMeasured: true)
+        let big = slow("big")
+        let engine = try engine(["long": long, "big": big])
+        func set(free: Int64, held: Int64) {
+            mac.state.withLock {
+                $0.free = free << 30
+                $0.memory = held << 30
+            }
+        }
+        set(free: 120, held: 1)
+        _ = try await engine.add(try request("long") { $0.memoryBytes = 60 << 30 })
+        try await waitUntil("it renders") { await long.frame.reached == 1 }
+        set(free: 60, held: 60)
+        await engine.decide()
+        // The next program of the same job has just started, and will take as much again.
+        set(free: 119, held: 1)
+        let waiting = try await engine.add(
+            try request("big") {
+                $0.memoryBytes = 80 << 30
+                $0.workload = .cpu
+            })
+        try await settle()
+        #expect(try state(waiting.id) == .waiting)
+        #expect(await big.runs == 0)
+        await finish(long, big)
+        try await waitUntil("both finish") { try store.queue().isEmpty }
+    }
+
+    @Test("A job that stands still without a program needs all of its memory again")
+    func memoryAfterABreak() async throws {
+        defer { remove() }
+        let long = SlowJob("long", counter, isMeasured: true, staysLoaded: false)
+        let big = slow("big")
+        let engine = try engine(["long": long, "big": big])
+        mac.state.withLock { $0.free = 120 << 30 }
+        let job = try await engine.add(try request("long") { $0.memoryBytes = 60 << 30 })
+        try await waitUntil("it renders") { await long.frame.reached == 1 }
+        mac.state.withLock {
+            $0.free = 60 << 30
+            $0.memory = 60 << 30
+        }
+        await engine.decide()
+        _ = try await engine.add(
+            try request("big") {
+                $0.memoryBytes = 100 << 30
+                $0.workload = .cpu
+            }, placement: .first)
+        await long.frame.open()
+        try await waitUntil("it stands still") {
+            await engine.state(of: try #require(try store.job(job.id))).state == .pausedForJob
+        }
+        mac.state.withLock { $0.free = 120 << 30 }
+        await engine.decide()
+        try await waitUntil("the big one runs") { await big.runs == 1 }
+        mac.state.withLock { $0.free = 20 << 30 }
+        for _ in 0..<10 { await engine.decide() }
+        #expect(await long.runs == 1, "there are 20 GB free, and it needs 60")
+        #expect(await engine.state(of: try #require(try store.job(job.id))).state == .pausedForJob)
+        await finish(big)
+        try await waitUntil("the big one is done") { try store.queue().count == 1 }
+        mac.state.withLock { $0.free = 120 << 30 }
+        await engine.decide()
+        await finish(long)
+        try await waitUntil("both finish") { try store.queue().isEmpty }
+    }
+
+    @Test("A job placed right behind another never starts before it, also when the other one is paused")
+    func behindOneThatStandsStill() async throws {
+        defer { remove() }
+        let one = slow("one")
+        let two = slow("two")
+        let engine = try engine(["one": one, "two": two])
+        mac.state.withLock { $0.hold = .queuePaused }
+        let first = try await engine.add(try request("one"))
+        try await engine.pause(first.id)
+        let second = try await engine.add(try request("two"), placement: .byHand(.after(first.id)))
+        mac.state.withLock { $0.hold = nil }
+        await engine.decide()
+        try await settle()
+        #expect(await two.runs == 0)
+        #expect(await engine.state(of: second).reason?.contains("one") == true)
+        try await engine.cancel(first.id)
+        try await waitUntil("it starts") { await two.runs == 1 }
+        await finish(two)
+        try await waitUntil("it finishes") { try store.queue().isEmpty }
+    }
+
+    @Test("A script that ends in the same moment as it reaches a checkpoint is over")
+    func endWhileAsking() async throws {
+        defer { remove() }
+        let engine = try engine([:])
+        for round in 0..<200 {
+            mac.state.withLock { $0.freeDisk = nil }
+            let (id, turn) = try await engine.turn(
+                try request("script") {
+                    $0.isTurn = true
+                    $0.folder = "/out"
+                }, caller: nil)
+            #expect(await turn.itsTurn())
+            // From here on nothing gets its place back.
+            mac.state.withLock { $0.freeDisk = 1 }
+            let asking = Task { await turn.checkpoint() }
+            for _ in 0..<(round % 12) { await Task.yield() }
+            await engine.endTurn(id, .finished)
+            _ = await asking.value
+            try await waitUntil("round \(round) is on record") { try state(id) == .finished }
+        }
     }
 
     @Test("The most memory a job has used is remembered for next time")

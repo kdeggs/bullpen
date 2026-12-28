@@ -148,7 +148,15 @@ struct LeftOverProgramTests {
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
-        if leads { posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP)) }
+        // The tests may ignore or block signals, and programs inherit both.
+        var signals = sigset_t()
+        sigfillset(&signals)
+        posix_spawnattr_setsigdefault(&attributes, &signals)
+        sigemptyset(&signals)
+        posix_spawnattr_setsigmask(&attributes, &signals)
+        posix_spawnattr_setflags(
+            &attributes,
+            Int16(POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK | (leads ? POSIX_SPAWN_SETPGROUP : 0)))
         var arguments = ["/bin/sh", "-c", script].map { strdup($0) } + [nil]
         defer { for argument in arguments { free(argument) } }
         var pid: pid_t = 0
@@ -160,6 +168,22 @@ struct LeftOverProgramTests {
     func stop() async throws {
         let program = try start("trap '' INT TERM; while true; do sleep 0.1; done")
         await LeftOverProgram.stop(program, patience: .milliseconds(300))
+        #expect(ProcessTable.identity(of: program.pid) == nil)
+        waitpid(program.pid, nil, 0)
+    }
+
+    @Test("What it started is ended too, also when it goes first itself")
+    func stopWithChildren() async throws {
+        // In a script, a program in the background ignores SIGINT.
+        let program = try start("sleep 30 & wait")
+        for _ in 0..<200 where !ProcessGroup.hasOthers(than: program.pid) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(ProcessGroup.hasOthers(than: program.pid))
+        // It has to get ready before it ignores anything.
+        try await Task.sleep(for: .milliseconds(200))
+        await LeftOverProgram.stop(program, patience: .milliseconds(500))
+        #expect(!ProcessGroup.hasOthers(than: program.pid))
         #expect(ProcessTable.identity(of: program.pid) == nil)
         waitpid(program.pid, nil, 0)
     }

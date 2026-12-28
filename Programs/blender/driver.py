@@ -17,6 +17,7 @@ If Bullpen goes away, the frame that is rendering still finishes, and then Blend
 import json
 import os
 import re
+import signal
 import sys
 import time
 
@@ -82,15 +83,14 @@ class Driver:
     def describe(self):
         """Only what the scene itself says."""
         render = self.scene.render
-        scale = render.resolution_percentage / 100
         about = {
             "blender": self.bpy.app.version_string,
             "engine": render.engine,
             "first": self.scene.frame_start,
             "last": self.scene.frame_end,
             "step": self.scene.frame_step,
-            "width": int(render.resolution_x * scale),
-            "height": int(render.resolution_y * scale),
+            "width": self.scaled(render.resolution_x),
+            "height": self.scaled(render.resolution_y),
             "format": render.image_settings.file_format,
             "fps": render.fps / render.fps_base,
             "folder": os.path.dirname(self.bpy.path.abspath(render.filepath)),
@@ -104,6 +104,10 @@ class Driver:
         if render.engine == "CYCLES" and cycles is not None:
             about["samples"] = cycles.samples
         return about
+
+    def scaled(self, pixels):
+        """Whole numbers only, like Blender. A fraction can come out one pixel short."""
+        return pixels * self.scene.render.resolution_percentage // 100
 
     def files(self):
         """The scene and everything it links to, so Bullpen can notice when one of them changes."""
@@ -191,6 +195,8 @@ class Driver:
 def main():
     import bpy
 
+    # When Bullpen goes away, telling it something must be an error that `Channel` handles, not the end of Blender.
+    signal.signal(signal.SIGPIPE, signal.SIG_IGN)
     channel = Channel(os.fdopen(READ_FD, "r", encoding="utf-8"), os.fdopen(WRITE_FD, "w", encoding="utf-8"))
     code = Driver(bpy, channel).run()
     sys.stdout.flush()

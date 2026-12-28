@@ -63,6 +63,14 @@ class DriverTests(unittest.TestCase):
             "sizeOfEveryFile": True,
         }])
 
+    def test_image_sizes_are_the_ones_blender_uses(self):
+        for width, height, scale, size in [(2560, 1440, 70, (1792, 1008)), (100, 90, 29, (29, 26)), (33, 7, 50, (16, 3))]:
+            bpy = pretend_blender(save_a_frame)
+            render = bpy.context.scene.render
+            render.resolution_x, render.resolution_y, render.resolution_percentage = width, height, scale
+            _, told = self.run_driver(bpy)
+            self.assertEqual((told[0]["width"], told[0]["height"]), size)
+
     def test_leaves_out_samples_other_engines_do_not_have(self):
         _, told = self.run_driver(pretend_blender(save_a_frame, engine="BLENDER_EEVEE"))
         self.assertNotIn("samples", told[0])

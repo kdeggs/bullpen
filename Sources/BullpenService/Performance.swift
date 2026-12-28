@@ -26,17 +26,22 @@ public protocol Performance: Sendable {
 
 extension JobRun: Performance {}
 
-/// Pauses that can be cut short.
+/// Pauses that can be cut short, for good: after that, there are no more of them.
 struct Rest {
     private var nap: Task<Void, Never>?
+    private var isOver = false
 
     /// The caller waits for the value of what this returns.
     mutating func begin(_ time: Duration) -> Task<Void, Never> {
         let nap = Task { () -> Void in try? await Task.sleep(for: time) }
+        if isOver { nap.cancel() }
         self.nap = nap
         return nap
     }
-    func cutShort() { nap?.cancel() }
+    mutating func cutShort() {
+        isOver = true
+        nap?.cancel()
+    }
 }
 
 /// A script that runs in its caller's own terminal and only asked for a turn.
@@ -138,15 +143,18 @@ public actor CommandRun: Performance {
     /// Starting a program can wait for a drive, so it happens away from everything else.
     public nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
-    private let setup: ChildProcess.Setup
+    private var setup: ChildProcess.Setup
     private let retries: Int
     private let pauseBeforeRetry: Duration
     private var program: ChildProcess?
     private var isInterrupted = false
     private var rest = Rest()
+    private let wait = DriveWork.Wait()
 
     public init(_ setup: ChildProcess.Setup, retries: Int = 3, pauseBeforeRetry: Duration = .seconds(10)) {
         self.setup = setup
+        // It may start its renderer in the background and end before it.
+        self.setup.waitsForChildren = true
         self.retries = retries
         self.pauseBeforeRetry = pauseBeforeRetry
     }
@@ -162,6 +170,11 @@ public actor CommandRun: Performance {
         var last = ChildProcess.Ending.exited(0)
         for attempt in 0...retries {
             if attempt > 0, !isInterrupted { await rest.begin(pauseBeforeRetry).value }
+            if isInterrupted { return .interrupted }
+            guard await DriveWork.shared.answers(setup.directory, patience: .seconds(5), wait: wait) else {
+                return isInterrupted
+                    ? .interrupted : .blocked("Waiting for macOS to allow access to \(setup.directory)")
+            }
             if isInterrupted { return .interrupted }
             do {
                 let started = try ChildProcess(setup, willRun: willRun)
@@ -184,6 +197,7 @@ public actor CommandRun: Performance {
     public func interrupt() async {
         isInterrupted = true
         rest.cutShort()
+        wait.cutShort()
         await program?.stop()
     }
 }

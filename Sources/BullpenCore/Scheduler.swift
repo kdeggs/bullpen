@@ -235,6 +235,9 @@ private struct Round {
         }
         if let need = job.memoryNeed, need > mostMemory { return .tooBig(needs: need, most: mostMemory) }
         // Right behind another job means not before it.
+        if !job.isOnBreak, let target = job.target, snapshot.standingStill.contains(target) {
+            return .turn(after: target)
+        }
         if !job.isOnBreak, let target = job.target.flatMap({ jobs[$0] }), !target.isRendering,
             !decision.start.contains(target.id), !isInLoop(job)
         {

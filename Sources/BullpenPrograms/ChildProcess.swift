@@ -1,3 +1,4 @@
+import BullpenMac
 import Darwin
 import Foundation
 
@@ -15,6 +16,8 @@ public final class ChildProcess: @unchecked Sendable {
         public var log: String
         /// Opens a second pair of pipes on file descriptors 3 and 4, for a driver to talk through.
         public var hasChannel: Bool
+        /// Whether it only counts as ended once everything it started has ended too. Otherwise that is ended with it.
+        public var waitsForChildren = false
 
         public init(
             command: [String], directory: String, environment: [String: String], log: String,
@@ -72,12 +75,14 @@ public final class ChildProcess: @unchecked Sendable {
     /// For writing to the program and reading from it. Only with `hasChannel`.
     public let channel: (write: FileHandle, read: FileHandle)?
 
+    private let waitsForChildren: Bool
     private let lock = NSLock()
     private var ending: Ending?
     private var isStopping = false
     private var waiting: [UUID: CheckedContinuation<Ending?, Never>] = [:]
 
     public init(_ setup: Setup, willRun: WillRun = { _ in }) throws {
+        waitsForChildren = setup.waitsForChildren
         let program = setup.command.first ?? ""
         let path = Self.find(program, in: setup.environment["PATH"], from: setup.directory)
 
@@ -224,9 +229,13 @@ public final class ChildProcess: @unchecked Sendable {
             // can never reach another program that got the same number.
             var info = siginfo_t()
             while waitid(P_PID, id_t(id), &info, WEXITED | WNOWAIT) == -1 && errno == EINTR {}
+            // Its leader is gone. What it started must not go on beside the next try or the next job.
+            let isSuccess = info.si_code == CLD_EXITED && info.si_status == 0
+            while ProcessGroup.hasOthers(than: id) {
+                if !waitsForChildren || !isSuccess || lock.withLock({ isStopping }) { killpg(id, SIGKILL) }
+                usleep(50_000)
+            }
             let (ending, waiting) = lock.withLock {
-                // Its leader is gone. What it started must not outlive a stop or a crash.
-                if isStopping || info.si_code != CLD_EXITED { killpg(id, SIGKILL) }
                 var status: Int32 = 0
                 while waitpid(id, &status, 0) == -1 && errno == EINTR {}
                 let code = status & 0x7f

@@ -36,7 +36,10 @@ public actor Engine {
         /// It may render one frame, to learn how long the job takes.
         var isTrial = false
         var framesStarted = 0
+        /// Its script ended, and only its task still has to find out.
+        var isOver = false
         var pausedSince: Date?
+        /// What its program holds right now.
         var memory: Int64 = 0
         var folder: String?
     }
@@ -192,18 +195,18 @@ public actor Engine {
         }
     }
 
-    /// Remembers how much memory each job takes, once it has rendered a frame.
+    /// Notes how much memory each job holds, and remembers the most once it has rendered a frame.
     private func measure(_ reading: MacReading) {
         for (id, job) in active {
-            guard let program = job.program.identity, let memory = reading.memory[program] else { continue }
-            let peak = max(job.mustRender ? job.memory : 0, memory)
-            active[id]!.memory = peak
+            // Between two programs it holds nothing, and will need all of it again.
+            let memory = job.program.identity.flatMap { reading.memory[$0] } ?? 0
+            active[id]!.memory = memory
             let hasRendered = (try? store.frames(of: id).contains { $0.state == .done }) ?? false
-            guard let record = try? store.job(id), peak > record.findings.memoryBytes ?? 0,
+            guard let record = try? store.job(id), memory > record.findings.memoryBytes ?? 0,
                 // Anything that can't be split into frames is measured as a whole, while it runs.
                 hasRendered || record.request.isTurn || record.isWhole
             else { continue }
-            _ = try? store.change(id) { $0.findings.memoryBytes = peak }
+            _ = try? store.change(id) { $0.findings.memoryBytes = memory }
         }
     }
 
@@ -309,8 +312,12 @@ public actor Engine {
         do {
             let performance = try await performance(for: job)
             active[id]!.performance = performance
-            outcome = await drive(id, performance)
+            outcome = await drive(job, performance)
             active[id]!.isLeaving = true
+            if active[id]!.isOver, outcome == .paused {
+                // The script ended while it was on its way out. Its run says how.
+                outcome = await performance.run(willRun: { _ in }, shouldPause: { true })
+            }
             await performance.close()
         } catch let failure as ChildProcess.LaunchFailure {
             outcome = failure.mayPass ? .blocked(failure.sentence) : .failed(failure.sentence)
@@ -325,13 +332,16 @@ public actor Engine {
     }
 
     /// Returns when the job gives its place back.
-    private func drive(_ id: JobID, _ performance: any Performance) async -> JobRun.Outcome {
+    private func drive(_ job: JobRecord, _ performance: any Performance) async -> JobRun.Outcome {
+        let id = job.id
         let willRun = willRun(id)
         while !active[id]!.mustLeave {
             if active[id]!.mustClose {
                 await performance.close()
                 active[id]!.mustClose = false
                 active[id]!.isLoaded = false
+                // A reading from before the close must not count it again.
+                active[id]!.program.identity = nil
                 active[id]!.memory = 0
                 // Its memory is free now, so someone may start.
                 decideSoon()
@@ -339,7 +349,12 @@ public actor Engine {
                 let outcome = await performance.run(willRun: willRun) { await self.shouldPause(id) }
                 guard outcome == .paused, !active[id]!.isTrial else { return outcome }
                 let isLoaded = await performance.isLoaded
+                if active[id]!.isOver { continue }
                 active[id]!.isLoaded = isLoaded
+                if !isLoaded, !job.request.isTurn {
+                    active[id]!.program.identity = nil
+                    active[id]!.memory = 0
+                }
                 active[id]!.mustRender = false
                 active[id]!.breakFor = nil
                 active[id]!.pausedSince = clock()
@@ -459,6 +474,7 @@ public actor Engine {
 
     public func endTurn(_ id: JobID, _ outcome: JobRun.Outcome) async {
         guard let turn = turns[id] else { return }
+        active[id]?.isOver = true
         await turn.run.end(outcome)
         if active[id] == nil {
             // Without a task there is nobody else to write it down.

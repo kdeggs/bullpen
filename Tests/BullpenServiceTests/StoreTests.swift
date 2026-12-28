@@ -24,19 +24,40 @@ struct StoreTests {
         try test(try Store(folder: folder))
     }
 
+    /// Does the second part with the queue as the next service finds it.
+    private func acrossRestart<Kept>(_ before: (Store) throws -> Kept, _ after: (Store, Kept) throws -> Void)
+        throws
+    {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let kept = try before(try Store(folder: folder))
+        try after(try Store(folder: folder), kept)
+    }
+
+    @Test("Two services can't use the same queue")
+    func onlyOne() throws {
+        try withStore { _ in
+            let failure = #expect(throws: Database.Failure.self) {
+                _ = try Store(folder: folder, patience: .milliseconds(100))
+            }
+            #expect(failure?.message == "Another Bullpen service is using this queue")
+        }
+    }
+
     @Test("A job comes back exactly as it was, after the service starts again")
     func survivesARestart() throws {
-        try withStore { store in
-            var job = try store.add(try request(), placement: .byHand(.after(JobID(3))), at: now)
-            job = try #require(
-                try store.change(job.id) {
-                    $0.state = .needsApproval
-                    $0.startedAt = now.addingTimeInterval(5)
-                    $0.reason = "Test frames are ready"
-                })
-            let again = try Store(folder: folder)
-            #expect(try again.job(job.id) == job)
-            #expect(try again.queue() == [job])
+        try acrossRestart { store in
+            let job = try store.add(try request(), placement: .byHand(.after(JobID(3))), at: now)
+            let changed = try store.change(job.id) {
+                $0.state = .needsApproval
+                $0.startedAt = now.addingTimeInterval(5)
+                $0.reason = "Test frames are ready"
+            }
+            return (try #require(changed), store.id)
+        } _: { store, before in
+            let (job, queue) = (try store.job(before.0.id), try store.queue())
+            #expect(job == before.0)
+            #expect(queue == [before.0])
+            #expect(store.id == before.1)
         }
     }
 
@@ -53,10 +74,13 @@ struct StoreTests {
 
     @Test("Job numbers are never used twice")
     func numbers() throws {
-        try withStore { store in
+        try acrossRestart { store in
             let first = try store.add(try request(), at: now)
             #expect(try store.add(try request(), at: now).id > first.id)
-            #expect(try Store(folder: folder).add(try request(), at: now).id.number == first.id.number + 2)
+            return first
+        } _: { store, first in
+            let third = try store.add(try request(), at: now)
+            #expect(third.id.number == first.id.number + 2)
         }
     }
 
@@ -121,11 +145,14 @@ struct StoreTests {
 
     @Test("Settings are kept, and go back to the usual value when removed")
     func settings() throws {
-        try withStore { store in
+        try acrossRestart { store in
             try store.set("gpu-jobs", to: "2")
-            #expect(try Store(folder: folder).setting("gpu-jobs") == "2")
+        } _: { store, _ in
+            let kept = try store.setting("gpu-jobs")
+            #expect(kept == "2")
             try store.set("gpu-jobs", to: nil)
-            #expect(try store.setting("gpu-jobs") == nil)
+            let removed = try store.setting("gpu-jobs")
+            #expect(removed == nil)
         }
     }
 }

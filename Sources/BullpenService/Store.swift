@@ -10,6 +10,9 @@ public final class Store: @unchecked Sendable {
     private let database: Database
     /// The reason this class may be shared: every use of `database` goes through `locked`.
     private let lock = NSLock()
+    private let claim: Claim
+    /// Tells this queue apart from others that render into the same folders.
+    public let id: String
 
     @discardableResult
     private func locked<Result>(_ work: (Database) throws -> Result) rethrows -> Result {
@@ -19,14 +22,17 @@ public final class Store: @unchecked Sendable {
     /// The version of the tables. A newer Bullpen adds steps to `prepare`, and never changes an old one.
     private static let version = 1
 
-    public init(folder: URL) throws {
+    /// - Parameter patience: How long an earlier service may take to let go of the queue.
+    public init(folder: URL, patience: Duration = .seconds(5)) throws {
         let files = FileManager.default
         try files.createDirectory(
             at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         // The folder may be older than this version of Bullpen.
         try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        claim = try Claim(folder.appending(path: "lock").path, patience: patience)
         let opened = try Database(path: folder.appending(path: "bullpen.sqlite").path)
         try Self.prepare(opened)
+        id = try opened.run("SELECT id FROM queue")[0].text("id")
         database = opened
     }
 
@@ -56,9 +62,11 @@ public final class Store: @unchecked Sendable {
                     CREATE TABLE frame (
                         job INTEGER NOT NULL REFERENCES job (id) ON DELETE CASCADE, frame INTEGER NOT NULL,
                         state TEXT NOT NULL, files TEXT NOT NULL, seconds REAL, attempts INTEGER NOT NULL,
-                        scene TEXT, digest TEXT, isChecked INTEGER NOT NULL, at REAL NOT NULL,
+                        scene TEXT, digest TEXT, isChecked INTEGER NOT NULL, reason TEXT, at REAL NOT NULL,
                         PRIMARY KEY (job, frame)) WITHOUT ROWID
                     """)
+                try database.run("CREATE TABLE queue (id TEXT NOT NULL)")
+                try database.run("INSERT INTO queue (id) VALUES (lower(hex(randomblob(4))))")
                 try database.run("CREATE TABLE setting (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
             }
             try database.run("PRAGMA user_version = \(version)")
@@ -145,14 +153,15 @@ public final class Store: @unchecked Sendable {
             _ = try database.run(
                 """
                 INSERT OR REPLACE INTO frame
-                    (job, frame, state, files, seconds, attempts, scene, digest, isChecked, at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (job, frame, state, files, seconds, attempts, scene, digest, isChecked, reason, at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     Self.value(frame.job), .integer(Int64(frame.frame)), .text(frame.state.rawValue),
                     .text(try Self.json(frame.files)), frame.seconds.map { .real($0) } ?? .null,
                     .integer(Int64(frame.attempts)), frame.scene.map { .text($0) } ?? .null,
                     frame.digest.map { .text($0) } ?? .null, .integer(frame.isChecked ? 1 : 0),
+                    frame.reason.map { .text($0) } ?? .null,
                     Self.value(frame.at),
                 ])
         }
@@ -222,7 +231,8 @@ public final class Store: @unchecked Sendable {
             attempts: try row.integer("attempts"),
             scene: row.isNull("scene") ? nil : try row.text("scene"),
             digest: row.isNull("digest") ? nil : try row.text("digest"),
-            isChecked: try row.integer("isChecked") != 0, at: date(try row.real("at")))
+            isChecked: try row.integer("isChecked") != 0,
+            reason: row.isNull("reason") ? nil : try row.text("reason"), at: date(try row.real("at")))
     }
 
     private static func state<S: RawRepresentable<String>>(_ text: String) throws -> S {
@@ -247,4 +257,24 @@ public final class Store: @unchecked Sendable {
     private static func value<V: Decodable>(_ text: String) throws -> V {
         try JSONDecoder().decode(V.self, from: Data(text.utf8))
     }
+}
+
+/// Makes sure that only one service uses a queue. Two would each start jobs. The claim ends with the program.
+private final class Claim: Sendable {
+    private let file: Int32
+
+    init(_ path: String, patience: Duration) throws {
+        file = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        guard file >= 0 else {
+            throw Database.Failure(message: "The queue can't be locked: \(String(cString: strerror(errno)))")
+        }
+        let end = ContinuousClock.now + patience
+        repeat {
+            if flock(file, LOCK_EX | LOCK_NB) == 0 { return }
+            usleep(50_000)
+        } while ContinuousClock.now < end
+        close(file)
+        throw Database.Failure(message: "Another Bullpen service is using this queue")
+    }
+    deinit { close(file) }
 }

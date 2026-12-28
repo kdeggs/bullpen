@@ -103,5 +103,7 @@ public struct FrameRecord: Hashable, Sendable {
     public var digest: String?
     /// False when Bullpen can't check files of this format, so only the render program says that they are whole.
     public var isChecked = true
+    /// Why the last try failed.
+    public var reason: String?
     public var at: Date
 }

@@ -11,7 +11,7 @@ let package = Package(
     targets: [
         .target(name: "BullpenCore"),
         .target(name: "BullpenProtocol", dependencies: ["BullpenCore"]),
-        .target(name: "BullpenPrograms", dependencies: ["BullpenCore"]),
+        .target(name: "BullpenPrograms", dependencies: ["BullpenCore", "BullpenMac"]),
         .target(name: "BullpenMac"),
         .target(name: "BullpenFrames"),
         .target(

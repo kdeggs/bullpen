@@ -8,7 +8,8 @@ public struct QueueSnapshot: Sendable {
     public var order: LineOrder
     /// Jobs that are waiting, rendering or on a break. The order doesn't matter.
     public var jobs: [JobFacts]
-    /// Jobs that can't run now and haven't ended either, such as paused ones. Jobs that wait for them keep waiting.
+    /// Jobs that can't run now and haven't ended either, such as paused ones. Jobs that wait for them, or are placed right
+    /// behind them, keep waiting.
     public var standingStill: Set<JobID>
 
     public init(

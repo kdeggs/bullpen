@@ -35,6 +35,8 @@ public actor JobRun {
         public var folderPatience: Duration = .seconds(5)
         /// A frame that fails with less free space than this failed because the drive is full.
         public var tooLittleSpace: Int64 = 100_000_000
+        /// How long reading, checking or moving the files of a frame may take before the drive counts as stuck.
+        public var drivePatience: Duration = .seconds(120)
 
         public init() {}
     }
@@ -46,10 +48,6 @@ public actor JobRun {
         public var samplesDone: Int?
         public var samples: Int?
     }
-
-    private let queue = DispatchSerialQueue(label: "Job")
-    /// Reading and moving frames can wait for a drive for a long time, so it happens away from everything else.
-    public nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
     public let id: JobID
     private let now = Mutex<Current?>(nil)
@@ -64,6 +62,7 @@ public actor JobRun {
     private var isOpen = false
     private var isInterrupted = false
     private var rest = Rest()
+    private let wait = DriveWork.Wait()
 
     /// - Parameter startOfMac: When the Mac started. Without it, frames that were finished while no service was running
     ///   are rendered again.
@@ -111,6 +110,7 @@ public actor JobRun {
     public func interrupt() async {
         isInterrupted = true
         rest.cutShort()
+        wait.cutShort()
         await worker.interrupt()
     }
 
@@ -120,6 +120,21 @@ public actor JobRun {
 
     private func goOn() throws {
         if isInterrupted { throw Stop(outcome: .interrupted) }
+    }
+
+    // MARK: Files
+
+    /// Does something with the files in a folder, and gives up when the drive doesn't answer.
+    private func onDrive<Value: Sendable>(
+        _ folder: URL, _ work: @escaping @Sendable () throws -> Value
+    ) async throws -> Value {
+        try goOn()
+        let result = await DriveWork.shared.run(in: folder, patience: rules.drivePatience, wait: wait, work)
+        guard let result else {
+            try goOn()
+            throw Stop(outcome: .blocked("The drive with \(folder.lastPathComponent) doesn't answer"))
+        }
+        return try result.get()
     }
 
     // MARK: The loop
@@ -164,7 +179,8 @@ public actor JobRun {
             case .render(let frame):
                 let failed = Self.failedInARow(known)
                 if failed >= rules.hopeless {
-                    return .failed("The last \(failed) frames all failed. The log says why")
+                    let last = known.filter { $0.state == .failed }.max { $0.at < $1.at }?.reason
+                    return .failed("The last \(failed) frames all failed. \(last ?? "The log says why")")
                 }
                 guard isOpen else {
                     // The scene may have changed since it was open last, so look at everything again.
@@ -198,13 +214,27 @@ public actor JobRun {
         for attempt in 0... {
             if attempt > 0 { await rest.begin(rules.pauseBeforeRetry).value }
             try goOn()
+            if let folder = try store.job(id)?.request.directory {
+                guard await DriveWork.shared.answers(folder, patience: rules.folderPatience, wait: wait)
+                else {
+                    try goOn()
+                    throw Self.noAccess(folder)
+                }
+            }
             let began = clock()
             do {
                 let facts = try await worker.open(willRun: willRun)
                 isOpen = true
                 // The program has the scene in memory now, so this is the version it renders from here on.
                 let files = facts.files.map { URL(filePath: $0) }
-                let version = files.isEmpty ? nil : SceneVersion.of(files: files).id
+                // Without an answer in time, nobody can say which version it is. The render still works.
+                var version: String?
+                if let scene = files.first {
+                    version = try? await onDrive(scene.deletingLastPathComponent()) {
+                        SceneVersion.of(files: files).id
+                    }
+                }
+                try goOn()
                 let loading = clock().timeIntervalSince(began)
                 let job = try store.change(id) {
                     $0.findings.scene = facts
@@ -234,87 +264,115 @@ public actor JobRun {
     private func prepare(_ path: String) async throws {
         let folder = Self.folder(path)
         _ = try await check(folder)
-        do {
-            // The check cleans up after itself, so the folder may not exist yet.
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        } catch { throw Stop(outcome: .blocked(error.localizedDescription)) }
-        try pickUp(FramePlacer(output: folder))
+        try await pickUp(FramePlacer(output: folder))
     }
 
     /// macOS may be asking someone whether Bullpen can open the folder. That can take all night, so this gives up.
     private func check(_ folder: URL) async throws -> OutputFolder {
         switch await FolderChecks.shared.check(folder, patience: rules.folderPatience) {
-        case nil:
-            throw Stop(
-                outcome: .blocked(
-                    "Waiting for macOS to allow access to \(folder.path(percentEncoded: false))"))
+        case nil: throw Self.noAccess(folder.path(percentEncoded: false))
         case .failure(let problem): throw Stop(outcome: .blocked(problem.description))
         case .success(let found): return found
         }
     }
 
+    private static func noAccess(_ folder: String) -> Stop {
+        Stop(outcome: .blocked("Waiting for macOS to allow access to \(folder)"))
+    }
+
     // MARK: After a crash
 
-    private func stagingName(_ frame: Int) -> String { "job\(id)-\(frame)" }
+    /// Another queue may use the same output folder, and has a job with this number too.
+    private func stagingName(_ frame: Int) -> String { "\(store.id)-job\(id)-\(frame)" }
 
     /// The job and frame a staging folder is for.
-    private static func owner(of staging: String) -> (job: JobID, frame: Int)? {
-        guard let match = staging.wholeMatch(of: /job(\d+)-(-?\d+)/), let job = Int(match.1),
-            let frame = Int(match.2)
+    private static func owner(of staging: String, in store: Store) -> (job: JobID, frame: Int)? {
+        guard let match = staging.wholeMatch(of: /([0-9a-f]+)-job(\d+)-(-?\d+)/), match.1 == store.id,
+            let job = Int(match.2), let frame = Int(match.3)
         else { return nil }
         return (JobID(job), frame)
     }
 
+    /// What the folder says about a frame that is on record.
+    private enum Found {
+        case inPlace, staged, missing
+    }
+
     /// Finishes what a crash interrupted, and compares the record with the files.
-    private func pickUp(_ placer: FramePlacer) throws {
+    private func pickUp(_ placer: FramePlacer) async throws {
+        let (id, store, startOfMac) = (id, store, startOfMac)
+        let records = try store.frames(of: id).filter { $0.state != .failed }
+        let known = Set(try store.frames(of: id).map(\.frame))
+        let names = Dictionary(uniqueKeysWithValues: records.map { ($0.frame, stagingName($0.frame)) })
+        let alone: [Int]
+        let found: [(FrameRecord, Found)]
         do {
-            try useFinishedFrames(placer)
-            _ = try placer.recover { name in
-                guard let owner = Self.owner(of: name) else { return false }
-                // Another job may be rendering into the same folder right now.
-                return try owner.job == id || store.job(owner.job)?.state.hasEnded ?? true
+            (alone, found) = try await onDrive(placer.output) {
+                // The check cleans up after itself, so the folder may not exist yet.
+                try FileManager.default.createDirectory(at: placer.output, withIntermediateDirectories: true)
+                // A program that outlives the service still finishes its frame, and nobody was there to place it.
+                let finished = try startOfMac.map { try placer.finished(since: $0) } ?? []
+                let alone = finished.compactMap { name -> Int? in
+                    let owner = Self.owner(of: name, in: store)
+                    return owner?.job == id && !known.contains(owner!.frame) ? owner!.frame : nil
+                }
+                let placing = Set(records.filter { $0.state == .placing }.map(\.frame)).union(alone)
+                _ = try placer.recover { name in
+                    guard let owner = Self.owner(of: name, in: store) else { return false }
+                    if owner.job == id { return !placing.contains(owner.frame) }
+                    // Another job may be rendering into the same folder right now.
+                    return try store.job(owner.job)?.state.hasEnded ?? true
+                }
+                return (alone, records.map { ($0, Self.look(for: $0, stagedAs: names[$0.frame]!, placer)) })
             }
+        } catch let stop as Stop {
+            throw stop
         } catch let problem as PlacementProblem {
             throw Stop(outcome: .blocked(problem.description))
+        } catch let problem as CocoaError {
+            throw Stop(outcome: .blocked(problem.localizedDescription))
         }
-        for record in try store.frames(of: id) {
-            let files = record.files.map { placer.output.appending(path: $0) }
-            switch record.state {
-            case .failed: break
-            case .done:
-                // It was read in full before. Now it only has to be there.
-                let areThere = files.allSatisfy {
-                    FileManager.default.fileExists(atPath: $0.path(percentEncoded: false))
-                }
-                if !areThere { try store.forget([record.frame], of: id) }
-            case .placing:
-                // The crash came around the move. The name alone doesn't say whose file is there now.
-                let digest = try? FrameDigest.of(record.files, in: placer.output)
-                if !files.isEmpty, digest != nil, digest == record.digest {
-                    var done = record
-                    done.state = .done
-                    try store.record(done)
-                } else {
-                    try store.forget([record.frame], of: id)
-                }
+        guard let job = try store.job(id) else { throw Stop(outcome: .failed("The job is gone")) }
+        for (record, place) in found {
+            switch place {
+            case .inPlace where record.state == .placing:
+                var done = record
+                done.state = .done
+                try store.record(done)
+            case .inPlace: break
+            case .staged: try await placeAgain(record, with: placer, job: job)
+            case .missing: try store.forget([record.frame], of: id)
             }
+        }
+        for frame in alone {
+            let record = FrameRecord(
+                job: id, frame: frame, state: .placing, files: [], attempts: 1, scene: job.findings.version,
+                at: clock())
+            try await placeAgain(record, with: placer, job: job)
         }
     }
 
-    /// A program that outlives the service still finishes its frame. Nobody was there to place it, so that happens now.
-    private func useFinishedFrames(_ placer: FramePlacer) throws {
-        guard let startOfMac, let job = try store.job(id) else { return }
-        let known = Set(try store.frames(of: id).map(\.frame))
-        for name in try placer.finished(since: startOfMac) {
-            guard let owner = Self.owner(of: name), owner.job == id, !known.contains(owner.frame) else {
-                continue
+    private static func look(for record: FrameRecord, stagedAs name: String, _ placer: FramePlacer) -> Found {
+        guard record.state == .placing else {
+            // It was read in full before. Now it only has to be there.
+            let areThere = record.files.allSatisfy {
+                let file = placer.output.appending(path: $0)
+                return FileManager.default.fileExists(atPath: file.path(percentEncoded: false))
             }
-            do {
-                try place(owner.frame, with: placer, job: job, attempts: 1, seconds: nil)
-            } catch PlacementProblem.notWhole, PlacementProblem.nothingStaged {
-                // Not usable after all, so it renders again.
-                try store.forget([owner.frame], of: id)
-            }
+            return areThere ? .inPlace : .missing
+        }
+        // The crash came around the move. The name alone doesn't say whose file is there now.
+        guard !record.files.isEmpty, let digest = record.digest else { return .missing }
+        if (try? FrameDigest.of(record.files, in: placer.output)) == digest { return .inPlace }
+        return (try? placer.digest(name)) == digest ? .staged : .missing
+    }
+
+    /// Places a frame that was rendered before. If it isn't usable after all, it renders again.
+    private func placeAgain(_ record: FrameRecord, with placer: FramePlacer, job: JobRecord) async throws {
+        do {
+            try await place(record, with: placer, job: job)
+        } catch is FrameFailure {
+            try store.forget([record.frame], of: id)
         }
     }
 
@@ -324,6 +382,7 @@ public actor JobRun {
     private func render(_ frame: Int, with placer: FramePlacer) async throws {
         let name = stagingName(frame)
         defer { now.withLock { $0 = nil } }
+        var reason: String?
         for attempt in 1...(rules.retries + 1) {
             if attempt > 1 { await rest.begin(rules.pauseBeforeRetry).value }
             try goOn()
@@ -331,53 +390,77 @@ public actor JobRun {
             let began = clock()
             now.withLock { $0 = Current(frame: frame, began: began) }
             do {
-                try placer.clearStagingFolder(for: name)
-                let staging = try placer.makeStagingFolder(for: name)
+                let staging = try await onDrive(placer.output) {
+                    try placer.clearStagingFolder(for: name)
+                    return try placer.makeStagingFolder(for: name)
+                }
                 try await worker.render(frame, into: staging.path(percentEncoded: false)) {
                     [weak self] done, total in
                     self?.report(frame, done, total)
                 }
                 guard let job = try store.job(id) else { throw Stop(outcome: .failed("The job is gone")) }
-                try place(
-                    frame, with: placer, job: job, attempts: attempt,
-                    seconds: clock().timeIntervalSince(began))
+                let record = FrameRecord(
+                    job: id, frame: frame, state: .placing, files: [],
+                    seconds: clock().timeIntervalSince(began), attempts: attempt, scene: job.findings.version,
+                    at: clock())
+                try await place(record, with: placer, job: job)
                 return
             } catch let failure as FrameFailure {
                 if case .failed = failure {} else { isOpen = false }
+                reason = failure.sentence
             } catch let failure as ChildProcess.LaunchFailure {
-                try? placer.clearStagingFolder(for: name)
                 throw Self.stop(for: failure)
-            } catch PlacementProblem.notWhole, PlacementProblem.nothingStaged {
-                try store.forget([frame], of: id)
             } catch let problem as PlacementProblem {
                 throw Stop(outcome: .blocked(problem.description))
             }
-            // Before the next try, because a half-saved frame may be what fills the drive.
-            let found: Result<OutputFolder, any Error>
-            do { found = .success(try await check(placer.output)) } catch { found = .failure(error) }
-            try? placer.clearStagingFolder(for: name)
-            try goOn()
-            if try found.get().freeBytes < rules.tooLittleSpace {
-                let folder = FolderProblem(folder: placer.output.lastPathComponent, kind: .full)
-                throw Stop(outcome: .blocked(folder.description))
-            }
+            try await cleanUp(name, in: placer)
         }
         try store.record(
             FrameRecord(
                 job: id, frame: frame, state: .failed, files: [], attempts: rules.retries + 1,
-                scene: try store.job(id)?.findings.version, at: clock()))
+                scene: try store.job(id)?.findings.version, reason: reason, at: clock()))
+    }
+
+    /// Clears a failed try away, and finds out whether the drive was the reason.
+    private func cleanUp(_ name: String, in placer: FramePlacer) async throws {
+        try goOn()
+        // Looked at first, because a half-saved frame may be what fills the drive.
+        let answer = await FolderChecks.shared.check(placer.output, patience: rules.folderPatience)
+        guard let answer else { throw Self.noAccess(placer.output.path(percentEncoded: false)) }
+        do {
+            try await onDrive(placer.output) { try placer.clearStagingFolder(for: name) }
+        } catch let stop as Stop {
+            throw stop
+        } catch {
+            // What the check found matters more.
+        }
+        switch answer {
+        case .failure(let problem): throw Stop(outcome: .blocked(problem.description))
+        case .success(let found) where found.freeBytes < rules.tooLittleSpace:
+            let problem = FolderProblem(folder: placer.output.lastPathComponent, kind: .full)
+            throw Stop(outcome: .blocked(problem.description))
+        case .success: break
+        }
     }
 
     /// Checks a staged frame, moves it into the output folder and records it.
-    private func place(
-        _ frame: Int, with placer: FramePlacer, job: JobRecord, attempts: Int, seconds: Double?
-    ) throws {
-        let name = stagingName(frame)
-        var record = FrameRecord(
-            job: id, frame: frame, state: .placing, files: try placer.staged(name), seconds: seconds,
-            attempts: attempts, scene: job.findings.version, at: clock())
-        guard !record.files.isEmpty else { throw PlacementProblem.nothingStaged(name) }
-        record.digest = try placer.digest(name)
+    ///
+    /// Throws a `FrameFailure` if what is staged isn't a frame. After anything else, the frame stays on record as
+    /// `placing`, so it is placed later instead of rendered again.
+    private func place(_ frame: FrameRecord, with placer: FramePlacer, job: JobRecord) async throws {
+        let name = stagingName(frame.frame)
+        var record = frame
+        do {
+            (record.files, record.digest) = try await onDrive(placer.output) {
+                (try placer.staged(name), try placer.digest(name))
+            }
+        } catch let problem as PlacementProblem {
+            if case .system = problem { throw problem }
+            throw FrameFailure.failed(problem.description)
+        }
+        guard !record.files.isEmpty else {
+            throw FrameFailure.failed("The render program saved no file for frame \(frame.frame)")
+        }
         // From here on a crash can leave the file in place without a record that it is done.
         try store.record(record)
         var size: PixelSize?
@@ -387,12 +470,20 @@ public actor JobRun {
             size = PixelSize(width: width, height: height)
         }
         do {
-            let (_, checks) = try placer.place(name, size: size, now: clock())
+            let (expected, now) = (size, clock())
+            let checks = try await onDrive(placer.output) {
+                try placer.place(name, size: expected, now: now).checks
+            }
             record.isChecked = !checks.values.contains { $0.proof == .none }
-        } catch PlacementProblem.exists(let files) {
-            // Someone else's file. Theirs stays, and the job waits until they decide.
-            try store.forget([frame], of: id)
-            throw Stop(outcome: .inTheWay(PlacementProblem.exists(files).description))
+        } catch let problem as PlacementProblem {
+            switch problem {
+            case .notWhole, .nothingStaged, .badName:
+                try store.forget([frame.frame], of: id)
+                throw FrameFailure.failed(problem.description)
+            // Something that isn't ours. It stays, and the job waits until someone decides.
+            case .exists, .inTheWay: throw Stop(outcome: .inTheWay(problem.description))
+            case .interrupted, .unknownRecord, .system: throw problem
+            }
         }
         record.state = .done
         try store.record(record)
@@ -433,8 +524,7 @@ private final class FolderChecks: Sendable {
                     for one in waiting.values { one.resume(returning: answer) }
                 }
             }
-            let seconds = Double(patience.components.seconds) + Double(patience.components.attoseconds) / 1e18
-            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { [self] in
+            DispatchQueue.global().asyncAfter(deadline: .now() + patience.seconds) { [self] in
                 asking.withLock { $0[folder]?.removeValue(forKey: ticket) }?.resume(returning: nil)
             }
         }

@@ -158,7 +158,7 @@ struct JobRunTests {
         let job = try add()
         _ = await run(job, PretendWorker(), pauseAfter: 1)
         for (frame, isWhole) in [(2, true), (3, false)] {
-            let staging = output.appending(path: ".bullpen/staging/job\(job)-\(frame)")
+            let staging = output.appending(path: ".bullpen/staging/\(store.id)-job\(job)-\(frame)")
             try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
             try tinyPNG.write(to: staging.appending(path: "\(frame).png"))
             if isWhole { try Data().write(to: staging.appending(path: BlenderWorker.finishedMark)) }
@@ -168,6 +168,53 @@ struct JobRunTests {
         #expect(await later.rendered == [3], "nobody knows whether all of frame 3 was saved")
         #expect(files == ["1.png", "2.png", "3.png"])
         #expect(BlenderWorker.finishedMark == FramePlacer.finishedMark)
+    }
+
+    @Test("A frame that was saved in full when the service ended just before the move is used")
+    func endedBeforeTheMove() async throws {
+        defer { remove() }
+        let job = try add()
+        _ = await run(job, PretendWorker(), pauseAfter: 1)
+        let placer = FramePlacer(output: output)
+        for (frame, isSame) in [(2, true), (3, false)] {
+            let name = "\(store.id)-job\(job)-\(frame)"
+            try tinyPNG.write(to: try placer.makeStagingFolder(for: name).appending(path: "\(frame).png"))
+            try store.record(
+                FrameRecord(
+                    job: job, frame: frame, state: .placing, files: ["\(frame).png"], attempts: 1,
+                    digest: isSame ? try placer.digest(name) : "something else", at: Date()))
+        }
+        let later = PretendWorker()
+        #expect(await run(job, later) == .finished)
+        #expect(await later.rendered == [3])
+        #expect(files == ["1.png", "2.png", "3.png"])
+    }
+
+    @Test("Another queue's frame for a job with the same number isn't taken for ours, and stays")
+    func otherQueue() async throws {
+        defer { remove() }
+        let job = try add()
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let theirs = try FramePlacer(output: output).makeStagingFolder(for: "0123abcd-job\(job)-2")
+        try tinyPNG.write(to: theirs.appending(path: "theirs.png"))
+        try Data().write(to: theirs.appending(path: FramePlacer.finishedMark))
+        // This one is still rendering.
+        let unfinished = try FramePlacer(output: output).makeStagingFolder(for: "0123abcd-job\(job)-3")
+        let worker = PretendWorker()
+        #expect(await run(job, worker) == .finished)
+        #expect(await worker.rendered == [1, 2, 3])
+        #expect(FileManager.default.fileExists(atPath: theirs.appending(path: "theirs.png").path))
+        #expect(FileManager.default.fileExists(atPath: unfinished.path))
+    }
+
+    @Test(
+        "Something that isn't a file in place of a frame is a failed try, not a reason to render it for ever")
+    func linkInStaging() async throws {
+        defer { remove() }
+        let job = try add { $0.frames = FrameSet([1]) }
+        let worker = commandWorker("/bin/sh", "-c", "ln -s nowhere \"$0/$1.png\"", "{into}", "{frame}")
+        #expect(await run(job, worker) == .failed("Frame 1 failed on every retry. The rest is finished"))
+        #expect(try store.frames(of: job).first?.reason == "1.png is in the way. It isn't an ordinary file")
     }
 
     @Test("Two jobs can render into the same folder at the same time")
@@ -193,12 +240,12 @@ struct JobRunTests {
         let old = try add()
         try store.change(old) { $0.state = .cancelled }
         let staging = output.appending(path: ".bullpen/staging")
-        for name in ["job\(old)-4", "someone-elses"] {
+        for name in ["\(store.id)-job\(old)-4", "another-job\(old)-4"] {
             try FileManager.default.createDirectory(
                 at: staging.appending(path: name), withIntermediateDirectories: true)
         }
         #expect(await run(try add(), PretendWorker()) == .finished)
-        #expect(try FileManager.default.contentsOfDirectory(atPath: staging.path) == ["someone-elses"])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: staging.path) == ["another-job\(old)-4"])
     }
 
     @Test("A file that was there before is never overwritten")
@@ -212,7 +259,12 @@ struct JobRunTests {
         }
         #expect(reason.contains("2.png already exists"))
         #expect(try Data(contentsOf: output.appending(path: "2.png")) == Data("mine".utf8))
-        #expect(try store.frames(of: job).map(\.frame) == [1])
+        // Once the person has moved their file away, the frame that is waiting takes its place.
+        #expect(try store.frames(of: job).map(\.state) == [.done, .placing])
+        try FileManager.default.removeItem(at: output.appending(path: "2.png"))
+        let later = PretendWorker()
+        #expect(await run(job, later) == .finished)
+        #expect(await later.rendered == [3])
     }
 
     @Test("A frame is tried again after a crash, an error, a cut-short file or no file at all")
@@ -247,7 +299,7 @@ struct JobRunTests {
         let worker = PretendWorker(frames: "1-100")
         for frame in 1...100 { await worker.always(frame, .fail("No such texture")) }
         guard case .failed(let reason) = await run(job, worker) else { return #expect(Bool(false)) }
-        #expect(reason.contains("last 3 frames"))
+        #expect(reason == "The last 3 frames all failed. No such texture")
         #expect(await worker.rendered.count == 12)
     }
 
@@ -341,6 +393,23 @@ struct JobRunTests {
         #expect(await worker.opened == 1)
     }
 
+    @Test("An interrupt is noticed at whatever moment it comes")
+    func interruptAnyTime() async throws {
+        defer { remove() }
+        var rules = JobRun.Rules()
+        rules.pauseBeforeRetry = .seconds(600)
+        for delay in 0..<40 {
+            let worker = PretendWorker()
+            await worker.always(1, delay.isMultiple(of: 2) ? .crash : .fail("Out of memory"))
+            let job = try add { $0.folder = output.appending(path: "\(delay)").path }
+            let running = JobRun(job, store: store, worker: worker, rules: rules)
+            let outcome = Task { await running.run { false } }
+            try await Task.sleep(for: .microseconds(delay * 500))
+            await running.interrupt()
+            #expect(await outcome.value == .interrupted)
+        }
+    }
+
     @Test("Interrupted during a move that can't finish, the frame is kept and used later")
     func cutOffMove() async throws {
         defer { remove() }
@@ -401,32 +470,77 @@ struct JobRunTests {
         #expect(try store.frames(of: other).allSatisfy(\.isChecked))
     }
 
-    @Test("A stuck folder holds up only the job that uses it")
-    func stuckFolder() async throws {
-        defer { remove() }
-        let hidden = output.appending(path: ".bullpen")
+    /// Holds the lock of an output folder, which stands for a drive that doesn't answer.
+    private func stick(_ folder: URL) throws -> Int32 {
+        let hidden = folder.appending(path: ".bullpen")
         try FileManager.default.createDirectory(at: hidden, withIntermediateDirectories: true)
-        // Another program holds the lock, which stands for a drive that doesn't answer.
         let lock = open(hidden.appending(path: "lock").path, O_RDWR | O_CREAT, 0o644)
-        #expect(flock(lock, LOCK_EX) == 0)
+        try #require(flock(lock, LOCK_EX) == 0)
+        return lock
+    }
+
+    private func gpuRequest(_ name: String) throws -> JobRecord.Request {
+        JobRecord.Request(
+            name: name, command: ["blender"], directory: "/", environment: [:],
+            sender: Sender(name: "Script"),
+            folder: home.appending(path: name).path, workload: .gpu, memoryBytes: 1 << 20, waitsFor: [],
+            allowPauses: true)
+    }
+
+    @Test(
+        "A drive that doesn't answer gives the GPU back after a while, and at once when the job is cancelled",
+        arguments: [true, false])
+    func stuckDrive(_ isCancelled: Bool) async throws {
+        defer { remove() }
+        let lock = try stick(home.appending(path: "stuck"))
         let engine = try Engine(store: store, mac: PretendMac()) { [store] job in
-            JobRun(job.id, store: store, worker: PretendWorker())
+            var rules = JobRun.Rules()
+            rules.drivePatience = isCancelled ? .seconds(600) : .milliseconds(300)
+            return JobRun(job.id, store: store, worker: PretendWorker(), rules: rules)
         }
-        func request(_ folder: String) throws -> JobRecord.Request {
-            var request = try #require(try store.job(try add { $0.workload = .cpu })).request
-            request.folder = home.appending(path: folder).path
-            request.memoryBytes = 1 << 20
-            return request
-        }
-        let templates = try [request("frames"), request("other")]
-        for job in try store.queue() { try await engine.cancel(job.id) }
-        let stuck = try await engine.add(templates[0])
-        let free = try await engine.add(templates[1])
+        let stuck = try await engine.add(try gpuRequest("stuck"))
+        let free = try await engine.add(try gpuRequest("free"))
+        #expect(try store.job(free.id)?.state == .waiting)
+        try await settle()
+        if isCancelled { try await engine.cancel(stuck.id) }
         try await waitUntil("the other one finishes") { try store.job(free.id)?.state == .finished }
-        #expect(try store.job(stuck.id)?.state == .rendering)
-        try await engine.cancel(stuck.id)
+        if !isCancelled {
+            let state = await engine.state(of: try #require(try store.job(stuck.id)))
+            #expect(state.state == .paused)
+            #expect(state.reason == "The drive with stuck doesn't answer")
+        }
         close(lock)
-        try await waitUntil("the stuck one is gone") { await !engine.isBusy }
+        if !isCancelled {
+            try await engine.resume(stuck.id)
+            try await waitUntil("it finishes too") { try store.job(stuck.id)?.state == .finished }
+        }
+        try await waitUntil("nothing is left") { await !engine.isBusy }
+    }
+
+    @Test("A drive that stops answering in the middle of a frame costs no frame")
+    func stuckWhilePlacing() async throws {
+        defer { remove() }
+        let job = try add()
+        let worker = PretendWorker()
+        let lock = Shared<Int32>(-1)
+        let folder = output
+        await worker.afterEachFrame { frame in
+            guard frame == 2 else { return }
+            lock.withLock {
+                $0 = open(folder.appending(path: ".bullpen/lock").path, O_RDWR)
+                _ = flock($0, LOCK_EX)
+            }
+        }
+        var rules = JobRun.Rules()
+        rules.drivePatience = .milliseconds(300)
+        let first = JobRun(job, store: store, worker: worker, rules: rules)
+        #expect(await first.run { false } == .blocked("The drive with frames doesn't answer"))
+        #expect(await !worker.isOpen, "its program must not keep the GPU")
+        close(lock.withLock { $0 })
+        let later = PretendWorker()
+        #expect(await run(job, later) == .finished)
+        #expect(await later.rendered == [3])
+        #expect(files == ["1.png", "2.png", "3.png"])
     }
 
     @Test("Test frames wait for approval, and the rest never starts before it")
@@ -526,6 +640,27 @@ struct CommandRunTests {
         #expect(await outcome.value == .interrupted)
         #expect(await command.run(willRun: { _ in }, shouldPause: { false }) == .interrupted)
         #expect(tries() == 1)
+    }
+
+    @Test("What a failed try left running is gone before the next one starts")
+    func failedWithChildren() async throws {
+        defer { remove() }
+        let command = run("sleep 30 & echo $!; exit 1")
+        guard case .failed = await command.run(willRun: { _ in }, shouldPause: { false }) else {
+            return #expect(Bool(false))
+        }
+        let log = try String(contentsOf: folder.appending(path: "log"), encoding: .utf8)
+        let children = log.split(separator: "\n").compactMap { pid_t($0) }
+        #expect(children.count == 4)
+        #expect(children.allSatisfy { ProcessTable.identity(of: $0) == nil })
+    }
+
+    @Test("A script that starts its renderer in the background runs until the renderer ends")
+    func rendererInBackground() async throws {
+        defer { remove() }
+        let command = run("(sleep 1; echo rendered) & exit 0")
+        #expect(await command.run(willRun: { _ in }, shouldPause: { false }) == .finished)
+        #expect(try String(contentsOf: folder.appending(path: "log"), encoding: .utf8) == "rendered\n")
     }
 
     @Test("Without its folder it waits, because a drive may come back")
