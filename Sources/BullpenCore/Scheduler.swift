@@ -31,17 +31,22 @@ public enum Scheduler {
     }
 
     public static func decide(_ snapshot: QueueSnapshot) -> Decision {
-        let decision = decideOnce(snapshot)
-        // A render that was asked for a break and now carries on gives no room back, so decide again without it.
         var current = snapshot
-        for index in current.jobs.indices {
-            if case .rendering(.some) = current.jobs[index].phase,
-                decision.breaks[current.jobs[index].id] == nil
-            {
+        while true {
+            let decision = decideOnce(current)
+            // A render that isn't asked to stop for the same job as before gives that job no room, so decide again
+            // without counting on it. This ends, because there are fewer such renders each time.
+            var isSettled = true
+            for index in current.jobs.indices {
+                let job = current.jobs[index]
+                guard case .rendering(let other?) = job.phase, decision.breaks[job.id] != other else {
+                    continue
+                }
                 current.jobs[index].phase = .rendering(breakFor: nil)
+                isSettled = false
             }
+            if isSettled { return decision }
         }
-        return current.jobs == snapshot.jobs ? decision : decideOnce(current)
     }
 
     private static func decideOnce(_ snapshot: QueueSnapshot) -> Decision {

@@ -768,10 +768,10 @@ private func describe(_ snapshot: QueueSnapshot) -> String {
         + (mac.hold.map { ", \($0)" } ?? "") + "\n" + jobs.joined(separator: "\n")
 }
 
-/// Rules that very rarely don't hold, left out so that new faults stand out.
+/// Rules that may very rarely not hold. See the known limit in docs/decisions/0004.
 ///
-/// With several programs open on breaks at once, one may close for a job and a quick job may then go in first. It
-/// cost 185 seconds in 600 simulated busy days. No frame is lost, and the program loads once more than needed.
+/// With several programs open on breaks at once, one may close for a job and a quick job may then go in first. No
+/// frame is lost, and the program loads once more than needed.
 private let knownFaults: Set<String> = ["close that isn't used"]
 
 /// Everything one snapshot can show: the decision itself, asking again, and what comes right after.
@@ -1335,11 +1335,11 @@ struct SchedulerOverTimeTests {
     }
 }
 
-// MARK: - Faults found
+// MARK: - Edge cases
 
-/// Small queues that an earlier version got wrong.
-@Suite("Faults found by the stress tests")
-struct FoundFaultTests {
+/// Small queues where two rules meet.
+@Suite("Scheduler edge cases")
+struct SchedulerEdgeCaseTests {
     private func job(
         _ number: Int, age: Double, _ placement: Placement = .automatic, _ phase: JobFacts.Phase = .waiting,
         workload: Workload = .graphics, need: Int64? = 1, used: Int64? = nil, seconds: Double = 7200,
@@ -1361,7 +1361,8 @@ struct FoundFaultTests {
         limits.graphicsJobs = graphicsJobs
         return Scheduler.decide(
             QueueSnapshot(
-                now: start, mac: MacState(totalMemory: 64 << 30, freeMemory: free << 30), limits: limits,
+                now: start,
+                mac: MacState(totalMemory: 64 << 30, freeMemory: free << 30), limits: limits,
                 order: order, jobs: jobs))
     }
 
@@ -1457,13 +1458,25 @@ struct FoundFaultTests {
         #expect(decision.start == [JobID(3)])
     }
 
-    @Test("A job never says it waits for one that isn't running to end")
-    func reasonNamesARunningJob() {
+    @Test("A break that moves to another job gives up the room it kept")
+    func breakMovesToAnotherJob() {
+        // Job 1 was asked to stop for job 2, which fits without that. Then nothing keeps job 4 from starting.
         let decision = decide(
-            job(1, age: 42000, .background, rendering, need: 23),
-            job(2, age: 18000, .background, need: 7),
-            job(3, age: 17000, .byHand(.after(JobID(2))), workload: .processor, need: nil),
-            job(4, age: 0, .first, workload: .processor, need: 40, seconds: 270), free: 35)
+            job(1, age: 9000, .background, .rendering(breakFor: JobID(2)), workload: .processor, need: 6),
+            job(2, age: 10, .first, need: 21), job(3, age: 5000, workload: .processor, need: 26),
+            job(4, age: 100, workload: .processor, need: 10), free: 51, graphicsJobs: 2)
+        #expect(decision.start.contains(JobID(2)))
+        #expect(!decision.waiting.values.contains(.roomKeptFor(JobID(2))))
+    }
+
+    @Test("Planning a break doesn't change why a job placed behind another waits")
+    func reasonsWhilePlanningABreak() {
+        // Job 1 stops for job 4. Job 3 still waits for job 2 to start, whatever the memory looks like then.
+        let decision = decide(
+            job(1, age: 9000, .automatic, rendering, need: 6),
+            job(2, age: 1000, workload: .processor, need: 20),
+            job(3, age: 20000, .byHand(.after(JobID(2))), workload: .processor, need: 24),
+            job(4, age: 11000, .first, need: 21), free: 54)
         #expect(decision.breaks == [JobID(1): JobID(4)])
         #expect(decision.waiting[JobID(3)] == .turn(after: JobID(2)))
     }
