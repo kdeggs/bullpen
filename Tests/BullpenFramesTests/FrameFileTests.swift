@@ -327,6 +327,8 @@ struct FrameFileTests {
         arguments: Sample.tiff.filter { !$0.name.contains("macOS") } + Sample.openEXR)
     func samplesAreReal(_ sample: Sample) throws {
         let pixels = SystemImage.pixels(of: sample.data)
+        // macOS 27.0 doesn't read this kind, and 27.3 does. Bullpen's own check doesn't depend on that.
+        if sample.name == "EXR two parts with tiles", #unavailable(macOS 27.3) { return }
         let reference: Data
         switch sample.name {
         // macOS doesn't read these.
