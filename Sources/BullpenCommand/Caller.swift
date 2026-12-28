@@ -38,10 +38,9 @@ enum Caller {
         }
     }
 
-    /// The agent closest above this command. Nil if a sandbox hides the other programs, as the one of Codex does.
+    /// The agent closest above this command. Nil if a sandbox hides the programs above it.
     static func nearestAgent() -> String? {
-        guard let table = ProcessTable.now() else { return nil }
-        return table.ancestors(of: getpid()).lazy.compactMap { table[$0].flatMap(agent(running:)) }.first
+        ProcessTable.readAncestors(of: getpid()).lazy.compactMap(agent(running:)).first
     }
 
     static func agent(running program: RunningProcess) -> String? {

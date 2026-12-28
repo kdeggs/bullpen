@@ -82,6 +82,21 @@ struct ProcessTableTests {
         #expect(start < (try #require(ProcessTable.identity(of: me)).startTime))
     }
 
+    @Test("The programs above one are the same, read one by one or from the whole list")
+    func ancestors() throws {
+        let me = getpid()
+        let inList = try #require(ProcessTable.now()).ancestors(of: me).map(\.pid)
+        let oneByOne = ProcessTable.readAncestors(of: me)
+        // The list has only the programs of this user.
+        #expect(!inList.isEmpty && Array(oneByOne.map(\.pid).prefix(inList.count)) == inList)
+        #expect(oneByOne.first?.pid == getppid() && oneByOne.first?.executable != nil)
+        #expect(ProcessTable.readAncestors(of: 0x7FFF_FFF0).isEmpty)
+        // A sandbox may leave only the name.
+        let parent = try #require(oneByOne.first)
+        let name = try #require(ProcessTable.entry(of: parent.pid).flatMap(ProcessTable.name))
+        #expect(URL(filePath: try #require(parent.executable)).lastPathComponent.hasPrefix(name))
+    }
+
     private func block(count: UInt8, _ text: String) -> [UInt8] { [count, 0, 0, 0] + Array(text.utf8) }
 
     @Test("Reads the path and the arguments, with empty ones, and stops before the environment")

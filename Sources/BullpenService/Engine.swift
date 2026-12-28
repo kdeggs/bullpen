@@ -94,6 +94,8 @@ public actor Engine {
     private var reasons: [JobID: WaitReason] = [:]
     /// Why each job was blocked last, so that the log says it once and not with every try.
     private var lastReason: [JobID: String] = [:]
+    /// Jobs that somebody paused and whose log says so, while their programs still close.
+    private var notedPauses: Set<JobID> = []
     private var line: [JobID] = []
     private var frontSince: [JobID: Date] = [:]
     /// The times each long render stood still for quick jobs.
@@ -586,6 +588,7 @@ public actor Engine {
                 let isForJob = active[id]!.breakFor != nil
                 let other = active[id]!.breakFor.flatMap { try? store.job($0) }?.request.name
                 store.note(.paused, other.map { "Paused for \($0)" } ?? "Paused", for: id, at: clock())
+                if other == nil, (try? store.job(id))?.state == .paused { notedPauses.insert(id) }
                 active[id]!.mustRender = false
                 active[id]!.breakFor = nil
                 // Only what other jobs take counts as given to them, and not a wait for power or room.
@@ -695,14 +698,17 @@ public actor Engine {
             return
         }
         lastReason[job.id] = nil
+        let isNoted = notedPauses.remove(job.id) != nil
         switch job.state {
         case .finished: note(.finished, "Completed")
         case .failed: note(.failed, "Failed. \(job.reason ?? "The log of the program may say why")")
         case .needsApproval: note(.needsApproval, "The test frames are ready and need approval")
         case .paused:
-            let text = job.reason.map { "Paused. \($0)" } ?? "Paused"
-            // It is noted when the job stops between two frames. After that, its program only closes.
-            if (try? store.events(of: job.id).last?.text) != text { note(.paused, text) }
+            if let reason = job.reason {
+                note(.paused, "Paused. \(reason)")
+            } else if !isNoted {
+                note(.paused, "Paused")
+            }
         // A cancel is noted when somebody asks for it.
         case .cancelled where before == .stopping: note(.cancelled, "Stopped after the frame")
         default: break
@@ -890,6 +896,7 @@ public actor Engine {
         }
         if goesOn, job?.state == .rendering, active[id]?.isTrial == false { active[id]!.mustLeave = false }
         blocked[id] = nil
+        notedPauses.remove(id)
         await decide()
     }
 

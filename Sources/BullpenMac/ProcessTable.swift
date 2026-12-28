@@ -149,14 +149,41 @@ extension ProcessTable {
     }
 
     /// Which run of a program has this number right now. Nil if there is none, or if it has exited.
-    public static func identity(of pid: Int32) -> ProcessIdentity? {
+    public static func identity(of pid: Int32) -> ProcessIdentity? { entry(of: pid).map(identity) }
+
+    /// The programs that one runs in, nearest first, read one by one. A sandbox that refuses the whole list can still
+    /// allow this. If it hides where a program is, `executable` is only its name.
+    public static func readAncestors(of pid: Int32) -> [RunningProcess] {
+        let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: argumentLimit(), alignment: 16)
+        defer { buffer.deallocate() }
+        var found: [RunningProcess] = []
+        var next = entry(of: pid)?.kp_eproc.e_ppid ?? 0
+        while next > 0, !found.contains(where: { $0.pid == next }), let entry = entry(of: next),
+            var program = read(entry, buffer: buffer)
+        {
+            program.executable = program.executable ?? name(entry)
+            found.append(program)
+            next = program.parent
+        }
+        return found
+    }
+
+    /// The name macOS keeps in its list, cut off after 16 characters.
+    static func name(_ entry: kinfo_proc) -> String? {
+        let name = withUnsafeBytes(of: entry.kp_proc.p_comm) {
+            String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
+        }
+        return name.isEmpty ? nil : name
+    }
+
+    static func entry(of pid: Int32) -> kinfo_proc? {
         var name = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
         var info = kinfo_proc()
         var size = MemoryLayout<kinfo_proc>.stride
         guard sysctl(&name, 4, &info, &size, nil, 0) == 0, size > 0, info.kp_proc.p_pid == pid,
             Int32(info.kp_proc.p_stat) != SZOMB
         else { return nil }
-        return identity(info)
+        return info
     }
 
     private static func identity(_ info: kinfo_proc) -> ProcessIdentity {
