@@ -37,6 +37,17 @@ public struct Problem: Error, Codable, Hashable, Sendable {
     }
 }
 
+/// Why the service can't read a message, and which question it was if that much was readable.
+public struct Refusal: Error, Hashable, Sendable {
+    public var id: Int?
+    public var problem: Problem
+
+    public init(id: Int? = nil, _ problem: Problem) {
+        self.id = id
+        self.problem = problem
+    }
+}
+
 /// Turns messages into lines of JSON and back.
 public enum Wire {
     /// The longest line either side accepts, so a broken client can't fill the service's memory.
@@ -61,37 +72,51 @@ public enum Wire {
         try encode(Answering(version: .current, id: id, answer: answer))
     }
 
-    public static func line(refusing id: Int, because problem: Problem) throws -> Data {
+    /// `id` is null in the message when the question's own id couldn't be read.
+    public static func line(refusing id: Int?, because problem: Problem) throws -> Data {
         try encode(Refusing(version: .current, id: id, problem: problem))
     }
 
     /// Reads who is asking for what, before the service knows which type to expect.
-    public static func envelope(of line: Data) throws(Problem) -> Envelope {
-        guard line.count <= longestLine else { throw Problem(.badRequest, "The message is too long") }
-        let envelope: Envelope
+    public static func envelope(of line: Data) throws(Refusal) -> Envelope {
+        guard line.count <= longestLine else {
+            throw Refusal(Problem(.badRequest, "The message is too long"))
+        }
+        let id = try? decoder.decode(IDOnly.self, from: line).id
+        // The version comes first, because everything else may look different in another one.
+        guard let version = try? decoder.decode(VersionOnly.self, from: line).v else {
+            throw Refusal(id: id, Problem(.badRequest, "The message isn't valid Bullpen JSON"))
+        }
+        guard version.canTalk(to: .current) else {
+            throw Refusal(id: id, mismatch(client: version, service: .current))
+        }
         do {
-            envelope = try decoder.decode(Envelope.self, from: line)
+            return try decoder.decode(Envelope.self, from: line)
         } catch {
-            throw Problem(.badRequest, "The message isn't valid Bullpen JSON")
+            throw Refusal(
+                id: id, Problem(.badRequest, "The message has a missing or wrong value\(place(of: error))"))
         }
-        guard envelope.version.canTalk(to: .current) else {
-            throw Problem(
-                .versionMismatch,
-                "This client speaks version \(envelope.version), and the service speaks \(ProtocolVersion.current). Update the older one"
-            )
-        }
-        return envelope
+    }
+
+    private static func mismatch(client: ProtocolVersion, service: ProtocolVersion) -> Problem {
+        Problem(
+            .versionMismatch,
+            "This client speaks version \(client), and the service speaks \(service). Update the older one")
     }
 
     public static func ask<A: Ask>(_ type: A.Type, from line: Data) throws(Problem) -> A {
         do {
+            // A question with nothing to add may leave out `with`.
             return try decoder.decode(AskBody<A>.self, from: line).with
+                ?? decoder.decode(A.self, from: Data("{}".utf8))
         } catch {
             throw Problem(.badRequest, "\"\(A.name)\" has a missing or wrong value\(place(of: error))")
         }
     }
 
     public static func answer<A: Ask>(to type: A.Type, from line: Data) throws -> A.Answer {
+        let version = try decoder.decode(VersionOnly.self, from: line).v
+        guard version.canTalk(to: .current) else { throw mismatch(client: .current, service: version) }
         let body = try decoder.decode(AnswerBody<A.Answer>.self, from: line)
         if let problem = body.problem { throw problem }
         guard let answer = body.answer else { throw Problem(.badRequest, "The service sent an empty answer") }
@@ -122,9 +147,21 @@ public enum Wire {
             case .keyNotFound(let key, let context): context.codingPath + [key]
             default: []
             }
-        let names = path.map(\.stringValue).filter { $0 != "with" }
+        var names: [String] = []
+        for key in path where key.stringValue != "with" {
+            // The names of environment variables are the sender's own.
+            names.append(names.last == "environment" ? key.stringValue : inJSON(key.stringValue))
+        }
         return names.isEmpty ? "" : ": \(names.joined(separator: "."))"
     }
+
+    /// The way a field is spelled in the message, such as `frame_command`.
+    private static func inJSON(_ name: String) -> String {
+        name.reduce(into: "") { $0 += $1.isUppercase ? "_" + $1.lowercased() : String($1) }
+    }
+
+    private struct VersionOnly: Decodable { let v: ProtocolVersion }
+    private struct IDOnly: Decodable { let id: Int }
 
     private struct Asking<A: Ask>: Encodable {
         let version: ProtocolVersion, id: Int, ask: String, with: A
@@ -141,12 +178,18 @@ public enum Wire {
         }
     }
     private struct Refusing: Encodable {
-        let version: ProtocolVersion, id: Int, problem: Problem
+        let version: ProtocolVersion, id: Int?, problem: Problem
         enum CodingKeys: String, CodingKey {
             case version = "v"
             case id, problem
         }
+        func encode(to encoder: any Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(version, forKey: .version)
+            try container.encode(id, forKey: .id)
+            try container.encode(problem, forKey: .problem)
+        }
     }
-    private struct AskBody<A: Ask>: Decodable { let with: A }
+    private struct AskBody<A: Ask>: Decodable { let with: A? }
     private struct AnswerBody<Answer: Decodable>: Decodable { let answer: Answer?, problem: Problem? }
 }

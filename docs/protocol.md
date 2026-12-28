@@ -15,7 +15,7 @@ The service listens on a Unix socket that only your user account can open: `~/Li
 {"v":"1.0","id":7,"answer":{"job":12,"name":"Opening shot","state":"rendering"}}
 ```
 
-The answer above is shortened. `id` is yours to choose, and comes back with the answer.
+The answer above is shortened. `id` is a whole number of your choice, and comes back with the answer. A question that needs no details, such as `status`, can leave out `with`.
 
 If the service can't do it, there is a `problem` in place of the `answer`:
 
@@ -23,7 +23,7 @@ If the service can't do it, there is a `problem` in place of the `answer`:
 {"v":"1.0","id":7,"problem":{"code":"no_such_job","message":"There is no job 12"}}
 ```
 
-Check `code` in programs and show `message` to people. Treat a code you don't know as a failure.
+Check `code` in programs and show `message` to people. If the service couldn't read the `id` of your question, `id` is `null`.
 
 ## Questions so far
 
@@ -36,8 +36,9 @@ Check `code` in programs and show `message` to people. Treat a code you don't kn
 
 ## Rules
 
-- **Versions.** The number before the dot changes only when old clients stop working. The number after it changes when something is added. Ignore fields you don't know.
+- **Versions.** The number before the dot changes only when old clients stop working. The number after it changes when something is added. Check `v` before reading the rest.
+- **Newer services.** Ignore fields you don't know, and expect new words in `state`, `based_on` and `code`. A job has ended when it has `ended_at`. Treat an unknown state that has ended, and an unknown `code`, as a failure.
 - **Unknown values are left out.** They are never zero or a guess.
-- **Times** are ISO 8601 in UTC. Lengths of time are in seconds, and sizes in bytes.
+- **Times** are ISO 8601 in UTC, to the second. Lengths of time are in seconds, and sizes in bytes.
 - **Forecasts** are always a range, and say what they are based on.
 - **Frames** are text, such as `1-240`, `1,60,120` or `1-100x10`.

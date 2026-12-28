@@ -28,10 +28,12 @@ public struct ShowAsk: Ask {
 }
 
 /// Who sends a job. The same agent in the same project counts as the same sender.
+///
+/// This prevents mistakes between agents of one person. It isn't a security barrier.
 public struct Sender: Codable, Hashable, Sendable {
     public var name: String
     public var project: String?
-    /// The agent's session, if it has one. Kept for the record, not for deciding whose job it is.
+    /// The agent's session, if it has one.
     public var session: String?
 
     public init(name: String, project: String? = nil, session: String? = nil) {
@@ -40,7 +42,11 @@ public struct Sender: Codable, Hashable, Sendable {
         self.session = session
     }
 
-    public func owns(_ other: Sender) -> Bool { name == other.name && project == other.project }
+    /// Without a project only the same session counts, or any two scripts would own each other's jobs.
+    public func owns(_ other: Sender) -> Bool {
+        guard name == other.name, project == other.project else { return false }
+        return project != nil || (session != nil && session == other.session)
+    }
 }
 
 public struct AddAsk: Ask {

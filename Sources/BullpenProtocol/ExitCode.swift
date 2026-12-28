@@ -10,14 +10,17 @@ public enum ExitCode: Int32, Sendable, CaseIterable {
     /// Only from `bullpen turn`, which otherwise returns whatever the caller's own command returned.
     case turnFailed = 125
 
-    /// How `bullpen wait` ends when the job reaches this state, or `nil` if it should keep waiting.
-    public init?(for state: JobReport.State) {
-        switch state {
+    /// How `bullpen wait` ends for a job like this, or `nil` if it should keep waiting.
+    public init?(for job: JobReport) {
+        switch job.state {
         case .finished: self = .done
         case .failed: self = .failed
         case .cancelled: self = .cancelled
         case .needsApproval: self = .needsApproval
-        case .held, .waiting, .rendering, .onBreak, .paused: return nil
+        default:
+            // A state from a newer service. If the job has ended, don't call it a success without knowing.
+            guard job.hasEnded else { return nil }
+            self = .failed
         }
     }
 }

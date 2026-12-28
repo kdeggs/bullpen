@@ -18,7 +18,8 @@ public struct ProtocolVersion: Codable, Hashable, Sendable, CustomStringConverti
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.singleValueContainer()
-        let parts = try container.decode(String.self).split(separator: ".").map { Int($0) }
+        let parts = try container.decode(String.self).split(separator: ".", omittingEmptySubsequences: false)
+            .map { part in part.allSatisfy { "0"..."9" ~= $0 } ? Int(part) : nil }
         guard parts.count == 2, let major = parts[0], let minor = parts[1] else {
             throw DecodingError.dataCorruptedError(in: container, debugDescription: "Not a version")
         }

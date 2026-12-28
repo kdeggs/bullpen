@@ -5,14 +5,20 @@ import Foundation
 ///
 /// A value that isn't known is left out. It is never zero or a guess.
 public struct JobReport: Codable, Hashable, Sendable {
-    public enum State: String, Codable, Sendable, CaseIterable {
-        case held, waiting, rendering
-        case onBreak = "on_break"
-        case paused
-        case needsApproval = "needs_approval"
-        case finished, failed, cancelled
+    /// New states may appear within version 1. Go by `hasEnded` of the report for one you don't know.
+    public struct State: RawRepresentable, Codable, Hashable, Sendable {
+        public let rawValue: String
+        public init(rawValue: String) { self.rawValue = rawValue }
 
-        public var hasEnded: Bool { self == .finished || self == .failed || self == .cancelled }
+        public static let held = State(rawValue: "held")
+        public static let waiting = State(rawValue: "waiting")
+        public static let rendering = State(rawValue: "rendering")
+        public static let onBreak = State(rawValue: "on_break")
+        public static let paused = State(rawValue: "paused")
+        public static let needsApproval = State(rawValue: "needs_approval")
+        public static let finished = State(rawValue: "finished")
+        public static let failed = State(rawValue: "failed")
+        public static let cancelled = State(rawValue: "cancelled")
     }
 
     public var job: JobID
@@ -31,6 +37,9 @@ public struct JobReport: Codable, Hashable, Sendable {
     public var folder: String?
     public var log: String?
     public var note: String?
+
+    /// Every job that has ended has an end time, also in a state added later.
+    public var hasEnded: Bool { endedAt != nil || [.finished, .failed, .cancelled].contains(state) }
 
     public init(
         job: JobID, name: String, state: State, reason: String? = nil, framesDone: Int? = nil,
@@ -59,10 +68,14 @@ public struct JobReport: Codable, Hashable, Sendable {
 
 /// A forecast, always a range, always with what it is based on.
 public struct TimeLeft: Codable, Hashable, Sendable {
-    public enum Basis: String, Codable, Sendable {
-        case recentFrames = "recent_frames"
-        case pastRender = "past_render"
-        case sender
+    /// New ones may appear within version 1.
+    public struct Basis: RawRepresentable, Codable, Hashable, Sendable {
+        public let rawValue: String
+        public init(rawValue: String) { self.rawValue = rawValue }
+
+        public static let recentFrames = Basis(rawValue: "recent_frames")
+        public static let pastRender = Basis(rawValue: "past_render")
+        public static let sender = Basis(rawValue: "sender")
     }
 
     public var leastSeconds: Double
