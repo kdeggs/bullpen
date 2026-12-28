@@ -6,6 +6,7 @@ import Foundation
 public struct ServiceAgent: Sendable {
     public struct Failure: Error, Hashable, Sendable, CustomStringConvertible {
         public var description: String
+        public init(description: String) { self.description = description }
     }
 
     /// Must never change, or macOS asks everyone for access to their folders again.

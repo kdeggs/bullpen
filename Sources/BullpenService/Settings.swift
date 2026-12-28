@@ -86,19 +86,19 @@ extension Settings {
             }),
         Key(
             name: "memory-free", title: "Free memory to keep", hint: "an amount such as 8GB",
-            typed: { Words.memory($0.limits.memoryToKeepFree).replacing(" ", with: "") },
+            typed: { TypedAmount.text($0.limits.memoryToKeepFree, step: 1024) },
             shown: { Words.memory($0.limits.memoryToKeepFree) },
             set: { settings, text in
-                guard let bytes = Amount.bytes(text, step: 1024) else { return false }
+                guard let bytes = TypedAmount.bytes(text, step: 1024) else { return false }
                 settings.limits.memoryToKeepFree = bytes
                 return true
             }),
         Key(
             name: "disk-free", title: "Free disk space to keep", hint: "an amount such as 50GB",
-            typed: { Words.disk($0.limits.lowestDiskSpace).replacing(" ", with: "") },
+            typed: { TypedAmount.text($0.limits.lowestDiskSpace, step: 1000) },
             shown: { Words.disk($0.limits.lowestDiskSpace) },
             set: { settings, text in
-                guard let bytes = Amount.bytes(text, step: 1000) else { return false }
+                guard let bytes = TypedAmount.bytes(text, step: 1000) else { return false }
                 settings.limits.lowestDiskSpace = bytes
                 return true
             }),
@@ -179,10 +179,10 @@ extension Settings {
                 return true
             }),
         Key(
-            name: "quick-job", title: "Longest quick job", hint: "a time such as 5m",
+            name: "quick-job", title: "Longest quick job", hint: "a time from 10s to 24h, such as 5m",
             typed: { Amount.text(seconds: $0.limits.quickJob) }, shown: { Words.length($0.limits.quickJob) },
             set: { settings, text in
-                guard let seconds = Amount.seconds(text), seconds >= 10 else { return false }
+                guard let seconds = TypedAmount.seconds(text), 10...86_400 ~= seconds else { return false }
                 settings.limits.quickJob = seconds
                 return true
             }),
@@ -191,7 +191,7 @@ extension Settings {
             typed: { Amount.text(seconds: $0.limits.quickShare) },
             shown: { Words.length($0.limits.quickShare) },
             set: { settings, text in
-                guard let seconds = Amount.seconds(text), 0...3600 ~= seconds else { return false }
+                guard let seconds = TypedAmount.seconds(text), 0...3600 ~= seconds else { return false }
                 settings.limits.quickShare = seconds
                 return true
             }),
@@ -223,29 +223,8 @@ extension Settings {
     }
 }
 
-/// Amounts the way people type them.
-public enum Amount {
-    /// `12GB`, `1.5 TB` or `800MB`.
-    static func bytes(_ text: String, step: Double) -> Int64? {
-        guard let match = text.lowercased().wholeMatch(of: /(\d+(?:\.\d+)?)\s*(mb|gb|tb)/),
-            let number = Double(match.1)
-        else { return nil }
-        let sizes = ["mb": step * step, "gb": step * step * step, "tb": step * step * step * step]
-        let bytes = number * (sizes[String(match.2)] ?? 0)
-        return bytes < 1e18 ? Int64(bytes.rounded()) : nil
-    }
-
-    /// `90s`, `9m`, `1h` or `1h30m`.
-    public static func seconds(_ text: String) -> Double? {
-        guard
-            let match = text.lowercased().replacing(" ", with: "")
-                .wholeMatch(of: /(?:(\d+(?:\.\d+)?)h)?(?:(\d+(?:\.\d+)?)m(?:in)?)?(?:(\d+(?:\.\d+)?)s)?/),
-            match.1 != nil || match.2 != nil || match.3 != nil
-        else { return nil }
-        func part(_ text: Substring?) -> Double { text.flatMap { Double($0) } ?? 0 }
-        return part(match.1) * 3600 + part(match.2) * 60 + part(match.3)
-    }
-
+/// Amounts the way settings are typed.
+enum Amount {
     static func text(seconds: Double) -> String {
         let whole = Int(seconds.rounded())
         let parts = [(whole / 3600, "h"), (whole / 60 % 60, "m"), (whole % 60, "s")].filter { $0.0 > 0 }

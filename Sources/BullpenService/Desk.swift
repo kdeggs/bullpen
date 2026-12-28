@@ -13,7 +13,12 @@ public actor Desk {
     private let caller: ProcessIdentity?
     /// Turns that this client holds or waits for. They end with it.
     private var turns: Set<JobID> = []
+    /// The scripts of those turns, once they run.
+    private var scripts: [JobID: ProcessIdentity] = [:]
     private var isClosed = false
+    private var open = 0
+    /// Far more than any client needs at once.
+    private static let mostQuestions = 200
 
     public init(
         engine: Engine, store: Store, workshop: Workshop, station: MacStation, caller: ProcessIdentity?
@@ -29,24 +34,55 @@ public actor Desk {
     public static func serve(_ connection: Connection, at desk: Desk) async {
         do {
             for try await line in connection.lines {
+                guard await desk.begin() else {
+                    let problem = Problem(.notPossibleNow, "Too many questions are open at once")
+                    // Waits until the client takes it, so a flood slows down only itself.
+                    try await connection.send(try Wire.line(refusing: Wire.id(of: line), because: problem))
+                    continue
+                }
                 Task {
                     let answer = await desk.answer(line)
                     // A client that left has no use for it.
-                    try? connection.send(answer)
+                    try? await connection.send(answer)
+                    await desk.end()
                 }
             }
         } catch {
             let problem = Problem(.badRequest, "The message is too long")
-            if let line = try? Wire.line(refusing: nil, because: problem) { try? connection.send(line) }
+            if error as? Connection.Failure == .lineTooLong,
+                let line = try? Wire.line(refusing: nil, because: problem)
+            {
+                try? await connection.send(line)
+            }
         }
         connection.close()
         await desk.close()
     }
 
+    private func begin() -> Bool {
+        guard open < Self.mostQuestions else { return false }
+        open += 1
+        return true
+    }
+    private func end() { open -= 1 }
+
     /// The client is gone, and with it everybody who could say how its scripts end.
     private func close() async {
         isClosed = true
-        for id in turns { await engine.endTurn(id, .failed("The terminal that ran it was closed")) }
+        let gone = JobRun.Outcome.failed("The terminal that ran it was closed")
+        for id in turns {
+            guard let script = scripts[id] else {
+                await engine.endTurn(id, gone)
+                continue
+            }
+            // The script may go on without it, and then it still uses the Mac.
+            Task { [engine] in
+                while ProcessTable.identity(of: script.pid) == script {
+                    try? await Task.sleep(for: .seconds(1))
+                }
+                await engine.endTurn(id, gone)
+            }
+        }
         turns = []
     }
 
@@ -90,16 +126,14 @@ public actor Desk {
             return try await reply(PriorityAsk.self) { ask in
                 let job = try changeable(ask.job, by: ask.sender, to: "change its place")
                 if case .byHand(.after(let other)) = ask.placement { _ = try find(other) }
-                // Going first can pause somebody else's render.
-                if ask.placement == .first || ask.placement == .byHand(.next) {
-                    try mayGoAhead(job, asking: ask.sender)
-                }
+                try await mayStand(at: ask.placement, job.id, asking: ask.sender)
                 try await engine.place(ask.job, ask.placement)
                 return try await report(ask.job)
             }
         case NoteAsk.name:
             return try await reply(NoteAsk.self) { ask in
                 _ = try changeable(ask.job, by: ask.sender, to: "change its note")
+                try check(note: ask.note)
                 try store.change(ask.job) { $0.request.note = ask.note.isEmpty ? nil : ask.note }
                 return try await report(ask.job)
             }
@@ -107,18 +141,32 @@ public actor Desk {
         case MacAsk.name: return try await reply(MacAsk.self) { _ in try await mac() }
         case TurnAsk.name: return try await reply(TurnAsk.self) { try await turn($0) }
         case TurnWaitAsk.name:
-            return try await reply(TurnWaitAsk.self) { .init(mayRun: try await run(of: $0.job).itsTurn()) }
+            return try await reply(TurnWaitAsk.self) { ask in
+                try mustOwn(ask.job)
+                return .init(mayRun: try await run(of: ask.job)?.itsTurn() ?? false)
+            }
+        case TurnStartedAsk.name:
+            return try await reply(TurnStartedAsk.self) { ask in
+                try mustOwn(ask.job)
+                if let script = ProcessTable.identity(of: ask.process) {
+                    scripts[ask.job] = script
+                    try await engine.scriptStarted(ask.job, script)
+                }
+                return try await report(ask.job)
+            }
         case TurnCheckpointAsk.name:
-            return try await reply(TurnCheckpointAsk.self) {
-                .init(mayRun: try await run(of: $0.job).checkpoint())
+            return try await reply(TurnCheckpointAsk.self) { ask in
+                guard try await run(of: ask.job) != nil else { return .init(mayRun: false) }
+                return .init(mayRun: try await engine.checkpoint(ask.job) ?? false)
             }
         case TurnCancelledAsk.name:
-            return try await reply(TurnCancelledAsk.self) {
-                .init(mayRun: try await !run(of: $0.job).cancelled())
+            return try await reply(TurnCancelledAsk.self) { ask in
+                try mustOwn(ask.job)
+                return .init(mayRun: try await run(of: ask.job)?.cancelled() == false)
             }
         case TurnEndAsk.name:
             return try await reply(TurnEndAsk.self) { ask in
-                _ = try find(ask.job)
+                try mustOwn(ask.job)
                 turns.remove(ask.job)
                 await engine.endTurn(
                     ask.job,
@@ -160,12 +208,15 @@ public actor Desk {
             ended: ended)
     }
 
+    private static let mostLines = 5000
+
     private func log(_ ask: LogAsk) throws -> LogAsk.Answer {
         _ = try find(ask.job)
+        let lines = try store.events(of: ask.job, after: ask.after ?? 0)
         return .init(
-            lines: try store.events(of: ask.job, after: ask.after ?? 0).map {
+            lines: lines.prefix(Self.mostLines).map {
                 .init(number: $0.number, at: $0.at, kind: $0.kind.rawValue, text: $0.text)
-            })
+            }, isCut: lines.count > Self.mostLines ? true : nil)
     }
 
     /// Only the sender of a job and the owner of the Mac may change it.
@@ -180,10 +231,11 @@ public actor Desk {
         return job
     }
 
-    /// Moving to the front holds up whatever is there. Among an agent's own jobs that is its own business.
-    private func mayGoAhead(_ job: JobRecord, asking sender: Sender) throws {
+    /// An agent sorts its own jobs as it likes, and never past somebody else's.
+    private func mayStand(at placement: Placement, _ id: JobID?, asking sender: Sender) async throws {
+        if case .byHand(.after(let other)) = placement { _ = try find(other) }
         guard sender.isPerson != true else { return }
-        let other = try store.queue().first { $0.id != job.id && !sender.owns($0.request.sender) }
+        let other = try await engine.overtaken(by: id, at: placement) { !sender.owns($0.request.sender) }
         if let other {
             throw Problem(
                 .needsApproval,
@@ -236,6 +288,7 @@ public actor Desk {
         guard ask.directory.hasPrefix("/"), ask.folder?.hasPrefix("/") ?? true else {
             throw Problem(.badRequest, "Folders have to be whole paths, starting with /")
         }
+        try check(command: ask.command, name: ask.name, note: ask.note, ask.expectedSeconds, ask.memoryBytes)
         var blender: BlenderCommand?
         if ask.frameCommand == nil, BlenderCommand.isBlender(ask.command) {
             do throws(BlenderCommand.Problem) { blender = try BlenderCommand(ask.command) } catch {
@@ -272,7 +325,8 @@ public actor Desk {
             memoryBytes: ask.memoryBytes, expectedSeconds: ask.expectedSeconds, waitsFor: ask.waitsFor ?? [],
             allowPauses: ask.allowPauses ?? true, note: ask.note)
         request.replaces = ask.replaces ?? false
-        let placement = try check(ask.placement, for: ask.sender)
+        let placement = ask.placement ?? .automatic
+        try await mayStand(at: placement, nil, asking: ask.sender)
         let job = try await engine.add(request, placement: placement)
         return try await report(job.id, isDetailed: true)
     }
@@ -281,18 +335,29 @@ public actor Desk {
         for id in waitsFor ?? [] { _ = try find(id) }
     }
 
-    private func check(_ placement: Placement?, for sender: Sender) throws -> Placement {
-        guard let placement else { return .automatic }
-        if case .byHand(.after(let other)) = placement { _ = try find(other) }
-        if sender.isPerson != true, placement == .first || placement == .byHand(.next),
-            let other = try store.queue().first(where: { !sender.owns($0.request.sender) })
-        {
-            throw Problem(
-                .needsApproval,
-                "That would go ahead of \(other.request.name), which belongs to \(other.request.sender.name). Only the owner of this Mac can allow it"
-            )
+    /// What a job carries is read by everybody who asks about it, so it has to stay readable.
+    private func check(
+        command: [String], name: String?, note: String?, _ seconds: Double?, _ memory: Int64?
+    ) throws {
+        guard command.reduce(0, { $0 + $1.utf8.count }) <= 100_000 else {
+            throw Problem(.badRequest, "The command is too long. Put it into a script")
         }
-        return placement
+        guard name?.count ?? 0 <= 200 else {
+            throw Problem(.badRequest, "A name can have up to 200 characters")
+        }
+        try check(note: note)
+        guard seconds.map({ $0 > 0 && $0 < 1e9 }) ?? true else {
+            throw Problem(.badRequest, "The estimate isn't a time that a job can take")
+        }
+        guard memory.map({ $0 > 0 && $0 < 1 << 50 }) ?? true else {
+            throw Problem(.badRequest, "The memory isn't an amount that a job can use")
+        }
+    }
+
+    private func check(note: String?) throws {
+        guard note?.count ?? 0 <= 10_000 else {
+            throw Problem(.badRequest, "A note can have up to 10,000 characters. Name a file with the rest")
+        }
     }
 
     /// The scene or script in the command says more than the name of the program.
@@ -322,12 +387,14 @@ public actor Desk {
 
     private func turn(_ ask: TurnAsk) async throws -> JobReport {
         try check(waitsFor: ask.waitsFor)
-        let placement = try check(ask.placement, for: ask.sender)
+        try check(command: ask.command, name: ask.name, note: nil, ask.expectedSeconds, ask.memoryBytes)
+        let placement = ask.placement ?? .automatic
+        try await mayStand(at: placement, nil, asking: ask.sender)
         let request = JobRecord.Request(
             name: ask.name ?? Self.name(for: ask.command), command: ask.command, directory: ask.directory,
             environment: [:], sender: ask.sender, workload: ask.workload ?? Self.workload(of: ask.command),
             memoryBytes: ask.memoryBytes, expectedSeconds: ask.expectedSeconds, waitsFor: ask.waitsFor ?? [],
-            allowPauses: ask.allowPauses ?? false, isTurn: true)
+            allowPauses: ask.allowPauses ?? true, isTurn: true)
         let (id, _) = try await engine.turn(request, placement: placement, caller: caller)
         turns.insert(id)
         // It may have left while its turn was put in line.
@@ -335,28 +402,32 @@ public actor Desk {
         return try await report(id)
     }
 
-    private func run(of id: JobID) async throws -> TurnRun {
-        guard let run = await engine.turnRun(id) else {
-            let job = try find(id)
-            throw Problem(.notPossibleNow, "The turn of \(job.request.name) is over")
+    /// `nil` for a turn that was cancelled, so its script must not run or go on.
+    private func run(of id: JobID) async throws -> TurnRun? {
+        if let run = await engine.turnRun(id) { return run }
+        let job = try find(id)
+        if job.request.isTurn, job.state == .cancelled { return nil }
+        throw Problem(.notPossibleNow, "The turn of \(job.request.name) is over")
+    }
+
+    /// Only who runs a script can say that it may start, or that it has ended.
+    private func mustOwn(_ id: JobID) throws {
+        let job = try find(id)
+        guard turns.contains(id) else {
+            throw Problem(
+                .notPossibleNow, "The turn of \(job.request.name) belongs to another terminal, or is over")
         }
-        return run
     }
 
     // MARK: Settings and the Mac
 
     private func settings(_ ask: SettingsAsk) async throws -> SettingsAsk.Answer {
-        var settings = await engine.settings
         var keys = Settings.keys
         if let name = ask.name {
-            let key = try Settings.key(name)
-            keys = [key]
-            if let value = ask.value {
-                try settings.set(name, to: value)
-                try store.set(name, to: key.typed(settings))
-                await engine.set(settings)
-            }
+            keys = [try Settings.key(name)]
+            if let value = ask.value { try await engine.set(name, to: value) }
         }
+        let settings = await engine.settings
         return .init(
             settings: keys.map {
                 .init(name: $0.name, title: $0.title, value: $0.typed(settings), text: $0.shown(settings))

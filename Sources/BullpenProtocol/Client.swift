@@ -34,7 +34,7 @@ public final class Client: Sendable {
             default: throw .other(String(cString: strerror(code)))
             }
         }
-        connection = Connection(file)
+        connection = Connection(file, longestLine: Wire.longestAnswer)
         let lines = connection.lines
         Task { [weak self] in
             do { for try await line in lines { self?.hand(over: line) } } catch {}
@@ -59,7 +59,7 @@ public final class Client: Sendable {
             }
             guard isOpen else { return continuation.resume(returning: nil) }
             // Waiting comes first, because the answer may be faster than this.
-            do { try connection.send(line) } catch { end() }
+            Task { do { try await connection.send(line) } catch { end() } }
         }
         guard let answer else { throw Unreachable.notRunning }
         return try Wire.answer(to: A.self, from: answer)

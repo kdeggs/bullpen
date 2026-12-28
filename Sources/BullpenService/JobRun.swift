@@ -241,7 +241,10 @@ public actor JobRun {
                     $0.findings.sceneSavedAt = version?.savedAt
                     $0.findings.uncheckedFiles = version?.unchecked
                     $0.findings.loadingSeconds = loading
-                    $0.findings.folder = $0.request.folder ?? facts.folder
+                    let folder = $0.request.folder ?? facts.folder
+                    // The scene may save somewhere else now, and that can be on another drive.
+                    if folder != $0.findings.folder { $0.findings.volume = nil }
+                    $0.findings.folder = folder
                 }
                 guard let job else { throw Stop(outcome: .failed("The job is gone")) }
                 return job
@@ -595,15 +598,21 @@ private final class FolderChecks: Sendable {
     static let shared = FolderChecks()
 
     typealias Answer = Result<OutputFolder, FolderProblem>
-    private let asking = Mutex<[URL: [UUID: CheckedContinuation<Answer?, Never>]]>([:])
+    /// Two jobs may expect different drives in the same place, and each needs its own answer.
+    private struct Question: Hashable {
+        var folder: URL
+        var volume: OutputFolder.Volume?
+    }
+    private let asking = Mutex<[Question: [UUID: CheckedContinuation<Answer?, Never>]]>([:])
 
     /// `nil` when the time is up.
     func check(_ folder: URL, on volume: OutputFolder.Volume? = nil, patience: Duration) async -> Answer? {
         let ticket = UUID()
+        let question = Question(folder: folder, volume: volume)
         return await withCheckedContinuation { continuation in
             let isFirst = asking.withLock {
-                let isFirst = $0[folder] == nil
-                $0[folder, default: [:]][ticket] = continuation
+                let isFirst = $0[question] == nil
+                $0[question, default: [:]][ticket] = continuation
                 return isFirst
             }
             if isFirst {
@@ -611,12 +620,12 @@ private final class FolderChecks: Sendable {
                     let answer = Result { () throws(FolderProblem) in
                         try OutputFolder.check(folder, on: volume)
                     }
-                    let waiting = asking.withLock { $0.removeValue(forKey: folder) } ?? [:]
+                    let waiting = asking.withLock { $0.removeValue(forKey: question) } ?? [:]
                     for one in waiting.values { one.resume(returning: answer) }
                 }
             }
             DispatchQueue.global().asyncAfter(deadline: .now() + patience.seconds) { [self] in
-                asking.withLock { $0[folder]?.removeValue(forKey: ticket) }?.resume(returning: nil)
+                asking.withLock { $0[question]?.removeValue(forKey: ticket) }?.resume(returning: nil)
             }
         }
     }

@@ -12,7 +12,9 @@ struct SettingsTests {
         "Each value is typed one way, reads well, and survives being saved",
         arguments: [
             ("gpu-jobs", "2", "2", "2"), ("memory-free", "12 gb", "12GB", "12 GB"),
-            ("disk-free", "1.5TB", "1.5TB", "1.5 TB"), ("in-use", "pause", "pause", "Pause between frames"),
+            ("disk-free", "1.5TB", "1500GB", "1.5 TB"), ("disk-free", "0GB", "0GB", "0 bytes"),
+            ("disk-free", "1234GB", "1234GB", "1.2 TB"), ("memory-free", "12.4GB", "12697.6MB", "12 GB"),
+            ("memory-free", "0gb", "0GB", "0 bytes"), ("in-use", "pause", "pause", "Pause between frames"),
             ("hours", "22:00-7:00", "22:00-07:00", "22:00-07:00, for renders over 1 h"),
             ("hours", "off", "off", "Any time"),
             ("battery", "35", "35%", "35%"), ("battery", "off", "off", "Never"), ("retries", "0", "0", "0"),
@@ -37,7 +39,8 @@ struct SettingsTests {
             ("in-use", "never"),
             ("hours", "25:00-07:00"), ("hours", "7:00-7:00"), ("battery", "101"), ("retries", "-1"),
             ("order", "random"),
-            ("quick-job", "5"), ("quick-job", ""), ("quick-share", "2h"),
+            ("quick-job", "5"), ("quick-job", ""), ("quick-job", "99999999999999999h"), ("quick-job", "25h"),
+            ("quick-share", "2h"),
         ])
     func refusals(_ name: String, _ typed: String) throws {
         var settings = Settings()

@@ -43,7 +43,7 @@ struct ConnectionTests {
         let problem = Problem(.noSuchJob, "There is no job \(ask.job)")
         do {
             let isKnown = ask.job.number <= 100
-            try connection.send(
+            try await connection.send(
                 isKnown ? Wire.line(answering: id, with: report) : Wire.line(refusing: id, because: problem))
         } catch { Issue.record(error) }
     }
@@ -157,7 +157,7 @@ struct ConnectionTests {
         var connections = listener.connections.makeAsyncIterator()
         let sender = Connection(try openSocket())
         let connection = try #require(await connections.next())
-        Thread.detachNewThread { try? sender.send(Data(repeating: 7, count: Wire.longestLine + 100_000)) }
+        Task { try? await sender.send(Data(repeating: 7, count: Wire.longestLine + 100_000)) }
         await #expect(throws: Connection.Failure.lineTooLong) { for try await _ in connection.lines {} }
         listener.close()
     }
@@ -174,10 +174,44 @@ struct ConnectionTests {
         defer { close(pair[1]) }
         let connection = Connection(pair[0], patience: .milliseconds(200))
         let began = ContinuousClock.now
-        #expect(throws: Connection.Failure.closed) {
-            for _ in 0..<100 { try connection.send(Data(repeating: 7, count: 100_000)) }
+        await #expect(throws: Connection.Failure.closed) {
+            for _ in 0..<100 { try await connection.send(Data(repeating: 7, count: 100_000)) }
         }
         #expect(ContinuousClock.now - began < .seconds(5))
         listener.close()
+    }
+
+    @Test("Lines that nobody reads yet wait outside, and none gets lost")
+    func readsOnlyALittleAhead() async throws {
+        defer { remove() }
+        let listener = try Listener(path)
+        var connections = listener.connections.makeAsyncIterator()
+        let sender = Connection(try openSocket())
+        let connection = try #require(await connections.next())
+        let sent = Counted()
+        let sending = Task {
+            for number in 0..<60 {
+                try await sender.send(Data("\(number) ".utf8) + Data(repeating: 65, count: 1 << 20))
+                sent.add()
+            }
+        }
+        var lines = connection.lines.makeAsyncIterator()
+        let first = try await lines.next()
+        #expect(first?.starts(with: Data("0 ".utf8)) == true)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(sent.count < 20, "the rest must not pile up in the service")
+        for number in 1..<60 {
+            let line = try await lines.next()
+            #expect(line?.starts(with: Data("\(number) ".utf8)) == true)
+        }
+        try await sending.value
+        listener.close()
+    }
+
+    private final class Counted: @unchecked Sendable {
+        private let lock = NSLock()
+        private var number = 0
+        var count: Int { lock.withLock { number } }
+        func add() { lock.withLock { number += 1 } }
     }
 }

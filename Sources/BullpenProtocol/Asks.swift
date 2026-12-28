@@ -171,7 +171,12 @@ public struct LogAsk: Ask {
     }
     public struct Answer: Codable, Hashable, Sendable {
         public var lines: [Line]
-        public init(lines: [Line]) { self.lines = lines }
+        /// There are more. Ask again with the number of the last one as `after`.
+        public var isCut: Bool?
+        public init(lines: [Line], isCut: Bool? = nil) {
+            self.lines = lines
+            self.isCut = isCut
+        }
     }
 }
 
@@ -270,6 +275,20 @@ public struct TurnWaitAsk: Ask {
     }
 }
 
+/// Tells which program the script is, so that its place stays taken for as long as it runs, whatever happens to the
+/// connection.
+public struct TurnStartedAsk: Ask {
+    public static let name = "turn_started"
+    public typealias Answer = JobReport
+    public var job: JobID
+    public var process: Int32
+
+    public init(job: JobID, process: Int32) {
+        self.job = job
+        self.process = process
+    }
+}
+
 /// Between two frames of a script: gives the place away if another job needs it, and answers when it is back.
 public struct TurnCheckpointAsk: Ask {
     public static let name = "turn_checkpoint"
@@ -278,7 +297,7 @@ public struct TurnCheckpointAsk: Ask {
     public init(job: JobID) { self.job = job }
 }
 
-/// Answers when somebody cancels the turn, and never before.
+/// Answers when somebody cancels the turn, or when it has ended.
 public struct TurnCancelledAsk: Ask {
     public static let name = "turn_cancelled"
     public typealias Answer = TurnWaitAsk.Answer

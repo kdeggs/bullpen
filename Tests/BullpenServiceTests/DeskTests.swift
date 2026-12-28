@@ -1,6 +1,7 @@
 import BullpenCore
 import BullpenMac
 import BullpenPrograms
+import Darwin
 import Foundation
 import Testing
 
@@ -140,6 +141,16 @@ struct DeskTests {
             }
         }
         #expect(try store.queue().count == 3, "a refused job isn't added")
+        // The first one renders. Right behind it is ahead of the second one.
+        await #expect(throws: Problem.self) {
+            try await client.ask(PriorityAsk(job: other, placement: .byHand(.after(first)), sender: codex))
+        }
+        await #expect(throws: Problem.self) {
+            try await client.ask(add("more", from: codex) { $0.placement = .byHand(.after(first)) })
+        }
+        #expect(
+            try await client.ask(PriorityAsk(job: other, placement: .byHand(.after(second)), sender: codex))
+                .placement != nil)
         _ = try await client.ask(PriorityAsk(job: other, placement: .background, sender: codex))
         #expect(
             try await client.ask(PriorityAsk(job: other, placement: .first, sender: person)).placement
@@ -206,6 +217,95 @@ struct DeskTests {
         try await close()
     }
 
+    @Test("Two settings changed at the same moment are both changed")
+    func settingsAtOnce() async throws {
+        let (one, two) = (try client(), try client())
+        for round in 1...50 {
+            async let first = one.ask(SettingsAsk(name: "retries", value: "\(round % 20)"))
+            async let second = two.ask(SettingsAsk(name: "battery", value: "\(round)%"))
+            _ = try await (first, second)
+            let now = await engine.settings
+            #expect(now.retries == round % 20 && now.battery == round)
+            #expect(try Settings(from: store) == now)
+        }
+        try await close()
+    }
+
+    @Test("What a job carries has a limit, so that everybody can still read the queue")
+    func limits() async throws {
+        let client = try client()
+        let long = String(repeating: "x", count: 10_001)
+        await #expect(throws: Problem.self) { try await client.ask(add("a") { $0.note = long }) }
+        await #expect(throws: Problem.self) { try await client.ask(add("a") { $0.name = long }) }
+        await #expect(throws: Problem.self) {
+            try await client.ask(add("a") { $0.command = Array(repeating: long, count: 11) })
+        }
+        for seconds in [Double.greatestFiniteMagnitude, -1, 0] {
+            await #expect(throws: Problem.self) {
+                try await client.ask(add("a") { $0.expectedSeconds = seconds })
+            }
+        }
+        await #expect(throws: Problem.self) { try await client.ask(add("a") { $0.memoryBytes = -1 }) }
+        let words =
+            ["blender", "-b", "a.blend", "-a"]
+            + Array(repeating: String(repeating: "y", count: 900), count: 20)
+        let job = try await client.ask(
+            add("a") {
+                $0.command = words
+                $0.note = String(long.dropLast())
+            }
+        ).job
+        await #expect(throws: Problem.self) {
+            try await client.ask(NoteAsk(job: job, note: long, sender: me))
+        }
+        let listed = try #require(try await client.ask(StatusAsk()).rendering.first)
+        #expect(listed.command.last == "…" && listed.note?.count == 200)
+        let shown = try await client.ask(ShowAsk(job: job))
+        #expect(shown.command == words && shown.note?.count == 10_000)
+        try await close()
+    }
+
+    @Test("A client that floods the service or never reads slows down only itself")
+    func badClients() async throws {
+        func raw() throws -> Int32 {
+            let file = socket(AF_UNIX, SOCK_STREAM, 0)
+            try #require(SocketAddress(home.socket)?.use { connect(file, $0, $1) } == 0)
+            return file
+        }
+        let good = try client()
+        let job = try await good.ask(add("opening")).job
+        for number in 0..<400 {
+            store.note(.frame, "\(number) " + String(repeating: "x", count: 900), for: job, at: Date())
+        }
+        var files: [Int32] = []
+        defer { for file in files { Darwin.close(file) } }
+        for _ in 0..<6 {
+            let file = try raw()
+            files.append(file)
+            _ = fcntl(file, F_SETFL, O_NONBLOCK)
+            // Asks for a lot, and never reads any of it.
+            let line = try Wire.line(asking: LogAsk(job: job), id: 1) + Data("\n".utf8)
+            for _ in 0..<300 { _ = line.withUnsafeBytes { write(file, $0.baseAddress, $0.count) } }
+        }
+        try await settle()
+        let began = ContinuousClock.now
+        for _ in 0..<20 { _ = try await good.ask(StatusAsk()) }
+        #expect(ContinuousClock.now - began < .seconds(3))
+        try await close()
+    }
+
+    @Test("A question that is too long gets an answer that says so")
+    func tooLong() async throws {
+        let file = socket(AF_UNIX, SOCK_STREAM, 0)
+        try #require(SocketAddress(home.socket)?.use { connect(file, $0, $1) } == 0)
+        let connection = Connection(file)
+        Task { try? await connection.send(Data(repeating: 65, count: Wire.longestLine + 10)) }
+        var lines = connection.lines.makeAsyncIterator()
+        let answer = try #require(try await lines.next())
+        #expect(String(decoding: answer, as: UTF8.self).contains("The message is too long"))
+        try await close()
+    }
+
     @Test("The Mac's own numbers are there, and what it lacks is left out")
     func thisMac() async throws {
         let client = try client()
@@ -222,7 +322,6 @@ struct DeskTests {
 
     private func turn(_ name: String) -> TurnAsk {
         var ask = TurnAsk(command: ["./\(name).sh"], directory: "/", sender: me)
-        ask.allowPauses = true
         ask.memoryBytes = 1 << 30
         return ask
     }
@@ -245,6 +344,7 @@ struct DeskTests {
         await #expect(throws: Problem(.notPossibleNow, "The turn of one.sh is over")) {
             try await inside.ask(TurnCheckpointAsk(job: first.job))
         }
+        await #expect(throws: Problem.self) { try await client.ask(TurnEndAsk(job: first.job, exitCode: 0)) }
         try await close()
     }
 
@@ -257,6 +357,60 @@ struct DeskTests {
         try await waitUntil("it is over") { try store.job(job)?.state == .failed }
         #expect(try store.job(job)?.reason == "The terminal that ran it was closed")
         try await waitUntil("its place is free") { await !engine.isBusy }
+        try await close()
+    }
+
+    @Test("Nobody else can end a turn, or take it for their own")
+    func foreignTurn() async throws {
+        let client = try client()
+        let job = try await client.ask(turn("one")).job
+        #expect(try await client.ask(TurnWaitAsk(job: job)).mayRun)
+        let stranger = try self.client()
+        let words = Problem(.notPossibleNow, "The turn of one.sh belongs to another terminal, or is over")
+        await #expect(throws: words) { try await stranger.ask(TurnEndAsk(job: job, exitCode: 0)) }
+        await #expect(throws: words) { try await stranger.ask(TurnWaitAsk(job: job)) }
+        await #expect(throws: words) { try await stranger.ask(TurnStartedAsk(job: job, process: 1)) }
+        #expect(try store.job(job)?.state == .rendering)
+        try await close()
+    }
+
+    @Test("A script that goes on without its terminal keeps its place until it ends")
+    func scriptOutlivesTerminal() async throws {
+        let script = Process()
+        script.executableURL = URL(filePath: "/bin/sleep")
+        script.arguments = ["30"]
+        try script.run()
+        var client: Client? = try client()
+        let job = try #require(try await client?.ask(turn("one"))).job
+        #expect(try await client?.ask(TurnWaitAsk(job: job)).mayRun == true)
+        _ = try await client?.ask(TurnStartedAsk(job: job, process: script.processIdentifier))
+        #expect(try store.job(job)?.findings.program?.pid == script.processIdentifier)
+        client = nil
+        try await Task.sleep(for: .milliseconds(1500))
+        #expect(try store.job(job)?.state == .rendering, "it still uses the Mac")
+        script.terminate()
+        script.waitUntilExit()
+        try await waitUntil("its place is free") { try store.job(job)?.state == .failed }
+        try await close()
+    }
+
+    @Test("Stopped at a checkpoint, a script is told to end, and keeps its place until it has")
+    func stopTurn() async throws {
+        let client = try client()
+        let job = try await client.ask(turn("one")).job
+        #expect(try await client.ask(TurnWaitAsk(job: job)).mayRun)
+        let early = await #expect(throws: Problem.self) {
+            try await client.ask(ControlAsk(job: job, action: .stopAfterFrame, sender: person))
+        }
+        #expect(early?.message.contains("hasn't offered a pause") == true, "it might never come to one")
+        #expect(try await client.ask(TurnCheckpointAsk(job: job)).mayRun)
+        _ = try await client.ask(ControlAsk(job: job, action: .stopAfterFrame, sender: person))
+        #expect(try await client.ask(TurnCheckpointAsk(job: job)).mayRun == false)
+        #expect(try await client.ask(TurnCancelledAsk(job: job)).mayRun == false)
+        #expect(await engine.isBusy, "the script may still be cleaning up")
+        _ = try await client.ask(TurnEndAsk(job: job, exitCode: 6))
+        try await waitUntil("its place is free") { await !engine.isBusy }
+        #expect(try store.job(job)?.state == .cancelled)
         try await close()
     }
 

@@ -40,7 +40,7 @@ public struct MacReport: Codable, Hashable, Sendable {
     public var cpuTemperature: Double?
     public var fans: [Fan]?
     public var gpuWatts: Double?
-    /// On some chips this is an estimate.
+    /// On some chips this is an estimate, and macOS doesn't say on which.
     public var cpuWatts: Double?
     public var systemWatts: Double?
     public var batteryPercent: Int?

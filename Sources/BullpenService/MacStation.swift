@@ -7,6 +7,8 @@ public actor MacStation {
     /// The bundled reader for temperatures, fans and power. Without it, those are left out.
     private let macmon: String?
     private var last: (at: ContinuousClock.Instant, reading: Macmon)?
+    /// One reader for everybody who asks at the same moment.
+    private var reader: Task<Macmon?, Never>?
 
     public init(macmon: String?) { self.macmon = macmon }
 
@@ -42,10 +44,15 @@ public actor MacStation {
 
     private func reading() async -> Macmon? {
         if let last, ContinuousClock.now - last.at < .seconds(2) { return last.reading }
-        guard let macmon, let line = await Self.firstLine(of: macmon, ["pipe", "-s", "1", "-i", "500"]),
-            let reading = Macmon(line: line)
-        else { return nil }
-        last = (.now, reading)
+        if let reader { return await reader.value }
+        guard let macmon else { return nil }
+        let reader = Task {
+            await Self.firstLine(of: macmon, ["pipe", "-s", "1", "-i", "500"]).flatMap { Macmon(line: $0) }
+        }
+        self.reader = reader
+        let reading = await reader.value
+        self.reader = nil
+        if let reading { last = (.now, reading) }
         return reading
     }
 

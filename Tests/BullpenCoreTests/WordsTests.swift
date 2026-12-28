@@ -16,6 +16,15 @@ struct WordsTests {
         #expect(Words.length(seconds) == length)
     }
 
+    @Test(
+        "No number from outside can stop the program",
+        arguments: [
+            Double.infinity, -.infinity, .nan, .greatestFiniteMagnitude, -5,
+        ])
+    func anyNumber(_ seconds: Double) {
+        #expect(!Words.clock(seconds).isEmpty && !Words.length(seconds).isEmpty)
+    }
+
     @Test("A range whose ends read the same is one amount")
     func ranges() {
         #expect(Words.range(9900, 10_800) == "2 h 45 min to 3 h")

@@ -74,6 +74,11 @@ struct SharingTests {
         try store.change(job.id) { $0.state = .stopping }
         #expect(try store.job(job.id)?.afterRestart.state == .cancelled)
         try await engine.cancel(job.id)
+        try await waitUntil("it is gone") { await !engine.isBusy }
+        let cut = try store.add(request("cut"), at: Date())
+        try store.change(cut.id) { $0.state = .stopping }
+        _ = try self.engine()
+        #expect(try store.job(cut.id)?.state == .cancelled && store.job(cut.id)?.endedAt != nil)
         // Without a program there is no frame to wait for.
         mac.state.withLock { $0.hold = .queuePaused }
         let waiting = try await engine.add(request("waiting"))
@@ -117,6 +122,44 @@ struct SharingTests {
         for id in [render.id, export.id] { try await engine.cancel(id) }
     }
 
+    @Test("When somebody sits down, the job that began first goes on, and the others pause after their frame")
+    func sitsDown() async throws {
+        defer { remove() }
+        let engine = try engine()
+        let render = try await engine.add(request("render"))
+        _ = try await running("render")
+        let other = try await engine.add(request("other") { $0.workload = .cpu })
+        let job = try await running("other")
+        mac.state.withLock { $0.idle = 10 }
+        await engine.decide()
+        await job.finishFrame()
+        try await waitUntil("it pauses") { try await state(other.id, engine).0 != .rendering }
+        await engine.decide()
+        #expect(try await state(render.id, engine).0 == .rendering)
+        #expect(try await state(other.id, engine).1 == "Paused for render")
+        for id in [render.id, other.id] { try await engine.cancel(id) }
+    }
+
+    @Test("A wait for power doesn't use up the time for quick jobs")
+    func holdsAreNotQuickJobs() async throws {
+        defer { remove() }
+        let time = Shared(Date(timeIntervalSince1970: 1_800_000_000))
+        let engine = try engine(clock: { time.withLock { $0 } })
+        let long = try await engine.add(request("long"))
+        let render = try await running("long")
+        mac.state.withLock { $0.hold = .battery(percent: 5) }
+        await engine.decide()
+        await render.finishFrame()
+        try await waitUntil("it pauses") { try await state(long.id, engine).0 == .paused }
+        time.withLock { $0 += 20 * 60 }
+        mac.state.withLock { $0.hold = nil }
+        await engine.decide()
+        await render.frameBegins()
+        let quick = try await engine.add(request("quick") { $0.expectedSeconds = 30 })
+        #expect(try await state(quick.id, engine).1 == "Runs after the current frame of long")
+        for id in [long.id, quick.id] { try await engine.cancel(id) }
+    }
+
     @Test("Long renders keep to their hours, and short ones don't have to")
     func hours() async throws {
         defer { remove() }
@@ -128,6 +171,9 @@ struct SharingTests {
         let engine = try engine(settings, clock: { time.withLock { $0 } })
         let long = try await engine.add(request("long"))
         #expect(try await state(long.id, engine) == (.waiting, "Waiting for its set hours"))
+        let unknown = try await engine.add(request("unknown") { $0.expectedSeconds = nil })
+        #expect(try await state(unknown.id, engine).1 == "Waiting for its set hours", "it may take all night")
+        try await engine.cancel(unknown.id)
         let short = try await engine.add(request("short") { $0.expectedSeconds = 600 })
         _ = try await running("short")
         try await engine.cancel(short.id)
@@ -160,6 +206,14 @@ struct SharingTests {
         #expect(again.findings.memoryBytes == 20 << 30)
         let report = try await engine.report(again) { _ in "" }
         #expect(report.timeLeft == TimeLeft(leastSeconds: 153, mostSeconds: 207, basedOn: .pastRender))
+        // A run that was cut off may not have reached its peak.
+        try store.change(old.id) {
+            $0.state = .cancelled
+            $0.request.command = ["./export.sh"]
+        }
+        try store.forget([1, 2, 3], of: old.id)
+        let export = try await engine.add(request("export") { $0.command = ["./export.sh"] })
+        #expect(export.findings.memoryBytes == nil)
         let other = try await engine.add(request("other") { $0.expectedSeconds = nil })
         #expect(try await engine.report(other) { _ in "" }.timeLeft == nil, "nothing to go by")
     }
@@ -185,6 +239,29 @@ struct SharingTests {
         #expect(left.basedOn == .recentFrames)
         #expect(left.leastSeconds < 7200 && left.leastSeconds > 6500)
         #expect(left.mostSeconds > 7200 && left.mostSeconds < 7900)
+    }
+
+    @Test("The time left of a whole job counts down, and ends when nobody knows any more")
+    func countsDown() async throws {
+        defer { remove() }
+        let time = Shared(Date(timeIntervalSince1970: 1_800_000_000))
+        let engine = try engine(clock: { time.withLock { $0 } })
+        let job = try await engine.add(
+            request("export") {
+                $0.command = ["./export.sh"]
+                $0.frames = nil
+                $0.expectedSeconds = 3600
+            })
+        _ = try await running("export")
+        func left() async throws -> TimeLeft? {
+            try await engine.report(try #require(try store.job(job.id))) { _ in "" }.timeLeft
+        }
+        #expect(try await left() == TimeLeft(leastSeconds: 3600, mostSeconds: 3600, basedOn: .submitter))
+        time.withLock { $0 += 3000 }
+        #expect(try await left() == TimeLeft(leastSeconds: 600, mostSeconds: 600, basedOn: .submitter))
+        time.withLock { $0 += 3000 }
+        #expect(try await left() == nil)
+        try await engine.cancel(job.id)
     }
 
     // MARK: Storage
@@ -231,6 +308,18 @@ struct SharingTests {
             await run(job.id, PretendWorker())
                 == .blocked("frames is on another drive than before. Connect Renders"))
         #expect(!volume.id.isEmpty)
+        // A scene that saves on another drive now isn't held to the old one.
+        let moved = home.appending(path: "moved").path
+        try store.change(job.id) { $0.request.folder = nil }
+        let worker = PretendWorker(folder: moved)
+        #expect(
+            await run(job.id, worker) == .blocked("frames is on another drive than before. Connect Renders"))
+        try store.change(job.id) {
+            $0.findings.volume?.id = volume.id
+            $0.state = .waiting
+        }
+        #expect(await run(job.id, worker) == .finished)
+        #expect(try store.job(job.id)?.findings.folder == moved)
         #expect(
             try store.job(job.id)?.findings.warnings == [
                 "The output folder is temporary. macOS may delete the frames"

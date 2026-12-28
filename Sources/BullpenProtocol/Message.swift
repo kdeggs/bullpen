@@ -52,6 +52,8 @@ public struct Refusal: Error, Hashable, Sendable {
 public enum Wire {
     /// The longest line either side accepts, so a broken client can't fill the service's memory.
     public static let longestLine = 4 << 20
+    /// A client can take more, because a long queue makes a long answer.
+    public static let longestAnswer = 64 << 20
 
     public struct Envelope: Decodable, Sendable {
         public let version: ProtocolVersion
@@ -137,11 +139,12 @@ public enum Wire {
     }
 
     /// Also used for `--json`, so scripts and the service see the same words.
-    public static func encode(_ value: some Encodable) throws -> Data {
+    public static func encode(_ value: some Encodable, isReadable: Bool = false) throws -> Data {
         let encoder = JSONEncoder()
         encoder.keyEncodingStrategy = .convertToSnakeCase
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        if isReadable { encoder.outputFormatting.insert(.prettyPrinted) }
         return try encoder.encode(value)
     }
 

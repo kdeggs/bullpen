@@ -132,7 +132,7 @@ struct AnyOrderTests {
                     counter.begin("script")
                     try? await Task.sleep(for: .microseconds(900))
                     counter.end()
-                    mayRun = await turn.checkpoint()
+                    mayRun = try await engine.checkpoint(id) == true
                 }
                 await engine.endTurn(id, .finished)
             }
@@ -150,8 +150,11 @@ struct AnyOrderTests {
             let id = (jobs + scripts).randomElement(using: &dice)!
             switch Int.random(in: 0..<9, using: &dice) {
             case 0, 1:
-                try await engine.pause(id)
-                wishes[id] = "pause"
+                // A script that hasn't offered a pause yet refuses.
+                do {
+                    try await engine.pause(id)
+                    wishes[id] = "pause"
+                } catch is Engine.Refusal {}
             case 2, 3, 4:
                 try await engine.resume(id)
                 wishes[id] = "resume"

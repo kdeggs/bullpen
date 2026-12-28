@@ -55,6 +55,8 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         /// From earlier jobs with the same command.
         public var pastSecondsPerFrame: Double?
         public var pastSeconds: Double?
+        /// A script that offers pauses between its frames. Nobody knows before it does it for the first time.
+        public var offersPauses: Bool?
         /// The program that was started last, from before it ran until it was surely gone. After the service restarts, it
         /// may still be running.
         public var program: ProcessIdentity?

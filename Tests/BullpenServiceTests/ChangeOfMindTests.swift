@@ -426,10 +426,10 @@ struct ChangeOfMindTests {
             #expect(await turn.itsTurn())
             // From here on nothing gets its place back.
             mac.state.withLock { $0.freeDisk = 1 }
-            let asking = Task { await turn.checkpoint() }
+            let asking = Task { try await engine.checkpoint(id) == true }
             for _ in 0..<(round % 12) { await Task.yield() }
             await engine.endTurn(id, .finished)
-            _ = await asking.value
+            _ = try await asking.value
             try await waitUntil("round \(round) is on record") { try state(id) == .finished }
         }
     }
@@ -506,10 +506,10 @@ struct ChangeOfMindTests {
         let (id, turn) = try await engine.turn(try request("script") { $0.isTurn = true }, caller: nil)
         #expect(await turn.itsTurn())
         _ = try await engine.add(try request("urgent"), placement: .first)
-        let pausing = Task { await turn.checkpoint() }
+        let pausing = Task { try await engine.checkpoint(id) == true }
         try await waitUntil("the urgent one renders") { await urgent.frame.reached == 1 }
         try await engine.cancel(id)
-        #expect(await pausing.value == false)
+        #expect(try await pausing.value == false)
         _ = try await engine.add(try request("next"))
         await urgent.frame.open()
         try await settle()
