@@ -1,29 +1,54 @@
 # Bullpen
 
-**A render queue for Apple silicon Macs, shared by you, your scripts and your AI agents.**
+**A render queue for Apple silicon Macs.**
 
-When several things render on one Mac, they fight over the graphics chip, crash each other and lose frames. Bullpen lets them take turns. It works with any render program that runs from a command, and every piece of it can be used on its own.
+You're 80 frames into an animation when someone needs a still for review. Bullpen is being built to render that still between two frames, then pick the animation back up with every finished frame intact.
+
+It will be one queue for the renders you start in the app, in Terminal, from a script or through an AI agent.
 
 > [!NOTE]
-> **Status: early development.** There is nothing to install yet. This page lists only what works, and grows as each piece lands.
+> **Early development.** There is nothing to install yet. The features and commands below are planned for the first release.
 
-## What version 1 will do
+## What it will do
 
-| Piece | What it does | What changes for you |
-| --- | --- | --- |
-| Watch | Shows frames, timing and progress of a running render | Nothing |
-| Take a turn | Waits until the Mac has room, then starts your own script | One word in front of the script |
-| Run | Adds a log, progress, retries and resume | One word in front of the command |
-| Queue | Lines up jobs and decides what can run together | You send jobs instead of starting them |
-| Check | Looks through finished frames for problems | Nothing |
-| Finish | Turns frames and sound into a video | Nothing |
-| Mac stats | Live readings for this Mac | Nothing |
+**Run the queue**
+- Take Blender scenes, ffmpeg commands and other renderers that run from a command.
+- Run one GPU job at a time, or more if you raise the limit, and hold jobs back when memory is short.
+- Fit quick jobs, five minutes or less by default, between the frames of a long render. Put anything longer first yourself.
+- Say why a job is waiting, and estimate when it will finish.
 
-A Mac app and the `bullpen` command are equal ways in. Both talk to one background service through a [documented interface](docs/architecture.md).
+**Recover**
+- Retry a frame that fails, and keep the ones that are finished.
+- Resume where a render left off after a crash or a restart, once you've logged in again.
+- Pause when the disk is nearly full, instead of failing.
+
+**Check and export**
+- Flag unreadable, empty and unusually slow frames, and sudden jumps between frames.
+- Compare versions, browse a contact sheet, and re-render only the frames you mark.
+- Render a few test frames first and wait for your approval, if you ask for it.
+- Export H.264, HEVC or ProRes with audio.
+
+Rendering between frames, resuming and re-rendering need an image sequence and a way to render a single frame. Blender jobs have both, as long as they save images and not a movie file. For other renderers, you give Bullpen the command for one frame.
+
+## Use one command or all of them
+
+| To | Run |
+| --- | --- |
+| Queue a render, with everything above | `bullpen add -- <command>` |
+| Run a command now, or as soon as the Mac has room, with a log and retries | `bullpen run -- <command>` |
+| Keep your own script, and only wait until the Mac has room | `bullpen turn -- ./render.sh` |
+| Follow a render that's already running | `bullpen watch <folder>` |
+| Check a folder of frames | `bullpen check <folder>` |
+
+Renders started without Bullpen are left alone. It sees that they're using the Mac, and holds its own jobs until there is room.
+
+## Scripts and AI agents
+
+Agents that use Bullpen wait in the same queue as you, so their renders don't all start at once. Using it is their choice, or yours. Bullpen will come with a skill for Claude Code and Codex, and `bullpen guide` for everything else. See [how agents fit in](docs/agents.md).
 
 ## Build from source
 
-You need an Apple silicon Mac with macOS 26 or newer, and Xcode 27.
+You need an Apple silicon Mac with macOS 26 or newer, and Xcode 27. This builds what exists so far and runs the tests. It doesn't install anything.
 
 ```bash
 git clone https://github.com/kdeggs/bullpen.git
@@ -31,15 +56,11 @@ cd bullpen
 make check
 ```
 
-`make help` lists the rest.
-
-## Working with AI agents
-
-Bullpen will ship one skill that works in Claude Code and Codex, and a `bullpen guide` command for everything else. Agents are never forced to use it: they can take one piece, or none. See [how agents fit in](docs/agents.md).
+The [architecture](docs/architecture.md) and the [design decisions](docs/decisions/README.md) explain how it fits together.
 
 ## Contributing
 
-Start with [CONTRIBUTING.md](CONTRIBUTING.md). Decisions and their reasons are in [docs/decisions](docs/decisions/README.md).
+Bug reports, ideas and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
