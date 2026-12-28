@@ -17,5 +17,5 @@ The first scheduler had one set of rules to ask a render for a break and another
 
 - One set of rules decides everything, so a new rule can't be forgotten in one place.
 - A decision runs a handful of rounds instead of one. In a release build on an M5 Pro it took 0.03 ms with 10 jobs and 0.23 ms with 60.
-- Known limit: with three or more programs open on breaks at once, a program is now and then closed or stopped without need. In our simulations that is about 1 in 5,000 queues. It costs a reload or a short wait. The limits on graphics jobs and memory have never been exceeded in any run.
+- Known limit: with several programs open on breaks at once, one is now and then closed without need, and loads again. In 600 simulated busy days with 34,444 jobs that happened 4 times and cost 185 seconds in all. No frame is lost, and the limits on graphics jobs and memory were never exceeded. Avoiding it would take planning several closes ahead, which isn't worth the extra rules.
 - `BULLPEN_NIGHTS=4000 make test` has to pass after any change to the scheduler.

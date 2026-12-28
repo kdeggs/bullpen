@@ -771,7 +771,7 @@ private func describe(_ snapshot: QueueSnapshot) -> String {
 /// Rules that very rarely don't hold, left out so that new faults stand out.
 ///
 /// With several programs open on breaks at once, one may close for a job and a quick job may then go in first. It
-/// happened in 4 of 20,000 made-up queues. No frame is lost, and the program loads once more than needed.
+/// cost 185 seconds in 600 simulated busy days. No frame is lost, and the program loads once more than needed.
 private let knownFaults: Set<String> = ["close that isn't used"]
 
 /// Everything one snapshot can show: the decision itself, asking again, and what comes right after.
@@ -1301,7 +1301,7 @@ struct SchedulerOverTimeTests {
         #expect(long.framesDone > 225, "seed \(seed): the long render drew only \(long.framesDone) frames")
     }
 
-    @Test("A busy day with every placement", arguments: UInt64(1)...4)
+    @Test("A busy day with every placement", arguments: UInt64(1)...max(4, nights / 8))
     func everyPlacement(seed: UInt64) {
         var random = SeededRandom(seed: seed)
         let end = 24 * hour
@@ -1433,6 +1433,39 @@ struct FoundFaultTests {
             job(2, age: 100, .first, workload: .processor, need: 27, seconds: 276),
             job(3, age: 1400, .byHand(.next), need: 19), job(4, age: 3500, need: 2), free: 21)
         #expect(decision.start == [])
+    }
+
+    @Test("A render placed next keeps its place while its own program closes")
+    func placeOfAClosingProgram() {
+        // Job 3 is quick and needs the memory of the paused render. Nothing in the background may go in meanwhile.
+        let decision = decide(
+            job(1, age: 8000, .byHand(.next), open, need: 14, seconds: 480),
+            job(2, age: 20000, .background, need: 12, seconds: 320),
+            job(3, age: 10, workload: .processor, need: 36, seconds: 200), free: 42)
+        #expect(decision.close == [JobID(1): JobID(3)])
+        #expect(decision.start == [])
+    }
+
+    @Test("A break that is called off no longer keeps room for anyone")
+    func breakCalledOff() {
+        // Job 1 was asked to stop for job 2. By now it is almost done, so it carries on, and job 3 fits beside it.
+        let decision = decide(
+            job(
+                1, age: 9000, .automatic, .rendering(breakFor: JobID(2)), workload: .processor, need: 43,
+                seconds: 200), job(2, age: 100, need: 14, seconds: 200), job(3, age: 5000, need: 5), free: 17)
+        #expect(decision.breaks == [:])
+        #expect(decision.start == [JobID(3)])
+    }
+
+    @Test("A job never says it waits for one that isn't running to end")
+    func reasonNamesARunningJob() {
+        let decision = decide(
+            job(1, age: 42000, .background, rendering, need: 23),
+            job(2, age: 18000, .background, need: 7),
+            job(3, age: 17000, .byHand(.after(JobID(2))), workload: .processor, need: nil),
+            job(4, age: 0, .first, workload: .processor, need: 40, seconds: 270), free: 35)
+        #expect(decision.breaks == [JobID(1): JobID(4)])
+        #expect(decision.waiting[JobID(3)] == .turn(after: JobID(2)))
     }
 
     @Test("Only as many programs close as are needed")

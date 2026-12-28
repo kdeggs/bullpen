@@ -31,6 +31,20 @@ public enum Scheduler {
     }
 
     public static func decide(_ snapshot: QueueSnapshot) -> Decision {
+        let decision = decideOnce(snapshot)
+        // A render that was asked for a break and now carries on gives no room back, so decide again without it.
+        var current = snapshot
+        for index in current.jobs.indices {
+            if case .rendering(.some) = current.jobs[index].phase,
+                decision.breaks[current.jobs[index].id] == nil
+            {
+                current.jobs[index].phase = .rendering(breakFor: nil)
+            }
+        }
+        return current.jobs == snapshot.jobs ? decision : decideOnce(current)
+    }
+
+    private static func decideOnce(_ snapshot: QueueSnapshot) -> Decision {
         let round = Round.granted(snapshot)
         guard snapshot.order == .automatic else { return round.decision }
         let planner = BreakPlanner(snapshot: snapshot, round: round)
@@ -120,6 +134,11 @@ private struct Round {
                 decision.waiting[job.id] = reason
             } else if let other = decision.close[job.id] {
                 decision.waiting[job.id] = .onBreak(for: other)
+                // It is still next, and will need all its memory again.
+                var closed = job
+                closed.phase = .onBreak(loaded: false)
+                closed.memoryUsed = 0
+                keepRoom(for: closed)
             } else if !isAutomatic, let ahead = blockedAhead {
                 decision.waiting[job.id] = .turn(after: ahead)
             } else if let reason = roomReason(job) {
@@ -534,7 +553,8 @@ private struct BreakPlanner {
             // The others now wait for this job, not for the render it replaces.
             for (other, reason) in Self.settle(after).decision.waiting {
                 switch decision.waiting[other] {
-                case .turn?, .memory?: decision.waiting[other] = reason
+                case .turn(let host)? where pausing.contains(host): decision.waiting[other] = reason
+                case .memory?: decision.waiting[other] = reason
                 default: break
                 }
             }
