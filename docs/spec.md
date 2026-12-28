@@ -31,7 +31,7 @@ What version 1 doesn't try to do is listed under "Left out of version 1".
 2. **Any Apple silicon Mac.** Laptop or desktop, on macOS 26 or newer. Bullpen detects the hardware and shows only what applies, so a Mac mini has no battery settings.
 3. **Every piece is optional.** Using one feature never requires another. Renders started outside Bullpen are left alone.
 4. **Real data only.** Every number comes from the Mac, the frame file, the render program or the user. Bullpen never makes one up. If a Mac or program can't supply it, it isn't shown.
-5. **Forecasts are labeled.** Time left and disk space needed have to be predicted. Each says what it is based on, and stays hidden until three frames are done or there is a past render to go by.
+5. **Forecasts are labeled.** Time left and disk space needed have to be predicted. Each says what it is based on, and stays hidden until three frames are done, or there is a past render, a trial frame or a time from the sender to go by.
 6. **Complete or left out.** No dead buttons, no "coming soon". A feature ships when it works from start to finish.
 
 ## Use only the piece you need
@@ -110,7 +110,7 @@ Every waiting job says why it is waiting and what has to happen next. Settings c
 - On laptops, pause at a chosen battery level and continue on power.
 - Make every way of starting a job wait for room. Skipping the wait takes the owner's approval.
 - Count renders started outside Bullpen as using the Mac, and hold the queue for them.
-- Wait a few minutes after a GPU reset, then run one GPU job at a time. A frame that keeps crashing is set aside so the rest can finish.
+- Wait after a GPU reset, 2 minutes to start with, then run one GPU job at a time. A frame that keeps crashing is set aside so the rest can finish.
 - Keep the Mac awake while a job is running.
 
 ### Time left
@@ -225,13 +225,15 @@ stateDiagram-v2
     [*] --> Waiting
     [*] --> hold
     hold --> Waiting: started
+    Waiting --> hold: put on hold
     Waiting --> Rendering: there is room
-    Rendering --> paused: by a person, or for another job
+    Rendering --> paused: by a person, for another job, or for the Mac or a drive
     paused --> Rendering
     Rendering --> approval: test frames ready
     approval --> Waiting: approved
     Rendering --> Finished: every frame read back
     Rendering --> Failed: out of retries
+    Failed --> Waiting: resumed
 ```
 
 A job keeps its finished frames in every state. A job can be cancelled from any state. Resuming a failed or cancelled job renders only the frames it doesn't have yet.
@@ -251,9 +253,10 @@ One part of the service decides every start, one job at a time. Two senders can'
 **The order in line**
 
 1. Run first, oldest first. It may interrupt any other render, so it also starts before them.
-2. Next in line. A job placed behind another starts right after that one.
-3. Automatic, by how long they have waited.
-4. Background, only when nothing else can use the Mac.
+2. A render paused for another job, so it resumes as soon as there is room.
+3. Next in line. A job placed behind another starts right after that one.
+4. Automatic, by how long they have waited.
+5. Background, only when nothing else can use the Mac.
 
 A job further back may start early if it fits and the one ahead doesn't. After the job at the front has waited 30 minutes for room, nothing behind it may take the room it needs, except quick jobs within their share. Run first and next in line get their room kept at once. A job placed right behind another never starts before it.
 
@@ -305,7 +308,7 @@ A job saves its command, its folder, `PATH` and the variables its sender names. 
 
 ## The command line
 
-The `bullpen` command is an equal way in, for people, scripts and AI agents. It does everything the app does except give the owner's approval, works with the app closed, and shows up in the app's queue and history.
+The `bullpen` command is an equal way in, for people, scripts and AI agents. It does everything the app does, except approve skipping the wait or changing someone else's job, works with the app closed, and shows up in the app's queue and history.
 
 | Command | What it does |
 | --- | --- |
@@ -381,9 +384,9 @@ The `bullpen` command is an equal way in, for people, scripts and AI agents. It 
 
 **Privacy**
 
-- Bullpen sends nothing anywhere. It has no account, no usage tracking and no crash reporting service.
+- Bullpen sends nothing anywhere, except feedback the owner posts or lets agents post. It has no account, no usage tracking and no crash reporting service.
 - The service can be reached only by the owner's own user account on this Mac, not over the network.
-- Feedback drafts leave out file paths, project names and commands. The owner reads each draft before it goes to GitHub.
+- Feedback drafts leave out file paths, project names and commands. The owner reads each draft before it goes to GitHub, unless they let agents post themselves.
 
 **Permissions**
 
@@ -394,7 +397,7 @@ The `bullpen` command is an equal way in, for people, scripts and AI agents. It 
 **Accessibility**
 
 - Everything works with the keyboard and with VoiceOver, including the queue order and the timing chart.
-- Color never carries a meaning alone. Lamps have words beside them.
+- Color never carries a meaning alone. Status lights have words beside them.
 - Text has a contrast of at least 4.5 to 1 in both looks, and follows the Mac's settings for less motion and more contrast.
 
 **Speed limits for Bullpen itself**
@@ -446,7 +449,7 @@ Each line is done when its test passes. The step is the one in the build order t
 | Q2 | `turn` waits for room, then runs a script unchanged | The script gets its own input, output, variables and exit code | 1 |
 | Q3 | `run` and `add` outlive their sender | Closing the terminal or agent session doesn't stop the job | 1 |
 | Q4 | Resume renders only missing frames | Killing the render, the service and the Mac's session each lose no finished frame and re-render none | 1 |
-| Q5 | Retry, then stop and say why | A frame that always crashes is set aside after 3 tries and the rest finish | 1 |
+| Q5 | Retry, then stop and say why | A frame that always crashes is set aside after 3 retries and the rest finish | 1 |
 | Q6 | Every waiting job says why | Each reason for waiting has a test that shows its exact words | 1 |
 | Q7 | Test frames wait for approval | The rest never starts before it is given | 1 |
 | P1 | Quick jobs go in between frames | Both renders come out complete, and quick jobs stay within their share of any 60 minutes | 2 |
@@ -463,7 +466,7 @@ Each line is done when its test passes. The step is the one in the build order t
 | S4 | Scene versions are recorded | Changing the scene halfway lists exactly the older frames | 1 |
 | F1 | The viewer shows true pixels | At 100%, pixels match the file for PNG, JPEG, TIFF and EXR | 4 |
 | F2 | Checks find real problems | Each planted problem is found, and a clean set of frames raises none | 4 |
-| F3 | Re-render only marked frames | No other file in the folder changes | 4 |
+| F3 | Re-render only marked frames | No other frame in the folder changes | 4 |
 | V1 | Videos match their frames | Frame count, length, size, color and audio are right in all three formats | 5 |
 | X1 | A new render program needs no change to Bullpen | A sample plug-in outside the app runs a full job | 5 |
 | C1 | The app and command are equal | Every action except owner approval exists in both, checked from one list | 6 |
@@ -476,13 +479,14 @@ Each line is done when its test passes. The step is the one in the build order t
 
 ## Build order
 
-All five steps are part of version 1. The core comes first, so the extras can't hold it up.
+All six steps are part of version 1. The core comes first, so the extras can't hold it up.
 
 1. The background service and command line: taking turns, the queue, resume, storage and picking up a job. Proven on a short real Blender render of a free demo scene before the app starts.
 2. Priority and quick jobs, GPU reset handling, and the Live and Mac screens.
 3. New render, Settings, approvals, the menu bar item, and the Claude Code and Codex support.
 4. The Frames screen, automatic checks and re-render.
 5. The extras: compare, histogram, contact sheet, playback with audio, EXR color, video presets and the plug-in format.
+6. Release: every requirement checked on the finished build, and the documentation completed.
 
 ## What finished means
 
@@ -501,7 +505,7 @@ All five steps are part of version 1. The core comes first, so the extras can't 
 
 | Risk | What we do about it |
 | --- | --- |
-| macOS asks again for folder access after each unsigned build | Test it first. A free Apple ID certificate may settle it on the owner's Mac, and signed releases settle it for everyone |
+| macOS asks again for folder access after each unsigned build | Test it first. A free Apple ID certificate may settle it on your own Mac, and signed releases settle it for everyone |
 | macOS slows background services | Compare render speed directly during the proof |
 | Cloth, smoke and other simulations change when frames are rendered one at a time | Warn, and offer a mode without breaks |
 | The Mac readings library falls behind a macOS update | Pin its version, test each reading and hide what fails |
