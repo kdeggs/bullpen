@@ -40,6 +40,7 @@ uninstall: ## Remove the service and the command. The queue, its history and all
 	-"$${PREFIX:-$$HOME/.local}/bin/bullpen" service remove
 	rm -f "$${PREFIX:-$$HOME/.local}/bin/bullpen"
 	rm -rf "$${PREFIX:-$$HOME/.local}/libexec/bullpen"
+	@rmdir "$${PREFIX:-$$HOME/.local}/libexec" 2>/dev/null || true # Only if nothing else is in it
 
 clean: ## Remove build products
 	rm -rf .build
