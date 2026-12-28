@@ -438,3 +438,44 @@ struct FrameFileTests {
         #expect(!isAccepted(try folder.write(exr, "frame.exr")))
     }
 }
+
+@Suite("Formats that say how long they are")
+struct LengthCheckTests {
+    /// The start of a file that should be `length` bytes long.
+    private static func file(_ name: String, length: UInt32) -> Data {
+        func little(_ value: UInt32) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
+        func big(_ value: UInt32) -> Data { withUnsafeBytes(of: value.bigEndian) { Data($0) } }
+        var data: Data
+        switch name {
+        case "webp": data = Data("RIFF".utf8) + little(length - 8) + Data("WEBPVP8L".utf8)
+        case "bmp": data = Data("BM".utf8) + little(length)
+        case "dpx": data = Data("SDPX".utf8) + Data(repeating: 1, count: 12) + big(length)
+        default: data = Data([0x80, 0x2A, 0x5F, 0xD7]) + Data(repeating: 1, count: 16) + big(length)
+        }
+        data += Data(repeating: 7, count: Int(length) - data.count)
+        return data
+    }
+
+    @Test("A file that ends early is refused", arguments: ["webp", "bmp", "dpx", "cin"])
+    func cutShort(_ format: String) throws {
+        let folder = try TestFolder()
+        let whole = Self.file(format, length: 300)
+        try folder.write(whole, "whole.\(format)")
+        #expect(try FrameFile.read(folder.url.appending(path: "whole.\(format)")).proof == .length)
+        for count in [299, 40, 24] {
+            try folder.write(whole.prefix(count), "short.\(format)")
+            #expect(throws: FrameProblem(file: "short.\(format)", kind: .cutShort)) {
+                try FrameFile.read(folder.url.appending(path: "short.\(format)"))
+            }
+        }
+    }
+
+    @Test("A file that doesn't know its length isn't refused")
+    func unknownLength() throws {
+        let folder = try TestFolder()
+        var data = Self.file("dpx", length: 300)
+        data.replaceSubrange(16..<20, with: Data(repeating: 0xFF, count: 4))
+        try folder.write(data, "1.dpx")
+        #expect(try FrameFile.read(folder.url.appending(path: "1.dpx")).proof == .none)
+    }
+}

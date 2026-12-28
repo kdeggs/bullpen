@@ -20,6 +20,7 @@ public actor BlenderWorker: FrameWorker {
         var format: String?
         var fps: Double?
         var folder: String?
+        var sizeOfEveryFile: Bool?
     }
     private struct Request: Encodable {
         var `do`: String
@@ -27,26 +28,40 @@ public actor BlenderWorker: FrameWorker {
         var into: String?
     }
 
+    /// A file the driver leaves next to the frame when all of it is saved. If the service is gone by then, the next one
+    /// knows that it can use the frame.
+    public static let finishedMark = ".finished"
+
+    private let queue = DispatchSerialQueue(label: "Blender")
+    /// Starting a program can wait for a drive, so it happens away from everything else.
+    public nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
     private let setup: ChildProcess.Setup
     private let asked: FrameSet?
+    private let patience: Duration
+    private var isInterrupted = false
     private var events: AsyncStream<Event>.Iterator?
     public private(set) var program: ChildProcess?
 
-    /// - Parameter driver: The path of the driver script.
+    /// - Parameters:
+    ///   - driver: The path of the driver script.
+    ///   - patience: How long Blender may take to quit after its last frame.
     public init(
         _ command: BlenderCommand, driver: String, directory: String, environment: [String: String],
-        log: String
+        log: String, patience: Duration = .seconds(20)
     ) {
+        self.patience = patience
         setup = ChildProcess.Setup(
             command: command.driven(by: driver), directory: directory, environment: environment, log: log,
             hasChannel: true)
         asked = command.frames
     }
 
-    public func open() async throws -> SceneFacts {
-        let program = try ChildProcess(setup)
+    public func open(willRun: @escaping ChildProcess.WillRun) async throws -> SceneFacts {
+        guard !isInterrupted else { throw FrameFailure.interrupted }
+        let program = try ChildProcess(setup, willRun: willRun)
         self.program = program
-        events = Self.events(from: program.channel!.read).makeAsyncIterator()
+        events = Self.events(from: program).makeAsyncIterator()
         while let event = await next() {
             switch event.event {
             case "ready": return facts(event)
@@ -54,41 +69,44 @@ public actor BlenderWorker: FrameWorker {
             default: continue
             }
         }
-        throw FrameFailure.ended(await gone())
+        throw await gone()
     }
 
     public func render(
         _ frame: Int, into folder: String, progress: @escaping @Sendable (Int, Int) -> Void
-    ) async throws -> [String] {
-        guard program != nil else { throw FrameFailure.ended(.exited(0)) }
+    ) async throws {
+        guard !isInterrupted, program != nil else { throw await gone() }
         do {
             try ask(Request(do: "render", frame: frame, into: folder))
         } catch {
-            throw FrameFailure.ended(await gone())
+            throw await gone()
         }
         while let event = await next() {
             guard event.frame == frame else { continue }
             switch event.event {
             case "progress":
                 if let done = event.sample, let total = event.samples { progress(done, total) }
-            case "wrote": return event.files ?? []
+            case "wrote": return
             case "failed": throw FrameFailure.failed(event.message ?? "Blender didn't say why")
             default: continue
             }
         }
-        throw FrameFailure.ended(await gone())
+        throw await gone()
     }
 
     public func close() async {
         guard let program else { return }
         try? ask(Request(do: "quit"))
         try? program.channel?.write.close()
-        if await program.end(within: .seconds(20)) == nil { await program.stop() }
+        if await program.end(within: patience) == nil { await program.stop() }
         self.program = nil
         events = nil
     }
 
-    public func abort() async { await program?.stop(patience: .seconds(3)) }
+    public func interrupt() async {
+        isInterrupted = true
+        await program?.stop(patience: .seconds(3))
+    }
 
     // MARK: Talking
 
@@ -105,13 +123,14 @@ public actor BlenderWorker: FrameWorker {
         return event
     }
 
-    /// The channel is closed, so Blender is ending. If it only closed the channel, it has to go.
-    private func gone() async -> ChildProcess.Ending {
-        guard let program else { return .exited(0) }
+    /// Blender ended, or it closed the channel and has to go. Returns when it is gone, and says why it is.
+    private func gone() async -> FrameFailure {
+        guard let program else { return isInterrupted ? .interrupted : .ended(.exited(0)) }
         if await program.end(within: .seconds(10)) == nil { await program.stop() }
+        let ending = await program.end()
         self.program = nil
         events = nil
-        return await program.end()
+        return isInterrupted ? .interrupted : .ended(ending)
     }
 
     private func facts(_ event: Event) -> SceneFacts {
@@ -120,6 +139,7 @@ public actor BlenderWorker: FrameWorker {
         facts.engine = event.engine
         facts.width = event.width
         facts.height = event.height
+        facts.isSizeOfEveryFile = event.sizeOfEveryFile ?? false
         facts.format = event.format
         facts.fps = event.fps
         facts.samples = event.samples
@@ -133,12 +153,21 @@ public actor BlenderWorker: FrameWorker {
     }
 
     /// Lines that aren't ours are skipped. They can't come from the driver, so they mean nothing.
-    private static func events(from handle: FileHandle) -> AsyncStream<Event> {
+    ///
+    /// It ends when the program does. A helper that the program started may keep the channel open for longer.
+    private static func events(from program: ChildProcess) -> AsyncStream<Event> {
         AsyncStream { continuation in
+            guard let handle = program.channel?.read else { return continuation.finish() }
             Thread.detachNewThread {
                 var rest = Data()
                 var buffer = [UInt8](repeating: 0, count: 64 << 10)
                 while true {
+                    var waiting = pollfd(fd: handle.fileDescriptor, events: Int16(POLLIN), revents: 0)
+                    let wasRunning = program.isRunning
+                    let found = poll(&waiting, 1, 500)
+                    // What it wrote before it ended is still there to read.
+                    if found == 0 && !wasRunning { break }
+                    if found == 0 || found < 0 && errno == EINTR { continue }
                     // `FileHandle.read` waits until the buffer is full. This returns with what there is.
                     let count = read(handle.fileDescriptor, &buffer, buffer.count)
                     if count < 0 && errno == EINTR { continue }

@@ -39,8 +39,13 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         public var scene: SceneFacts?
         /// Where the frames go: what the sender said, or else what the scene says.
         public var folder: String?
-        /// The program that was started last. After the service restarts, it may still be running.
+        /// Which version of the scene the program loaded last.
+        public var version: String?
+        /// The program that was started last, from before it ran until it was surely gone. After the service restarts, it
+        /// may still be running.
         public var program: ProcessIdentity?
+        /// One frame was given this many seconds and didn't finish.
+        public var frameTakesMoreThan: Double?
 
         public init() {}
     }
@@ -78,7 +83,7 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
 /// One frame of a job, once something has happened to it.
 public struct FrameRecord: Hashable, Sendable {
     public enum State: String, Hashable, Sendable, Codable {
-        /// Checked, and on its way into the output folder. After a crash, this says the file there is ours.
+        /// On its way into the output folder. After a crash, `digest` tells whether the file there is ours.
         case placing
         /// Read back in full and moved into place.
         case done
@@ -94,5 +99,9 @@ public struct FrameRecord: Hashable, Sendable {
     public var attempts: Int
     /// Which version of the scene rendered it.
     public var scene: String?
+    /// Identifies the files by their contents.
+    public var digest: String?
+    /// False when Bullpen can't check files of this format, so only the render program says that they are whole.
+    public var isChecked = true
     public var at: Date
 }

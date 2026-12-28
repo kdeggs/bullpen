@@ -66,6 +66,48 @@ public struct FramePlacer: Sendable {
         }
     }
 
+    /// The files staged for a frame, as paths relative to the output folder.
+    public func staged(_ id: String) throws -> [String] {
+        guard Self.isUsable(id) else { throw PlacementProblem.badName(id) }
+        let folder = hidden.staging.appending(path: id, directoryHint: .isDirectory)
+        guard try moves.look(folder)?.isFolder == true else { return [] }
+        return try moves.files(under: folder).filter { $0 != Self.finishedMark }
+    }
+
+    /// Identifies the staged files by their names and contents. `FrameDigest` gives the same answer once they are placed.
+    public func digest(_ id: String) throws -> String {
+        let folder = hidden.staging.appending(path: id, directoryHint: .isDirectory)
+        let files = try staged(id)
+        return try Result { () throws(FrameProblem) in try FrameDigest.of(files, in: folder) }
+            .mapError(PlacementProblem.notWhole).get()
+    }
+
+    /// An empty file with this name in a staging folder says that the program saved every file of the frame. It only
+    /// matters if the service was gone at that moment.
+    public static let finishedMark = ".finished"
+
+    /// Staged frames that were completely saved, although nobody was there to place them.
+    ///
+    /// - Parameter start: When the Mac started. Older files are left out, because a power failure can leave a file with
+    ///   its full size and only a part of its contents.
+    public func finished(since start: Date) throws -> [String] {
+        guard try moves.look(hidden.staging)?.isFolder == true else { return [] }
+        return try moves.names(in: hidden.staging).filter { id in
+            guard Self.isUsable(id), try moves.look(hidden.record(id)) == nil else { return false }
+            let folder = hidden.staging.appending(path: id, directoryHint: .isDirectory)
+            guard try moves.look(folder.appending(path: Self.finishedMark))?.isFile == true else {
+                return false
+            }
+            let files = try staged(id) + [Self.finishedMark]
+            return files.allSatisfy { file in
+                guard let stamp = FileBytes.Stamp(path: folder.appending(path: file).plainPath) else {
+                    return false
+                }
+                return Double(stamp.changed) / 1e9 > start.timeIntervalSince1970
+            }
+        }
+    }
+
     private func deleteStaging(_ id: String) throws {
         guard try moves.look(hidden.staging)?.isFolder == true else { return }
         let folder = hidden.staging.appending(path: id)
@@ -93,7 +135,7 @@ public struct FramePlacer: Sendable {
         return try hidden.withLock {
             if try moves.look(hidden.record(id)) != nil { throw PlacementProblem.interrupted(id) }
             let folder = hidden.staging.appending(path: id, directoryHint: .isDirectory)
-            let names = try moves.files(under: folder)
+            let names = try staged(id)
             guard !names.isEmpty else { throw PlacementProblem.nothingStaged(id) }
 
             var checks: [String: FrameFile] = [:]
@@ -117,6 +159,8 @@ public struct FramePlacer: Sendable {
                 id: id, date: now, source: "staging/\(id)",
                 keep: replacing ? try freeName(for: id, now) : nil,
                 files: files, canMoveExclusively: abilities.exclusive, canSwap: abilities.swap)
+            let mark = folder.appending(path: Self.finishedMark)
+            if try moves.look(mark) != nil { try moves.remove(mark) }
             return (try start(record), checks)
         }
     }

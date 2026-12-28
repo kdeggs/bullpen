@@ -61,11 +61,21 @@ public struct ProcessTable: Sendable {
         return process
     }
 
-    /// The group, and everything its processes started, in whatever group that is now.
+    /// Whether the program is still there, or, if it led a group, anything it left behind in that group.
+    ///
+    /// macOS doesn't give a number to a new process while a group still has it, so what is left in the group belongs to
+    /// this program.
+    public func isRunning(_ program: ProcessIdentity) -> Bool {
+        if let process = byPID[program.pid] { return process.identity == program }
+        return processes.contains { $0.group == program.pid }
+    }
+
+    /// The process with this number, its group if it leads one, and everything they started, in whatever group that is
+    /// now.
     ///
     /// A process that left the group and whose parent has quit belongs to launchd, and can't be traced back.
-    public func members(ofGroup group: Int32) -> [RunningProcess] {
-        var found = processes.filter { $0.group == group }
+    public func members(of leader: Int32) -> [RunningProcess] {
+        var found = processes.filter { $0.group == leader || $0.pid == leader }
         var seen = Set(found.map(\.pid))
         var next = 0
         while next < found.count {
@@ -77,9 +87,9 @@ public struct ProcessTable: Sendable {
         return found
     }
 
-    /// Nil if the group has no processes, or if one of them can't be read, because the sum would be too low.
-    public func memory(ofGroup group: Int32) -> Int64? {
-        let members = members(ofGroup: group)
+    /// Nil if none of them is there, or if one can't be read, because the sum would be too low.
+    public func memory(of leader: Int32) -> Int64? {
+        let members = members(of: leader)
         guard !members.isEmpty else { return nil }
         var sum: Int64 = 0
         for member in members {
@@ -104,6 +114,32 @@ extension ProcessTable {
         return ProcessTable(list.compactMap { read($0, buffer: buffer) })
     }
 
+    /// Which run of a program has this number right now. Nil if there is none, or if it has exited.
+    public static func identity(of pid: Int32) -> ProcessIdentity? {
+        var name = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        guard sysctl(&name, 4, &info, &size, nil, 0) == 0, size > 0, info.kp_proc.p_pid == pid,
+            Int32(info.kp_proc.p_stat) != SZOMB
+        else { return nil }
+        return identity(info)
+    }
+
+    private static func identity(_ info: kinfo_proc) -> ProcessIdentity {
+        let start = info.kp_proc.p_un.__p_starttime
+        return ProcessIdentity(
+            pid: info.kp_proc.p_pid, startedAt: Int64(start.tv_sec) * 1_000_000 + Int64(start.tv_usec))
+    }
+
+    /// When the Mac started.
+    public static func startOfMac() -> Date? {
+        var name = [CTL_KERN, KERN_BOOTTIME]
+        var time = timeval()
+        var size = MemoryLayout<timeval>.stride
+        guard sysctl(&name, 2, &time, &size, nil, 0) == 0, time.tv_sec > 0 else { return nil }
+        return Date(timeIntervalSince1970: Double(time.tv_sec) + Double(time.tv_usec) / 1_000_000)
+    }
+
     private static func list() -> [kinfo_proc]? {
         var name = [CTL_KERN, KERN_PROC, KERN_PROC_UID, Int32(bitPattern: geteuid())]
         let stride = MemoryLayout<kinfo_proc>.stride
@@ -125,8 +161,6 @@ extension ProcessTable {
         // A zombie has finished and only waits for its parent to notice.
         guard Int32(info.kp_proc.p_stat) != SZOMB else { return nil }
         let pid = info.kp_proc.p_pid
-        let start = info.kp_proc.p_un.__p_starttime
-
         var usage = rusage_info_v4()
         let result = withUnsafeMutablePointer(to: &usage) { pointer in
             pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
@@ -137,8 +171,7 @@ extension ProcessTable {
 
         let launch = launch(of: pid, buffer: buffer)
         return RunningProcess(
-            identity: ProcessIdentity(
-                pid: pid, startedAt: Int64(start.tv_sec) * 1_000_000 + Int64(start.tv_usec)),
+            identity: identity(info),
             parent: info.kp_eproc.e_ppid,
             group: info.kp_eproc.e_pgid,
             executable: path(of: pid, buffer: buffer) ?? launch?.executable,

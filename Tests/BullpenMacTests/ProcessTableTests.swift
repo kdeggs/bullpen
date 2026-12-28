@@ -23,9 +23,9 @@ struct ProcessTableTests {
             process(13, parent: 12, group: 12, footprint: 4000),
             process(20, group: 20, footprint: 50_000),
         ])
-        #expect(table.members(ofGroup: 10).map(\.pid) == [10, 11, 12, 13])
-        #expect(table.memory(ofGroup: 10) == 4321)
-        #expect(table.memory(ofGroup: 12) == 4300)
+        #expect(table.members(of: 10).map(\.pid) == [10, 11, 12, 13])
+        #expect(table.memory(of: 10) == 4321)
+        #expect(table.memory(of: 12) == 4300)
     }
 
     @Test("Memory is unknown for an empty group, and when part of it can't be read")
@@ -33,14 +33,14 @@ struct ProcessTableTests {
         let table = ProcessTable([
             process(10, group: 10), process(11, parent: 10, group: 10, footprint: nil),
         ])
-        #expect(table.memory(ofGroup: 10) == nil)
-        #expect(table.memory(ofGroup: 99) == nil)
+        #expect(table.memory(of: 10) == nil)
+        #expect(table.memory(of: 99) == nil)
     }
 
     @Test("Processes that name each other as parent don't loop")
     func loop() {
         let table = ProcessTable([process(10, parent: 11, group: 10), process(11, parent: 10, group: 11)])
-        #expect(table.members(ofGroup: 10).map(\.pid) == [10, 11])
+        #expect(table.members(of: 10).map(\.pid) == [10, 11])
     }
 
     @Test("A reused number is a different process")
@@ -48,6 +48,34 @@ struct ProcessTableTests {
         let table = ProcessTable([process(10, group: 10, startedAt: 2)])
         #expect(table[ProcessIdentity(pid: 10, startedAt: 2)] != nil)
         #expect(table[ProcessIdentity(pid: 10, startedAt: 1)] == nil)
+    }
+
+    @Test("A program runs as long as anything is left in its group, but not when its number is used again")
+    func stillRunning() {
+        let program = ProcessIdentity(pid: 10, startedAt: 1)
+        #expect(ProcessTable([process(10, group: 10)]).isRunning(program))
+        #expect(ProcessTable([process(11, group: 10)]).isRunning(program), "its child goes on")
+        #expect(!ProcessTable([process(10, group: 10, startedAt: 2)]).isRunning(program))
+        #expect(!ProcessTable([process(11, group: 11)]).isRunning(program))
+    }
+
+    @Test("A program that leads no group still counts with its children")
+    func notALeader() {
+        let table = ProcessTable([
+            process(10, group: 5, footprint: 1), process(11, parent: 10, group: 5, footprint: 20),
+            process(12, parent: 5, group: 5, footprint: 300),
+        ])
+        #expect(table.memory(of: 10) == 21)
+    }
+
+    @Test("A single process is identified the same way as in the whole list")
+    func identity() throws {
+        let me = getpid()
+        let table = try #require(ProcessTable.now())
+        #expect(ProcessTable.identity(of: me) == table.processes.first { $0.pid == me }?.identity)
+        #expect(ProcessTable.identity(of: 0x7FFF_FFF0) == nil)
+        let start = try #require(ProcessTable.startOfMac())
+        #expect(start < (try #require(ProcessTable.identity(of: me)).startTime))
     }
 
     private func block(count: UInt8, _ text: String) -> [UInt8] { [count, 0, 0, 0] + Array(text.utf8) }
@@ -105,10 +133,51 @@ struct ProcessTableTests {
         let found = try #require(table.processes.first { $0.pid == child.processIdentifier })
         #expect(found.arguments == ["/bin/sleep", "60"])
         #expect(found.parent == getpid())
-        #expect(table.members(ofGroup: getpgrp()).contains(found))
+        #expect(table.members(of: getpgrp()).contains(found))
 
         child.terminate()
         child.waitUntilExit()
         #expect(try #require(ProcessTable.now())[found.identity] == nil)
+    }
+}
+
+@Suite("Programs from before a restart", .timeLimit(.minutes(1)))
+struct LeftOverProgramTests {
+    /// Starts a shell script, in a group of its own or in the one of the tests.
+    private func start(_ script: String, leads: Bool = true) throws -> ProcessIdentity {
+        var attributes: posix_spawnattr_t?
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawnattr_destroy(&attributes) }
+        if leads { posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP)) }
+        var arguments = ["/bin/sh", "-c", script].map { strdup($0) } + [nil]
+        defer { for argument in arguments { free(argument) } }
+        var pid: pid_t = 0
+        #expect(posix_spawn(&pid, "/bin/sh", nil, &attributes, &arguments, nil) == 0)
+        return try #require(ProcessTable.identity(of: pid))
+    }
+
+    @Test("It is ended, even if it ignores the polite ways")
+    func stop() async throws {
+        let program = try start("trap '' INT TERM; while true; do sleep 0.1; done")
+        await LeftOverProgram.stop(program, patience: .milliseconds(300))
+        #expect(ProcessTable.identity(of: program.pid) == nil)
+        waitpid(program.pid, nil, 0)
+    }
+
+    @Test("A program with the same number that isn't the one, or that leads no group, gets no signal")
+    func others() async throws {
+        let program = try start("exec sleep 20")
+        let other = try start("exec sleep 20", leads: false)
+        defer {
+            for one in [program, other] {
+                kill(one.pid, SIGKILL)
+                waitpid(one.pid, nil, 0)
+            }
+        }
+        await LeftOverProgram.stop(ProcessIdentity(pid: program.pid, startedAt: 1), patience: .zero)
+        await LeftOverProgram.stop(other, patience: .zero)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(ProcessTable.identity(of: program.pid) == program)
+        #expect(ProcessTable.identity(of: other.pid) == other)
     }
 }

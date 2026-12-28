@@ -23,18 +23,18 @@ extension FramePlacer {
     /// Finishes interrupted moves and deletes staging folders that nobody uses any more.
     ///
     /// Call it for every output folder when the service starts, and after a drive comes back. Calling it again changes
-    /// nothing more. Files in staging that were never checked are not adopted: after a power failure, some formats can't
-    /// show whether all pixels reached the disk.
+    /// nothing more. `finished` lists what is worth placing before that.
     ///
-    /// - Parameter inUse: The frames being rendered into this output folder right now. Their staging folders are kept.
-    public func recover(keeping inUse: Set<String> = []) throws -> Recovery {
+    /// - Parameter isUnused: Whether nobody needs the staging folder with this name any more. Another job may be
+    ///   rendering into the same output folder.
+    public func recover(clearing isUnused: (String) throws -> Bool = { _ in true }) throws -> Recovery {
         var recovery = Recovery()
         let hidden = HiddenFolder(output: output)
         guard let root = try moves.look(hidden.root) else { return recovery }
         guard root.isFolder else { throw PlacementProblem.inTheWay(HiddenFolder.name) }
         try hidden.make(with: moves)
         return try hidden.withLock {
-            var kept = inUse
+            var kept: Set<String> = []
             for name in try moves.names(in: hidden.moving) {
                 let url = hidden.moving.appending(path: name)
                 guard name.hasSuffix(".json") else {
@@ -60,6 +60,7 @@ extension FramePlacer {
                 }
             }
             for name in try moves.names(in: hidden.staging) where !kept.contains(name) {
+                guard try isUnused(name) else { continue }
                 do {
                     try moves.delete(hidden.staging.appending(path: name))
                     recovery.cleared.append(name)

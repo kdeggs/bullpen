@@ -410,10 +410,36 @@ struct FramePlacerTests {
     func clearsStaging() throws {
         try stage(["0001.png": Self.image(5)], as: "frame-1")
         try stage(["0002.png": Self.image(5)], as: "frame-2")
-        let recovery = try placer().recover(keeping: ["frame-2"])
+        let recovery = try placer().recover(clearing: { $0 != "frame-2" })
         #expect(recovery.cleared == ["frame-1"])
         #expect(try hidden("staging", folder).keys.sorted() == [".bullpen/staging/frame-2/0002.png"])
         #expect(try visible(folder).isEmpty)
+    }
+
+    @Test("A frame saved in full while nobody was there is found, unless the Mac restarted since")
+    func finishedAlone() throws {
+        let start = Date().addingTimeInterval(-60)
+        try stage(["1.png": Self.image(5)], as: "whole")
+        try stage(["2.png": Self.image(5)], as: "interrupted")
+        try folder.write(Data(), ".bullpen/staging/whole/.finished")
+        #expect(try placer().finished(since: start) == ["whole"])
+        #expect(try placer().finished(since: Date().addingTimeInterval(60)) == [])
+        #expect(try placer().staged("whole") == ["1.png"])
+        #expect(try placer().place("whole", now: now).placed.files == ["1.png"])
+        #expect(try visible(folder).keys.sorted() == ["1.png"])
+        #expect(try hidden("staging", folder).keys.sorted() == [".bullpen/staging/interrupted/2.png"])
+    }
+
+    @Test("A frame is recognized by its contents, before and after it is placed")
+    func digest() throws {
+        try stage(Self.new)
+        let names = Self.new.keys.sorted()
+        let digest = try placer().digest("frame-1")
+        _ = try placer().place("frame-1", now: now)
+        #expect(try FrameDigest.of(names, in: folder.url) == digest)
+        try folder.write(Self.image(9), "depth/0001.png")
+        #expect(try FrameDigest.of(names, in: folder.url) != digest)
+        #expect(throws: FrameProblem.self) { try FrameDigest.of(["gone.png"], in: folder.url) }
     }
 
     @Test("Recovery leaves a folder alone that Bullpen never used")

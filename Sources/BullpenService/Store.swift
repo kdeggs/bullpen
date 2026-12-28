@@ -56,7 +56,8 @@ public final class Store: @unchecked Sendable {
                     CREATE TABLE frame (
                         job INTEGER NOT NULL REFERENCES job (id) ON DELETE CASCADE, frame INTEGER NOT NULL,
                         state TEXT NOT NULL, files TEXT NOT NULL, seconds REAL, attempts INTEGER NOT NULL,
-                        scene TEXT, at REAL NOT NULL, PRIMARY KEY (job, frame)) WITHOUT ROWID
+                        scene TEXT, digest TEXT, isChecked INTEGER NOT NULL, at REAL NOT NULL,
+                        PRIMARY KEY (job, frame)) WITHOUT ROWID
                     """)
                 try database.run("CREATE TABLE setting (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
             }
@@ -121,6 +122,11 @@ public final class Store: @unchecked Sendable {
         try jobs("WHERE state NOT IN ('finished', 'failed', 'cancelled') ORDER BY id")
     }
 
+    /// Jobs whose program may still be running, whatever their state is.
+    public func withPrograms() throws -> [JobRecord] {
+        try jobs("WHERE json_extract(findings, '$.program') IS NOT NULL ORDER BY id")
+    }
+
     /// The jobs that ended last, newest first.
     public func history(limit: Int) throws -> [JobRecord] {
         try jobs(
@@ -138,13 +144,15 @@ public final class Store: @unchecked Sendable {
         try locked { database in
             _ = try database.run(
                 """
-                INSERT OR REPLACE INTO frame (job, frame, state, files, seconds, attempts, scene, at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT OR REPLACE INTO frame
+                    (job, frame, state, files, seconds, attempts, scene, digest, isChecked, at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     Self.value(frame.job), .integer(Int64(frame.frame)), .text(frame.state.rawValue),
                     .text(try Self.json(frame.files)), frame.seconds.map { .real($0) } ?? .null,
                     .integer(Int64(frame.attempts)), frame.scene.map { .text($0) } ?? .null,
+                    frame.digest.map { .text($0) } ?? .null, .integer(frame.isChecked ? 1 : 0),
                     Self.value(frame.at),
                 ])
         }
@@ -212,7 +220,9 @@ public final class Store: @unchecked Sendable {
             state: try state(try row.text("state")), files: try value(try row.text("files")),
             seconds: row.isNull("seconds") ? nil : try row.real("seconds"),
             attempts: try row.integer("attempts"),
-            scene: row.isNull("scene") ? nil : try row.text("scene"), at: date(try row.real("at")))
+            scene: row.isNull("scene") ? nil : try row.text("scene"),
+            digest: row.isNull("digest") ? nil : try row.text("digest"),
+            isChecked: try row.integer("isChecked") != 0, at: date(try row.real("at")))
     }
 
     private static func state<S: RawRepresentable<String>>(_ text: String) throws -> S {

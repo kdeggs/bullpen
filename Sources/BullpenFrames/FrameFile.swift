@@ -15,6 +15,8 @@ public struct FrameFile: Hashable, Sendable {
         /// Everything is there, but some pixels have no checksum. Pixels that changed or turned to zeros in place may
         /// look like a real image.
         case structure
+        /// The file is as long as it says it should be. Its contents weren't checked.
+        case length
         /// Bullpen can't check this format. All that is known is that the file can be read and isn't empty.
         case none
     }
@@ -69,8 +71,11 @@ public struct FrameFile: Hashable, Sendable {
             throw .broken("it isn't \(name.uppercased()) data")
         }
         guard try !file.isBlank(0..<file.size) else { throw .broken("it holds nothing but zeros") }
+        let length = try LengthCheck.length(file)
+        if let length, file.size < length { throw .cutShort }
         return FrameFile(
-            format: .other(name), proof: .none, size: nil, bitsPerChannel: nil, isFloat: false,
+            format: .other(name), proof: length == nil ? .none : .length, size: nil, bitsPerChannel: nil,
+            isFloat: false,
             byteCount: Int64(file.size))
     }
 }

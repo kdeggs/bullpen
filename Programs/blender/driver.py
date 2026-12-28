@@ -10,7 +10,8 @@ their own, because Blender and its add-ons print to standard output whenever the
                     {"event": "wrote", "frame": 12, "files": ["0012.png"], "seconds": 71.8}
                     {"event": "failed", "frame": 12, "message": "..."}
 
-If Bullpen goes away, the frame that is rendering still finishes, and then Blender quits.
+If Bullpen goes away, the frame that is rendering still finishes, and then Blender quits. An empty file named
+`.finished` next to the frame says that all of it was saved, so the next Bullpen can use it.
 """
 
 import json
@@ -21,6 +22,7 @@ import time
 
 READ_FD = 3
 WRITE_FD = 4
+FINISHED_MARK = ".finished"
 SAMPLES = re.compile(r"(?:Sample|Rendering)\s+(\d+)\s*/\s*(\d+)")
 
 
@@ -93,6 +95,10 @@ class Driver:
             "fps": render.fps / render.fps_base,
             "folder": os.path.dirname(self.bpy.path.abspath(render.filepath)),
             "files": self.files(),
+            # Cropping, stereo images and File Output nodes can save other sizes.
+            "sizeOfEveryFile": not (
+                (render.use_border and render.use_crop_to_border) or render.use_multiview or self.output_nodes()
+            ),
         }
         cycles = getattr(self.scene, "cycles", None)
         if render.engine == "CYCLES" and cycles is not None:
@@ -102,10 +108,46 @@ class Driver:
     def files(self):
         """The scene and everything it links to, so Bullpen can notice when one of them changes."""
         linked = self.bpy.utils.blend_paths(absolute=True, packed=False, local=False)
-        return sorted({os.path.normpath(path) for path in [self.bpy.data.filepath, *linked] if path})
+        paths = {os.path.normpath(path) for path in [self.bpy.data.filepath, *linked] if path}
+        # Blender comes with files of its own, such as brushes. Those change with Blender, not with the scene.
+        own = os.path.normpath(self.bpy.utils.resource_path("LOCAL")) + os.sep
+        return sorted(path for path in paths if not path.startswith(own))
+
+    def output_nodes(self):
+        """The File Output nodes of the scene, also inside groups. They save files of their own with every frame."""
+        found, seen = [], set()
+        trees = [getattr(self.scene, "compositing_node_group", None) or getattr(self.scene, "node_tree", None)]
+        while trees:
+            tree = trees.pop()
+            if tree is None or tree.name in seen:
+                continue
+            seen.add(tree.name)
+            for node in tree.nodes:
+                if node.type == "OUTPUT_FILE" and not node.mute:
+                    found.append(node)
+                elif node.type == "GROUP":
+                    trees.append(node.node_tree)
+        return found
+
+    def redirect(self, nodes, into):
+        """Sends what File Output nodes save inside the output folder along with the frame, into the same subfolder.
+
+        A node that saves somewhere else keeps its place. Returns what to put back afterwards.
+        """
+        home = os.path.normpath(os.path.dirname(self.bpy.path.abspath(self.scene.render.filepath)))
+        usual = []
+        for node in nodes:
+            # Blender 5 renamed the property.
+            name = "directory" if hasattr(node, "directory") else "base_path"
+            path = os.path.normpath(self.bpy.path.abspath(getattr(node, name)))
+            if path == home or path.startswith(home.rstrip(os.sep) + os.sep):
+                usual.append((node, name, getattr(node, name)))
+                setattr(node, name, os.path.normpath(os.path.join(into, os.path.relpath(path, home))))
+        return usual
 
     def render(self, frame, into):
         render = self.scene.render
+        nodes = self.redirect(self.output_nodes(), into)
         usual = render.filepath, render.use_overwrite, render.use_placeholder
         # The file keeps the name it would have had. Only its folder is different.
         render.filepath = os.path.join(into, os.path.basename(usual[0]))
@@ -116,18 +158,25 @@ class Driver:
         try:
             os.makedirs(into, exist_ok=True)
             result = self.bpy.ops.render.render(animation=True, frame_start=frame, frame_end=frame)
-            files = sorted(name for name in os.listdir(into) if not name.startswith("."))
+            files = sorted(
+                os.path.relpath(os.path.join(folder, name), into)
+                for folder, _, names in os.walk(into) for name in names if not name.startswith(".")
+            )
             if "FINISHED" not in result:
                 self.channel.tell("failed", frame=frame, message="Blender cancelled the frame")
             elif not files:
                 self.channel.tell("failed", frame=frame, message="Blender finished the frame but saved no file")
             else:
+                with open(os.path.join(into, FINISHED_MARK), "w"):
+                    pass
                 self.channel.tell("wrote", frame=frame, files=files, seconds=round(self.clock() - began, 3))
         except Exception as error:  # Add-ons can raise anything. The next frame may still work.
             self.channel.tell("failed", frame=frame, message=str(error).strip() or type(error).__name__)
         finally:
             self.frame = None
             render.filepath, render.use_overwrite, render.use_placeholder = usual
+            for node, name, path in nodes:
+                setattr(node, name, path)
 
     def on_stats(self, *arguments):
         """Blender calls this many times a second. Two reports a second are plenty."""

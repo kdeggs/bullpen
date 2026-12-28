@@ -10,20 +10,23 @@ import unittest
 from driver import Channel, Driver
 
 
-def pretend_blender(render, movie=False, engine="CYCLES"):
+def pretend_blender(render, movie=False, engine="CYCLES", nodes=()):
     settings = types.SimpleNamespace(
         filepath="//frames/shot_", use_overwrite=False, use_placeholder=True, is_movie_format=movie,
         resolution_x=3840, resolution_y=2160, resolution_percentage=50, engine=engine, fps=24, fps_base=1.0,
         image_settings=types.SimpleNamespace(file_format="PNG"),
+        use_border=False, use_crop_to_border=False, use_multiview=False,
     )
     scene = types.SimpleNamespace(
-        render=settings, frame_start=1, frame_end=240, frame_step=1, cycles=types.SimpleNamespace(samples=128)
+        render=settings, frame_start=1, frame_end=240, frame_step=1, cycles=types.SimpleNamespace(samples=128),
+        compositing_node_group=types.SimpleNamespace(name="Compositing", nodes=list(nodes)),
     )
-    linked = ["/projects/one/wood.png", "/projects/one/textures/../wood.png"]
+    linked = ["/projects/one/wood.png", "/projects/one/textures/../wood.png", "/blender/5.2/brushes.blend"]
     bpy = types.SimpleNamespace(
         data=types.SimpleNamespace(filepath="/projects/one/shot.blend"),
         path=types.SimpleNamespace(abspath=lambda path: path.replace("//", "/projects/one/")),
-        utils=types.SimpleNamespace(blend_paths=lambda **options: linked),
+        utils=types.SimpleNamespace(
+            blend_paths=lambda **options: linked, resource_path=lambda kind: "/blender/5.2"),
         context=types.SimpleNamespace(scene=scene),
         app=types.SimpleNamespace(version_string="5.2.3", handlers=types.SimpleNamespace(render_stats=[])),
     )
@@ -57,6 +60,7 @@ class DriverTests(unittest.TestCase):
             "event": "ready", "blender": "5.2.3", "engine": "CYCLES", "first": 1, "last": 240, "step": 1,
             "width": 1920, "height": 1080, "format": "PNG", "fps": 24.0, "folder": "/projects/one/frames",
             "files": ["/projects/one/shot.blend", "/projects/one/wood.png"], "samples": 128,
+            "sizeOfEveryFile": True,
         }])
 
     def test_leaves_out_samples_other_engines_do_not_have(self):
@@ -76,6 +80,39 @@ class DriverTests(unittest.TestCase):
         self.run_driver(bpy, self.ask(1))
         render = bpy.context.scene.render
         self.assertEqual((render.filepath, render.use_overwrite, render.use_placeholder), ("//frames/shot_", False, True))
+
+    def output_node(self, directory):
+        return types.SimpleNamespace(type="OUTPUT_FILE", mute=False, directory=directory)
+
+    def test_files_from_output_nodes_go_with_the_frame(self):
+        inside, group = self.output_node("//frames/depth/"), self.output_node("//frames")
+        outside = self.output_node("//elsewhere/")
+        nested = types.SimpleNamespace(type="GROUP", node_tree=types.SimpleNamespace(name="Group", nodes=[group]))
+        used = []
+
+        def render(bpy, **frames):
+            used.append([node.directory for node in (inside, group, outside)])
+            os.makedirs(inside.directory, exist_ok=True)
+            open(os.path.join(inside.directory, "0001.exr"), "w").close()
+            return save_a_frame(bpy, **frames)
+
+        ask = self.ask(1)
+        _, told = self.run_driver(pretend_blender(render, nodes=[inside, nested, outside]), ask)
+        self.assertEqual(used, [[os.path.join(ask["into"], "depth"), ask["into"], "//elsewhere/"]])
+        self.assertEqual(told[1]["files"], ["depth/0001.exr", "shot_0001.png"])
+        self.assertFalse(told[0]["sizeOfEveryFile"])
+        self.assertEqual([inside.directory, group.directory], ["//frames/depth/", "//frames"])
+
+    def test_marks_a_frame_only_when_all_of_it_is_saved(self):
+        def render(bpy, frame_start, **rest):
+            self.assertFalse(os.path.exists(os.path.join(self.folder.name, str(frame_start), ".finished")))
+            if frame_start == 2:
+                raise RuntimeError("no memory")
+            return save_a_frame(bpy, frame_start=frame_start, **rest)
+
+        self.run_driver(pretend_blender(render), self.ask(1), self.ask(2))
+        self.assertTrue(os.path.exists(os.path.join(self.folder.name, "1", ".finished")))
+        self.assertFalse(os.path.exists(os.path.join(self.folder.name, "2", ".finished")))
 
     def test_a_frame_that_raises_does_not_stop_the_next_one(self):
         def render(bpy, frame_start, **rest):

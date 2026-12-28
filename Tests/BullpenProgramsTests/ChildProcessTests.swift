@@ -133,4 +133,99 @@ struct ChildProcessTests {
             atPath: folder.appending(path: "notes.txt").path, contents: Data("x".utf8))
         #expect(sentence("./notes.txt")?.contains("can't be run") == true)
     }
+
+    @Test("A program doesn't run before it was announced, and never if that fails")
+    func willRun() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let setup = ChildProcess.Setup(
+            command: ["/bin/sh", "-c", "echo ran"], directory: folder.path, environment: [:],
+            log: folder.appending(path: "render.log").path)
+        let path = folder.appending(path: "render.log")
+        let program = try ChildProcess(setup) { id in
+            #expect(kill(id, 0) == 0)
+            Thread.sleep(forTimeInterval: 0.2)
+            let said = try String(contentsOf: path, encoding: .utf8)
+            #expect(said.isEmpty)
+        }
+        #expect(await program.end().isSuccess)
+        #expect(try log() == "ran\n")
+
+        struct NoRecord: Error {}
+        let (ids, report) = AsyncStream<pid_t>.makeStream()
+        #expect(throws: NoRecord.self) {
+            _ = try ChildProcess(setup) {
+                report.yield($0)
+                throw NoRecord()
+            }
+        }
+        report.finish()
+        for await id in ids { #expect(!isAlive(id)) }
+        #expect(try log() == "ran\n")
+    }
+
+    @Test("What a program started ends with it when it crashes")
+    func crashWithChildren() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let program = try start("sleep 30 & echo child $!; kill -KILL $$")
+        #expect(await program.end() == .signaled(SIGKILL))
+        let child = try #require(pid_t(try log().split(separator: " ")[1].dropLast()))
+        for _ in 0..<200 where isAlive(child) { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!isAlive(child))
+    }
+
+    @Test("What a program started ends with it when it is stopped, even if it quits politely itself")
+    func politeStopWithChildren() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let program = try start(
+            "trap 'exit 0' INT; (trap '' INT TERM; exec sleep 30) & echo child $!; while true; do sleep 0.1; done"
+        )
+        try await waitForLog("child")
+        await program.stop()
+        #expect(await program.end() == .exited(0))
+        let child = try #require(pid_t(try log().split(separator: " ")[1].dropLast()))
+        for _ in 0..<200 where isAlive(child) { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!isAlive(child))
+    }
+
+    @Test("A missing folder or log is told apart from a missing program, because a drive may come back")
+    func whatIsMissing() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func failure(directory: String? = nil, log: String? = nil, program: String = "/bin/echo")
+            -> ChildProcess.LaunchFailure?
+        {
+            do {
+                _ = try ChildProcess(
+                    .init(
+                        command: [program], directory: directory ?? folder.path, environment: [:],
+                        log: log ?? folder.appending(path: "render.log").path))
+                return nil
+            } catch { return error as? ChildProcess.LaunchFailure }
+        }
+        let gone = folder.appending(path: "gone").path
+        #expect(failure(directory: gone)?.sentence == "The folder \(gone) isn't there")
+        #expect(failure(directory: gone)?.mayPass == true)
+        #expect(failure(log: gone + "/render.log")?.mayPass == true)
+        #expect(failure(program: "/no/such/program")?.sentence == "/no/such/program wasn't found")
+        #expect(failure(program: "/no/such/program")?.mayPass == false)
+    }
+
+    @Test("Starts that fail leave no files open", .serialized)
+    func leaks() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func openPipes() -> Int {
+            (0..<4096).count { file in
+                var info = stat()
+                return fstat(Int32(file), &info) == 0 && info.st_mode & S_IFMT == S_IFIFO
+            }
+        }
+        let before = openPipes()
+        for _ in 0..<100 {
+            _ = try? ChildProcess(
+                .init(
+                    command: ["/no/such/program"], directory: folder.path, environment: [:],
+                    log: folder.appending(path: "render.log").path, hasChannel: true))
+        }
+        // Tests that run at the same time open a few of their own.
+        #expect(openPipes() - before < 50)
+    }
 }

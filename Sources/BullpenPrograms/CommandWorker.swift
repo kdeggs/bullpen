@@ -6,9 +6,15 @@ import Foundation
 /// `{frame}` becomes the frame number, `{frame:4}` the same with leading zeros, and `{into}` the folder the command
 /// has to save in.
 public actor CommandWorker: FrameWorker {
+    private let queue = DispatchSerialQueue(label: "Command")
+    /// Starting a program can wait for a drive, so it happens away from everything else.
+    public nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
     private let command: [String]
     private let setup: ChildProcess.Setup
     private let frames: FrameSet?
+    private var willRun: ChildProcess.WillRun = { _ in }
+    private var isInterrupted = false
     public private(set) var program: ChildProcess?
 
     public init(_ command: [String], frames: FrameSet?, setup: ChildProcess.Setup) {
@@ -39,7 +45,8 @@ public actor CommandWorker: FrameWorker {
         }
     }
 
-    public func open() async throws -> SceneFacts {
+    public func open(willRun: @escaping ChildProcess.WillRun) async throws -> SceneFacts {
+        self.willRun = willRun
         if let problem = Self.problem(with: command) { throw FrameFailure.impossible(problem) }
         var facts = SceneFacts()
         facts.frames = frames
@@ -48,20 +55,23 @@ public actor CommandWorker: FrameWorker {
 
     public func render(
         _ frame: Int, into folder: String, progress: @escaping @Sendable (Int, Int) -> Void
-    ) async throws -> [String] {
+    ) async throws {
+        guard !isInterrupted else { throw FrameFailure.interrupted }
         var setup = setup
         setup.command = Self.fill(
             command, frame: frame, into: folder.hasSuffix("/") ? String(folder.dropLast()) : folder)
-        let started = try ChildProcess(setup)
+        let started = try ChildProcess(setup, willRun: willRun)
         program = started
         defer { program = nil }
         let ending = await started.end()
         // Nothing stays open between frames, so a failure never means starting something again first.
+        if isInterrupted { throw FrameFailure.interrupted }
         guard ending.isSuccess else { throw FrameFailure.failed(FrameFailure.ended(ending).sentence) }
-        return try FileManager.default.contentsOfDirectory(atPath: folder).filter { !$0.hasPrefix(".") }
-            .sorted()
     }
 
     public func close() async {}
-    public func abort() async { await program?.stop() }
+    public func interrupt() async {
+        isInterrupted = true
+        await program?.stop()
+    }
 }

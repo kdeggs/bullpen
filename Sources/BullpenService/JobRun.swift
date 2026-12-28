@@ -1,7 +1,9 @@
 import BullpenCore
 import BullpenFrames
+import BullpenMac
 import BullpenPrograms
 import Foundation
+import Synchronization
 
 /// Takes one job from its first frame to its last.
 ///
@@ -9,7 +11,7 @@ import Foundation
 /// that matters is on disk before the next step, so `run` can start over after a crash at any point.
 public actor JobRun {
     public enum Outcome: Hashable, Sendable {
-        /// Stopped between two frames because it was asked to. The program is still open.
+        /// Stopped between two frames because it was asked to. The program may still be open.
         case paused
         case needsApproval
         case finished
@@ -18,6 +20,8 @@ public actor JobRun {
         case blocked(String)
         /// Can't go on until someone decides, because a file that isn't the job's is in the way.
         case inTheWay(String)
+        /// Someone stopped it in the middle.
+        case interrupted
     }
 
     public struct Rules: Sendable {
@@ -29,6 +33,8 @@ public actor JobRun {
         public var hopeless = 3
         /// How long macOS may take to open the output folder. It waits without end for someone to answer a prompt.
         public var folderPatience: Duration = .seconds(5)
+        /// A frame that fails with less free space than this failed because the drive is full.
+        public var tooLittleSpace: Int64 = 100_000_000
 
         public init() {}
     }
@@ -41,111 +47,141 @@ public actor JobRun {
         public var samples: Int?
     }
 
+    private let queue = DispatchSerialQueue(label: "Job")
+    /// Reading and moving frames can wait for a drive for a long time, so it happens away from everything else.
+    public nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
     public let id: JobID
-    public private(set) var current: Current?
+    private let now = Mutex<Current?>(nil)
+    public nonisolated var current: Current? { now.withLock { $0 } }
 
     private let store: Store
     private let worker: any FrameWorker
     private let rules: Rules
     private let clock: @Sendable () -> Date
-    /// Names of staging folders that other jobs are using, which may be in the same output folder.
-    private let othersStaging: @Sendable () async -> Set<String>
+    private let startOfMac: Date?
+    private var willRun: ChildProcess.WillRun = { _ in }
     private var isOpen = false
-    private var isAborted = false
-    private var scene: SceneVersion?
+    private var isInterrupted = false
+    private var rest = Rest()
 
+    /// - Parameter startOfMac: When the Mac started. Without it, frames that were finished while no service was running
+    ///   are rendered again.
     public init(
         _ id: JobID, store: Store, worker: any FrameWorker, rules: Rules = Rules(),
-        clock: @escaping @Sendable () -> Date = { Date() },
-        othersStaging: @escaping @Sendable () async -> Set<String> = { [] }
+        startOfMac: Date? = ProcessTable.startOfMac(), clock: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.id = id
         self.store = store
         self.worker = worker
         self.rules = rules
+        self.startOfMac = startOfMac
         self.clock = clock
-        self.othersStaging = othersStaging
     }
 
     /// Renders until the job ends, needs someone, or `shouldPause` says so between two frames.
-    public func run(shouldPause: @escaping @Sendable () async -> Bool) async -> Outcome {
+    public func run(
+        willRun: @escaping ChildProcess.WillRun = { _ in },
+        shouldPause: @escaping @Sendable () async -> Bool
+    ) async -> Outcome {
+        self.willRun = willRun
+        var outcome: Outcome
         do {
-            return try await render(shouldPause)
+            outcome = try await render(shouldPause)
         } catch let stop as Stop {
-            await close()
-            return stop.outcome
+            outcome = stop.outcome
         } catch {
-            await close()
-            return .blocked("Bullpen can't keep its own record of this job: \(error)")
+            outcome = .blocked(Self.noRecord(error))
         }
+        // Whatever else went wrong at the same time came from stopping it.
+        if isInterrupted, outcome != .finished { outcome = .interrupted }
+        if outcome != .paused { await close() }
+        return outcome
     }
 
-    /// Lets the program go, after what it is doing.
+    static func noRecord(_ error: any Error) -> String {
+        "Bullpen can't keep its own record of this job: \(error)"
+    }
+
     public func close() async {
         isOpen = false
         await worker.close()
     }
 
-    /// Ends the program in the middle of a frame. Finished frames stay.
-    public func abort() async {
-        isAborted = true
-        await worker.abort()
-        await close()
+    public func interrupt() async {
+        isInterrupted = true
+        rest.cutShort()
+        await worker.interrupt()
     }
 
-    /// The process group of the open program.
-    public var group: pid_t? { get async { await worker.program?.id } }
+    public var isLoaded: Bool { get async { await worker.program != nil } }
 
     private struct Stop: Error { let outcome: Outcome }
+
+    private func goOn() throws {
+        if isInterrupted { throw Stop(outcome: .interrupted) }
+    }
 
     // MARK: The loop
 
     private func render(_ shouldPause: @Sendable () async -> Bool) async throws -> Outcome {
         guard var job = try store.job(id) else { return .failed("The job is gone") }
+        var ready: String?
         // A missing drive is noticed before the scene loads for nothing.
-        if let known = job.request.folder ?? job.findings.folder { try await check(Self.folder(known)) }
-        if !isOpen { job = try await open() }
-        guard let folder = job.findings.folder else {
-            throw Stop(
-                outcome: .failed("Bullpen doesn't know where the frames go. Give the job an output folder"))
+        if let folder = job.request.folder ?? job.findings.folder {
+            try await prepare(folder)
+            ready = folder
         }
-        let placer = FramePlacer(output: Self.folder(folder))
-        try await check(placer.output)
-        try await pickUp(placer)
-
-        let order = FrameOrder(
-            frames: job.request.frames ?? job.findings.scene?.frames ?? FrameSet(),
-            testFrames: job.request.testFrames ?? FrameSet(),
-            firstFrames: job.request.firstFrames ?? FrameSet())
-        var failedInARow = 0
         while true {
+            try goOn()
+            guard let frames = job.frames, let folder = job.request.folder ?? job.findings.folder else {
+                guard !isOpen else {
+                    let missing =
+                        job.frames == nil
+                        ? "which frames to render. Give the job a range"
+                        : "where the frames go. Give the job an output folder"
+                    return .failed("Bullpen doesn't know \(missing)")
+                }
+                job = try await open()
+                continue
+            }
+            if folder != ready {
+                try await prepare(folder)
+                ready = folder
+            }
             let known = try store.frames(of: id)
-            let next = order.next(
+            let next = FrameOrder(
+                frames: frames, testFrames: job.request.testFrames ?? FrameSet(),
+                firstFrames: job.request.firstFrames ?? FrameSet()
+            ).next(
                 done: FrameSet(known.filter { $0.state == .done }.map(\.frame)),
                 setAside: FrameSet(known.filter { $0.state == .failed }.map(\.frame)),
                 isApproved: job.isApproved)
             switch next {
-            case .needsApproval:
-                await close()
-                return .needsApproval
+            case .needsApproval: return .needsApproval
             case .ended(let setAside):
-                await close()
                 return setAside.isEmpty ? .finished : .failed(Self.sentence(setAside))
             case .render(let frame):
-                if await shouldPause() { return .paused }
-                if try await render(frame, with: placer) {
-                    failedInARow = 0
-                } else {
-                    failedInARow += 1
-                    if failedInARow == rules.hopeless {
-                        await close()
-                        return .failed("The last \(failedInARow) frames all failed. The log says why")
-                    }
+                let failed = Self.failedInARow(known)
+                if failed >= rules.hopeless {
+                    return .failed("The last \(failed) frames all failed. The log says why")
                 }
+                guard isOpen else {
+                    // The scene may have changed since it was open last, so look at everything again.
+                    job = try await open()
+                    continue
+                }
+                if await shouldPause() { return .paused }
+                try await render(frame, with: FramePlacer(output: Self.folder(folder)))
                 // Someone may have approved or changed the job meanwhile.
                 job = try store.job(id) ?? job
             }
         }
+    }
+
+    /// On record, so it also counts across pauses.
+    private static func failedInARow(_ frames: [FrameRecord]) -> Int {
+        frames.sorted { $0.at < $1.at }.reversed().prefix { $0.state == .failed }.count
     }
 
     private static func folder(_ path: String) -> URL { URL(filePath: path, directoryHint: .isDirectory) }
@@ -160,16 +196,19 @@ public actor JobRun {
 
     private func open() async throws -> JobRecord {
         for attempt in 0... {
+            if attempt > 0 { await rest.begin(rules.pauseBeforeRetry).value }
+            try goOn()
             let began = clock()
             do {
-                let facts = try await worker.open()
+                let facts = try await worker.open(willRun: willRun)
                 isOpen = true
                 // The program has the scene in memory now, so this is the version it renders from here on.
-                scene =
-                    facts.files.isEmpty ? nil : SceneVersion.of(files: facts.files.map { URL(filePath: $0) })
+                let files = facts.files.map { URL(filePath: $0) }
+                let version = files.isEmpty ? nil : SceneVersion.of(files: files).id
                 let loading = clock().timeIntervalSince(began)
                 let job = try store.change(id) {
                     $0.findings.scene = facts
+                    $0.findings.version = version
                     $0.findings.loadingSeconds = loading
                     $0.findings.folder = $0.request.folder ?? facts.folder
                 }
@@ -178,153 +217,226 @@ public actor JobRun {
             } catch FrameFailure.impossible(let message) {
                 throw Stop(outcome: .failed(message))
             } catch let failure as ChildProcess.LaunchFailure {
-                throw Stop(outcome: .failed(failure.sentence))
+                throw Self.stop(for: failure)
             } catch let failure as FrameFailure {
+                try goOn()
                 guard attempt < rules.retries else { throw Stop(outcome: .failed(failure.sentence)) }
-                try? await Task.sleep(for: rules.pauseBeforeRetry)
             }
         }
         fatalError("The loop above only ends by returning or throwing")
     }
 
+    private static func stop(for failure: ChildProcess.LaunchFailure) -> Stop {
+        Stop(outcome: failure.mayPass ? .blocked(failure.sentence) : .failed(failure.sentence))
+    }
+
+    /// Makes sure that frames can be saved in the folder, and finishes what a crash interrupted there.
+    private func prepare(_ path: String) async throws {
+        let folder = Self.folder(path)
+        _ = try await check(folder)
+        do {
+            // The check cleans up after itself, so the folder may not exist yet.
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        } catch { throw Stop(outcome: .blocked(error.localizedDescription)) }
+        try pickUp(FramePlacer(output: folder))
+    }
+
     /// macOS may be asking someone whether Bullpen can open the folder. That can take all night, so this gives up.
-    private func check(_ folder: URL) async throws {
-        let patience = rules.folderPatience
-        let result = await withCheckedContinuation {
-            (continuation: CheckedContinuation<Result<OutputFolder, FolderProblem>?, Never>) in
-            let once = Once(continuation)
-            Thread.detachNewThread {
-                once.resume(Result { () throws(FolderProblem) in try OutputFolder.check(folder) })
-            }
-            let seconds = Double(patience.components.seconds) + Double(patience.components.attoseconds) / 1e18
-            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { once.resume(nil) }
-        }
-        switch result {
+    private func check(_ folder: URL) async throws -> OutputFolder {
+        switch await FolderChecks.shared.check(folder, patience: rules.folderPatience) {
         case nil:
             throw Stop(
                 outcome: .blocked(
                     "Waiting for macOS to allow access to \(folder.path(percentEncoded: false))"))
         case .failure(let problem): throw Stop(outcome: .blocked(problem.description))
-        case .success:
-            // The check cleans up after itself, so the folder may not exist yet.
-            do {
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            } catch { throw Stop(outcome: .blocked(error.localizedDescription)) }
+        case .success(let found): return found
         }
     }
 
+    // MARK: After a crash
+
+    private func stagingName(_ frame: Int) -> String { "job\(id)-\(frame)" }
+
+    /// The job and frame a staging folder is for.
+    private static func owner(of staging: String) -> (job: JobID, frame: Int)? {
+        guard let match = staging.wholeMatch(of: /job(\d+)-(-?\d+)/), let job = Int(match.1),
+            let frame = Int(match.2)
+        else { return nil }
+        return (JobID(job), frame)
+    }
+
     /// Finishes what a crash interrupted, and compares the record with the files.
-    private func pickUp(_ placer: FramePlacer) async throws {
+    private func pickUp(_ placer: FramePlacer) throws {
         do {
-            _ = try placer.recover(keeping: await othersStaging())
-        } catch {
-            throw Stop(outcome: .blocked("\(error)"))
+            try useFinishedFrames(placer)
+            _ = try placer.recover { name in
+                guard let owner = Self.owner(of: name) else { return false }
+                // Another job may be rendering into the same folder right now.
+                return try owner.job == id || store.job(owner.job)?.state.hasEnded ?? true
+            }
+        } catch let problem as PlacementProblem {
+            throw Stop(outcome: .blocked(problem.description))
         }
-        for record in try store.frames(of: id) where record.state != .failed {
+        for record in try store.frames(of: id) {
             let files = record.files.map { placer.output.appending(path: $0) }
-            let isThere: Bool =
-                switch record.state {
+            switch record.state {
+            case .failed: break
+            case .done:
                 // It was read in full before. Now it only has to be there.
-                case .done:
-                    files.allSatisfy {
-                        FileManager.default.fileExists(atPath: $0.path(percentEncoded: false))
-                    }
-                // The crash came between moving it and recording it, so it is read again.
-                case .placing: !files.isEmpty && files.allSatisfy { (try? FrameFile.read($0)) != nil }
-                case .failed: true
+                let areThere = files.allSatisfy {
+                    FileManager.default.fileExists(atPath: $0.path(percentEncoded: false))
                 }
-            if !isThere {
-                try store.forget([record.frame], of: id)
-            } else if record.state == .placing {
-                var done = record
-                done.state = .done
-                try store.record(done)
+                if !areThere { try store.forget([record.frame], of: id) }
+            case .placing:
+                // The crash came around the move. The name alone doesn't say whose file is there now.
+                let digest = try? FrameDigest.of(record.files, in: placer.output)
+                if !files.isEmpty, digest != nil, digest == record.digest {
+                    var done = record
+                    done.state = .done
+                    try store.record(done)
+                } else {
+                    try store.forget([record.frame], of: id)
+                }
+            }
+        }
+    }
+
+    /// A program that outlives the service still finishes its frame. Nobody was there to place it, so that happens now.
+    private func useFinishedFrames(_ placer: FramePlacer) throws {
+        guard let startOfMac, let job = try store.job(id) else { return }
+        let known = Set(try store.frames(of: id).map(\.frame))
+        for name in try placer.finished(since: startOfMac) {
+            guard let owner = Self.owner(of: name), owner.job == id, !known.contains(owner.frame) else {
+                continue
+            }
+            do {
+                try place(owner.frame, with: placer, job: job, attempts: 1, seconds: nil)
+            } catch PlacementProblem.notWhole, PlacementProblem.nothingStaged {
+                // Not usable after all, so it renders again.
+                try store.forget([owner.frame], of: id)
             }
         }
     }
 
     // MARK: One frame
 
-    /// Returns whether the frame is in place. If not, it was set aside.
-    private func render(_ frame: Int, with placer: FramePlacer) async throws -> Bool {
-        let name = "job\(id)-\(frame)"
-        defer { current = nil }
+    /// Afterwards the frame is in place, or set aside.
+    private func render(_ frame: Int, with placer: FramePlacer) async throws {
+        let name = stagingName(frame)
+        defer { now.withLock { $0 = nil } }
         for attempt in 1...(rules.retries + 1) {
-            if attempt > 1 { try? await Task.sleep(for: rules.pauseBeforeRetry) }
-            if isAborted { throw Stop(outcome: .failed("Cancelled")) }
+            if attempt > 1 { await rest.begin(rules.pauseBeforeRetry).value }
+            try goOn()
+            if !isOpen { _ = try await open() }
             let began = clock()
-            current = Current(frame: frame, began: began)
+            now.withLock { $0 = Current(frame: frame, began: began) }
             do {
-                if !isOpen { _ = try await open() }
                 try placer.clearStagingFolder(for: name)
                 let staging = try placer.makeStagingFolder(for: name)
-                let files = try await worker.render(frame, into: staging.path(percentEncoded: false)) {
+                try await worker.render(frame, into: staging.path(percentEncoded: false)) {
                     [weak self] done, total in
-                    Task { await self?.report(frame, done, total) }
+                    self?.report(frame, done, total)
                 }
-                var record = FrameRecord(
-                    job: id, frame: frame, state: .placing, files: files, attempts: attempt, scene: scene?.id,
-                    at: clock())
-                record.seconds = clock().timeIntervalSince(began)
-                // From here on a crash can leave the file in place without a record that it is done.
-                try store.record(record)
-                try place(name, with: placer, frame: frame)
-                record.state = .done
-                try store.record(record)
-                return true
-            } catch FrameFailure.ended {
-                isOpen = false
-            } catch is FrameFailure {
-                continue
+                guard let job = try store.job(id) else { throw Stop(outcome: .failed("The job is gone")) }
+                try place(
+                    frame, with: placer, job: job, attempts: attempt,
+                    seconds: clock().timeIntervalSince(began))
+                return
+            } catch let failure as FrameFailure {
+                if case .failed = failure {} else { isOpen = false }
+            } catch let failure as ChildProcess.LaunchFailure {
+                try? placer.clearStagingFolder(for: name)
+                throw Self.stop(for: failure)
             } catch PlacementProblem.notWhole, PlacementProblem.nothingStaged {
                 try store.forget([frame], of: id)
             } catch let problem as PlacementProblem {
                 throw Stop(outcome: .blocked(problem.description))
             }
+            // Before the next try, because a half-saved frame may be what fills the drive.
+            let found: Result<OutputFolder, any Error>
+            do { found = .success(try await check(placer.output)) } catch { found = .failure(error) }
+            try? placer.clearStagingFolder(for: name)
+            try goOn()
+            if try found.get().freeBytes < rules.tooLittleSpace {
+                let folder = FolderProblem(folder: placer.output.lastPathComponent, kind: .full)
+                throw Stop(outcome: .blocked(folder.description))
+            }
         }
-        try placer.clearStagingFolder(for: name)
         try store.record(
             FrameRecord(
                 job: id, frame: frame, state: .failed, files: [], attempts: rules.retries + 1,
-                scene: scene?.id,
-                at: clock()))
-        return false
+                scene: try store.job(id)?.findings.version, at: clock()))
     }
 
-    private func place(_ name: String, with placer: FramePlacer, frame: Int) throws {
-        do {
-            _ = try placer.place(name, now: clock())
-        } catch let problem as PlacementProblem {
-            switch problem {
-            case .notWhole, .nothingStaged: throw problem
-            case .exists:
-                // Someone else's file. Theirs stays, and the job waits until they decide.
-                try store.forget([frame], of: id)
-                throw Stop(outcome: .inTheWay(problem.description))
-            default: throw Stop(outcome: .blocked(problem.description))
-            }
+    /// Checks a staged frame, moves it into the output folder and records it.
+    private func place(
+        _ frame: Int, with placer: FramePlacer, job: JobRecord, attempts: Int, seconds: Double?
+    ) throws {
+        let name = stagingName(frame)
+        var record = FrameRecord(
+            job: id, frame: frame, state: .placing, files: try placer.staged(name), seconds: seconds,
+            attempts: attempts, scene: job.findings.version, at: clock())
+        guard !record.files.isEmpty else { throw PlacementProblem.nothingStaged(name) }
+        record.digest = try placer.digest(name)
+        // From here on a crash can leave the file in place without a record that it is done.
+        try store.record(record)
+        var size: PixelSize?
+        if let scene = job.findings.scene, scene.isSizeOfEveryFile, let width = scene.width,
+            let height = scene.height
+        {
+            size = PixelSize(width: width, height: height)
         }
+        do {
+            let (_, checks) = try placer.place(name, size: size, now: clock())
+            record.isChecked = !checks.values.contains { $0.proof == .none }
+        } catch PlacementProblem.exists(let files) {
+            // Someone else's file. Theirs stays, and the job waits until they decide.
+            try store.forget([frame], of: id)
+            throw Stop(outcome: .inTheWay(PlacementProblem.exists(files).description))
+        }
+        record.state = .done
+        try store.record(record)
     }
 
-    private func report(_ frame: Int, _ done: Int, _ total: Int) {
-        guard current?.frame == frame else { return }
-        current?.samplesDone = done
-        current?.samples = total
+    private nonisolated func report(_ frame: Int, _ done: Int, _ total: Int) {
+        now.withLock {
+            guard $0?.frame == frame else { return }
+            $0?.samplesDone = done
+            $0?.samples = total
+        }
     }
 }
 
-/// Answers once, whoever comes first.
-private final class Once<Value: Sendable>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<Value, Never>?
+/// Checks output folders with a time limit.
+///
+/// A check that waits for an answer from macOS or a drive can't be stopped. So there is never a second one for the same
+/// folder: whoever asks meanwhile waits for the first.
+private final class FolderChecks: Sendable {
+    static let shared = FolderChecks()
 
-    init(_ continuation: CheckedContinuation<Value, Never>) { self.continuation = continuation }
+    typealias Answer = Result<OutputFolder, FolderProblem>
+    private let asking = Mutex<[URL: [UUID: CheckedContinuation<Answer?, Never>]]>([:])
 
-    func resume(_ value: Value) {
-        let waiting = lock.withLock {
-            defer { continuation = nil }
-            return continuation
+    /// `nil` when the time is up.
+    func check(_ folder: URL, patience: Duration) async -> Answer? {
+        let ticket = UUID()
+        return await withCheckedContinuation { continuation in
+            let isFirst = asking.withLock {
+                let isFirst = $0[folder] == nil
+                $0[folder, default: [:]][ticket] = continuation
+                return isFirst
+            }
+            if isFirst {
+                Thread.detachNewThread { [self] in
+                    let answer = Result { () throws(FolderProblem) in try OutputFolder.check(folder) }
+                    let waiting = asking.withLock { $0.removeValue(forKey: folder) } ?? [:]
+                    for one in waiting.values { one.resume(returning: answer) }
+                }
+            }
+            let seconds = Double(patience.components.seconds) + Double(patience.components.attoseconds) / 1e18
+            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { [self] in
+                asking.withLock { $0[folder]?.removeValue(forKey: ticket) }?.resume(returning: nil)
+            }
         }
-        waiting?.resume(returning: value)
     }
 }

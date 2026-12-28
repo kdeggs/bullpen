@@ -40,12 +40,12 @@ public struct OutsideRender: Hashable, Sendable {
 /// - Programs of other users.
 public enum OutsideRenders {
     /// - Parameters:
-    ///   - ours: process groups Bullpen started. They and everything they started are left out.
+    ///   - ours: programs Bullpen started. They, their groups and everything they started are left out.
     ///   - heavyOnGPU: processes that have kept the GPU busy for a while, from `GPUUse.heavy`.
     public static func find(
         in table: ProcessTable, ours: [Int32], heavyOnGPU: Set<Int32> = []
     ) -> [OutsideRender] {
-        let own = Set(ours.flatMap { table.members(ofGroup: $0) }.map(\.pid))
+        let own = Set(ours.flatMap { table.members(of: $0) }.map(\.pid))
         return table.processes.compactMap { process in
             guard !own.contains(process.pid) else { return nil }
             let isHeavy = heavyOnGPU.contains(process.pid)

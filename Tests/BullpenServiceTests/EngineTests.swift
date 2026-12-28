@@ -8,108 +8,6 @@ import Testing
 
 @testable import BullpenService
 
-/// A Mac that is whatever a test says it is.
-private final class PretendMac: MacReader {
-    struct State {
-        var free: Int64 = 100 << 30
-        var outside: [String] = []
-        var hold: MacHold?
-        var stillRunning: Set<ProcessIdentity> = []
-    }
-    let state = Shared(State())
-
-    func read(ours groups: [pid_t], lookingFor programs: Set<ProcessIdentity>) async -> MacReading? {
-        state.withLock {
-            MacReading(
-                totalMemory: 128 << 30, freeMemory: $0.free, outsideGPUJobs: $0.outside, hold: $0.hold,
-                stillRunning: $0.stillRunning.intersection(programs))
-        }
-    }
-}
-
-/// Counts how many jobs render at the same time.
-private final class Counter: Sendable {
-    private let state = Mutex((now: 0, most: 0, order: [String]()))
-    var most: Int { state.withLock { $0.most } }
-    var order: [String] { state.withLock { $0.order } }
-
-    func begin(_ name: String) {
-        state.withLock {
-            $0.now += 1
-            $0.most = max($0.most, $0.now)
-            $0.order.append(name)
-        }
-    }
-    func end() { state.withLock { $0.now -= 1 } }
-}
-
-/// A job with a number of frames, each of which only ends when the test says so, or right away.
-private actor PretendJob: Performance {
-    let name: String
-    let counter: Counter
-    private var left: Int
-    private let isHeld: Bool
-    private var gate: CheckedContinuation<Void, Never>?
-    private var isAborted = false
-    private(set) var closed = 0
-    private(set) var isOpen = false
-    let group: pid_t? = nil
-    let current: JobRun.Current? = nil
-
-    init(_ name: String, frames: Int, isHeld: Bool, counter: Counter) {
-        self.name = name
-        left = frames
-        self.isHeld = isHeld
-        self.counter = counter
-    }
-
-    func run(shouldPause: @escaping @Sendable () async -> Bool) async -> JobRun.Outcome {
-        counter.begin(name)
-        defer { counter.end() }
-        isOpen = true
-        while left > 0 {
-            if await shouldPause() { return .paused }
-            if isHeld { await withCheckedContinuation { gate = $0 } } else { await Task.yield() }
-            if isAborted { return .failed("Cancelled") }
-            left -= 1
-        }
-        return .finished
-    }
-
-    /// Waits until a frame is rendering.
-    func frameBegins() async {
-        for _ in 0..<5000 where gate == nil && !Task.isCancelled {
-            try? await Task.sleep(for: .milliseconds(1))
-        }
-        #expect(gate != nil, "\(name) isn't rendering a frame")
-    }
-
-    /// Ends the frame that is rendering, once it has begun.
-    func finishFrame() async {
-        await frameBegins()
-        gate?.resume()
-        gate = nil
-    }
-    func close() {
-        closed += 1
-        isOpen = false
-    }
-    func abort() {
-        isAborted = true
-        gate?.resume()
-        gate = nil
-    }
-}
-
-/// A value that a test and the code it tests both change.
-private final class Shared<Value: Sendable>: Sendable {
-    private let value: Mutex<Value>
-    init(_ value: Value) { self.value = Mutex(value) }
-    func withLock<Result: Sendable>(_ work: (inout Value) -> Result) -> Result {
-        value.withLock { work(&$0) }
-    }
-}
-
 @Suite("The queue at work", .timeLimit(.minutes(1)))
 struct EngineTests {
     private let home: URL
@@ -157,16 +55,6 @@ struct EngineTests {
         throw NeverHappened(what: "\(name) never started")
     }
 
-    private struct NeverHappened: Error { let what: String }
-
-    private func waitUntil(_ what: String, _ condition: () async throws -> Bool) async throws {
-        for _ in 0..<5000 {
-            if try await condition() { return }
-            try await Task.sleep(for: .milliseconds(1))
-        }
-        throw NeverHappened(what: what)
-    }
-
     private func state(_ id: JobID, _ engine: Engine) async throws -> JobReport.State {
         await engine.state(of: try #require(try store.job(id))).state
     }
@@ -204,7 +92,8 @@ struct EngineTests {
     func unreadableMac() async throws {
         defer { remove() }
         struct Blind: MacReader {
-            func read(ours: [pid_t], lookingFor: Set<ProcessIdentity>) async -> MacReading? { nil }
+            func read(ours: Set<ProcessIdentity>, leftOver: Set<ProcessIdentity>) async -> MacReading? { nil }
+            func freeSpace(at folder: String) -> Int64? { nil }
         }
         let engine = try Engine(store: store, mac: Blind()) { _ in throw NeverHappened(what: "it started") }
         let job = try await engine.add(try request("shot"))
@@ -243,8 +132,8 @@ struct EngineTests {
         try await engine.pause(job.id)
         #expect(try await state(job.id, engine) == .rendering)
         await running.finishFrame()
-        try await waitUntil("it paused") { try store.job(job.id)?.state == .paused }
-        #expect(await running.closed == 1)
+        try await waitUntil("it closed") { await running.closed == 1 }
+        try await waitUntil("it paused") { try await state(job.id, engine) == .paused }
         await engine.decide()
         #expect(try await state(job.id, engine) == .paused)
         made.withLock { $0 = [:] }
@@ -315,13 +204,15 @@ struct EngineTests {
         let isThere = Shared(false)
         struct Drive: Performance {
             let isThere: Bool
-            var group: pid_t? { nil }
+            var isLoaded: Bool { false }
             var current: JobRun.Current? { nil }
-            func run(shouldPause: @escaping @Sendable () async -> Bool) async -> JobRun.Outcome {
+            func run(
+                willRun: @escaping ChildProcess.WillRun, shouldPause: @escaping @Sendable () async -> Bool
+            ) async -> JobRun.Outcome {
                 isThere ? .finished : .blocked("The drive \"Renders\" isn't connected")
             }
             func close() {}
-            func abort() {}
+            func interrupt() {}
         }
         let clock: @Sendable () -> Date = { time.withLock { $0 } }
         let engine = try Engine(store: store, mac: mac, clock: clock) { job in
@@ -340,66 +231,93 @@ struct EngineTests {
         try await waitUntil("it finished") { try store.job(job.id)?.state == .finished }
     }
 
+    private func script(_ name: String) throws -> JobRecord.Request {
+        try request(name) {
+            $0.isTurn = true
+            $0.frames = nil
+        }
+    }
+
     @Test("Scripts take turns, one at a time")
     func turns() async throws {
         defer { remove() }
         let engine = try engine()
-        func turn(_ name: String) throws -> JobRecord.Request {
-            try request(name) {
-                $0.isTurn = true
-                $0.frames = nil
-            }
-        }
-        let (first, script) = try await engine.turn(try turn("first"), group: nil)
-        let second = Task { try await engine.turn(try turn("second"), group: nil) }
-        try await waitUntil("the second is in line") { try store.queue().count == 2 }
-        await engine.decide()
+        let (first, one) = try await engine.turn(try script("first"), caller: nil)
+        #expect(await one.itsTurn())
+        let (second, other) = try await engine.turn(try script("second"), caller: nil)
         #expect(try store.job(first)?.state == .rendering)
-        #expect(try store.queue().last?.state == .waiting)
-        await script.end(.finished)
-        let (id, other) = try await second.value
-        #expect(try store.job(id)?.state == .rendering)
-        await other.end(.failed("The script ended with code 3"))
+        #expect(try store.job(second)?.state == .waiting)
+        await engine.endTurn(first, .finished)
+        #expect(await other.itsTurn())
+        #expect(try store.job(first)?.state == .finished)
+        await engine.endTurn(second, .failed("The script ended with code 3"))
         try await waitUntil("both ended") { try store.queue().isEmpty }
-        #expect(try store.job(id)?.reason == "The script ended with code 3")
+        #expect(try store.job(second)?.reason == "The script ended with code 3")
     }
 
     @Test("A script can offer a pause between frames, and waits until it gets its place back")
     func checkpoint() async throws {
         defer { remove() }
         let engine = try engine(held: true)
-        let (id, script) = try await engine.turn(
-            try request("script") {
-                $0.isTurn = true
-                $0.frames = nil
-            }, group: nil)
+        let (id, turn) = try await engine.turn(try script("script"), caller: nil)
+        #expect(await turn.itsTurn())
         // Nobody needs the place, so it goes straight on.
-        await script.checkpoint()
+        #expect(await turn.checkpoint())
         #expect(try await state(id, engine) == .rendering)
         _ = try await engine.add(try request("urgent", frames: "1"), placement: .first)
-        let pausing = Task { await script.checkpoint() }
+        let pausing = Task { await turn.checkpoint() }
         let urgent = try await performance("urgent")
         #expect(try await state(id, engine) == .pausedForJob)
         await urgent.finishFrame()
-        await pausing.value
+        #expect(await pausing.value)
         #expect(try await state(id, engine) == .rendering)
-        await script.end(.finished)
+        await engine.endTurn(id, .finished)
         try await waitUntil("all ended") { try store.queue().isEmpty }
         #expect(counter.most == 1)
     }
 
-    @Test("Cancelling a script that is still waiting lets it go")
+    @Test("A script whose turn is cancelled while it waits is told not to run")
     func cancelWaitingTurn() async throws {
         defer { remove() }
         mac.state.withLock { $0.hold = .queuePaused }
         let engine = try engine()
-        let waiting = Task {
-            try await engine.turn(try request("script") { $0.isTurn = true }, group: nil)
-        }
-        try await waitUntil("it is in line") { try store.queue().count == 1 }
-        let id = try #require(try store.queue().first?.id)
+        let (id, turn) = try await engine.turn(try script("script"), caller: nil)
+        let waiting = Task { await turn.itsTurn() }
         try await engine.cancel(id)
-        _ = try await waiting.value
+        #expect(await waiting.value == false)
         #expect(try store.job(id)?.state == .cancelled)
+        #expect(try store.queue().isEmpty)
+    }
+
+    @Test("A cancelled script keeps its place until it has really stopped")
+    func cancelRunningTurn() async throws {
+        defer { remove() }
+        let engine = try engine()
+        let (id, turn) = try await engine.turn(try script("script"), caller: nil)
+        #expect(await turn.itsTurn())
+        _ = try await engine.add(try request("next"))
+        try await engine.cancel(id)
+        #expect(await turn.checkpoint() == false, "the script has to hear that it was cancelled")
+        try await settle()
+        #expect(counter.most == 0, "the script may still be using the GPU")
+        await engine.endTurn(id, .failed("The script ended with code 1"))
+        try await waitUntil("the next one finished") { try store.queue().isEmpty }
+        #expect(try store.job(id)?.state == .cancelled)
+    }
+
+    @Test("A script that ends while it stands still at a checkpoint is over")
+    func endAtCheckpoint() async throws {
+        defer { remove() }
+        let engine = try engine(held: true)
+        let (id, turn) = try await engine.turn(try script("script"), caller: nil)
+        #expect(await turn.itsTurn())
+        let urgent = try await engine.add(try request("urgent", frames: "1"), placement: .first)
+        let pausing = Task { await turn.checkpoint() }
+        _ = try await performance("urgent")
+        await engine.endTurn(id, .failed("The terminal was closed"))
+        #expect(await pausing.value == false)
+        try await waitUntil("it is on record") { try store.job(id)?.state == .failed }
+        #expect(try store.job(urgent.id)?.state == .rendering)
+        try await engine.cancel(urgent.id)
     }
 }

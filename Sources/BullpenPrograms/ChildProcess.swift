@@ -36,17 +36,37 @@ public final class ChildProcess: @unchecked Sendable {
     }
 
     public struct LaunchFailure: Error, Hashable, Sendable {
+        public enum Part: Hashable, Sendable {
+            case program
+            /// The folder the program should work in.
+            case folder(String)
+            case log(String)
+        }
         public var program: String
+        public var part = Part.program
         public var code: Int32
+
+        /// Whether it may work later without a change to the job, such as when a drive is back.
+        public var mayPass: Bool {
+            part != .program || [EAGAIN, ENOMEM, EMFILE, ENFILE].contains(code)
+        }
         /// A plain sentence for a person.
         public var sentence: String {
-            switch code {
-            case ENOENT: "\(program) wasn't found"
-            case EACCES: "\(program) can't be run. It isn't a program, or it isn't allowed"
-            default: "\(program) didn't start: \(String(cString: strerror(code)))"
+            let reason = String(cString: strerror(code))
+            return switch (part, code) {
+            case (.folder(let path), ENOENT): "The folder \(path) isn't there"
+            case (.folder(let path), _): "The folder \(path) can't be opened: \(reason)"
+            case (.log(let path), _): "The log \(path) can't be written: \(reason)"
+            case (.program, ENOENT): "\(program) wasn't found"
+            case (.program, EACCES): "\(program) can't be run. It isn't a program, or it isn't allowed"
+            case (.program, _): "\(program) didn't start: \(reason)"
             }
         }
     }
+
+    /// Called with the number of a program that exists and hasn't run anything yet. It runs once this returns. If this
+    /// throws, it never does.
+    public typealias WillRun = @Sendable (pid_t) throws -> Void
 
     public let id: pid_t
     /// For writing to the program and reading from it. Only with `hasChannel`.
@@ -57,56 +77,69 @@ public final class ChildProcess: @unchecked Sendable {
     private var isStopping = false
     private var waiting: [UUID: CheckedContinuation<Ending?, Never>] = [:]
 
-    public init(_ setup: Setup) throws {
+    public init(_ setup: Setup, willRun: WillRun = { _ in }) throws {
         let program = setup.command.first ?? ""
         let path = Self.find(program, in: setup.environment["PATH"], from: setup.directory)
 
-        var toProgram: [Int32] = [-1, -1]
-        var fromProgram: [Int32] = [-1, -1]
-        if setup.hasChannel {
-            guard pipe(&toProgram) == 0, pipe(&fromProgram) == 0 else {
-                throw LaunchFailure(program: program, code: errno)
-            }
+        // Closed at the end, whatever happens. The program has its own copies by then.
+        var opened: [Int32] = []
+        defer { for file in opened { close(file) } }
+        /// Out of the way of the numbers the program gets, and never passed on by accident.
+        func keep(_ file: Int32, for part: LaunchFailure.Part = .program) throws -> Int32 {
+            guard file >= 0 else { throw LaunchFailure(program: program, part: part, code: errno) }
+            defer { close(file) }
+            let high = fcntl(file, F_DUPFD_CLOEXEC, 10)
+            guard high >= 0 else { throw LaunchFailure(program: program, part: part, code: errno) }
+            opened.append(high)
+            return high
         }
-        defer {
-            if setup.hasChannel {
-                close(toProgram[0])
-                close(fromProgram[1])
-            }
-        }
+
+        let folder = open(setup.directory, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        _ = try keep(folder, for: .folder(setup.directory))
+        let log = try keep(
+            open(setup.log, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0o644), for: .log(setup.log))
 
         var actions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
         posix_spawn_file_actions_addchdir(&actions, setup.directory)
         posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
-        posix_spawn_file_actions_addopen(&actions, 1, setup.log, O_WRONLY | O_CREAT | O_APPEND, 0o644)
-        posix_spawn_file_actions_adddup2(&actions, 1, 2)
+        posix_spawn_file_actions_adddup2(&actions, log, 1)
+        posix_spawn_file_actions_adddup2(&actions, log, 2)
+
+        var ours: (write: FileHandle, read: FileHandle)?
         if setup.hasChannel {
-            // The pipes may already sit on 3 or 4, so they move out of the way first.
-            let reading = fcntl(toProgram[0], F_DUPFD_CLOEXEC, 10)
-            let writing = fcntl(fromProgram[1], F_DUPFD_CLOEXEC, 10)
-            defer {
-                close(reading)
-                close(writing)
+            func ends() throws -> (read: Int32, write: Int32) {
+                var pair: [Int32] = [-1, -1]
+                guard pipe(&pair) == 0 else { throw LaunchFailure(program: program, code: errno) }
+                return (pair[0], pair[1])
             }
-            posix_spawn_file_actions_adddup2(&actions, reading, 3)
-            posix_spawn_file_actions_adddup2(&actions, writing, 4)
-            id = try Self.spawn(path, setup, &actions)
-        } else {
-            id = try Self.spawn(path, setup, &actions)
+            let toProgram = try ends()
+            let writing = FileHandle(fileDescriptor: toProgram.write, closeOnDealloc: true)
+            let itsReading = try keep(toProgram.read)
+            let fromProgram = try ends()
+            let reading = FileHandle(fileDescriptor: fromProgram.read, closeOnDealloc: true)
+            let itsWriting = try keep(fromProgram.write)
+            for file in [toProgram.write, fromProgram.read] { _ = fcntl(file, F_SETFD, FD_CLOEXEC) }
+            // Writing to a program that is gone must be an error here, not a signal that ends the service.
+            _ = fcntl(toProgram.write, F_SETNOSIGPIPE, 1)
+            posix_spawn_file_actions_adddup2(&actions, itsReading, 3)
+            posix_spawn_file_actions_adddup2(&actions, itsWriting, 4)
+            ours = (writing, reading)
         }
 
-        if setup.hasChannel {
-            // Writing to a program that is gone must be an error here, not a signal that ends the service.
-            _ = fcntl(toProgram[1], F_SETNOSIGPIPE, 1)
-            channel = (
-                FileHandle(fileDescriptor: toProgram[1], closeOnDealloc: true),
-                FileHandle(fileDescriptor: fromProgram[0], closeOnDealloc: true)
-            )
-        } else {
-            channel = nil
+        id = try Self.spawn(path, setup, &actions)
+        channel = ours
+        do {
+            try willRun(id)
+        } catch {
+            // It never ran, so there is nothing to ask politely.
+            kill(id, SIGKILL)
+            var status: Int32 = 0
+            while waitpid(id, &status, 0) == -1 && errno == EINTR {}
+            throw error
         }
+        kill(id, SIGCONT)
         watch()
     }
 
@@ -116,10 +149,10 @@ public final class ChildProcess: @unchecked Sendable {
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
-        // Its own group, usual signals, and no files of the service left open in it.
+        // Its own group, usual signals, no files of the service left open in it, and not running yet.
         let flags =
             POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK
-            | POSIX_SPAWN_CLOEXEC_DEFAULT
+            | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_START_SUSPENDED
         posix_spawnattr_setflags(&attributes, Int16(flags))
         posix_spawnattr_setpgroup(&attributes, 0)
         var signals = sigset_t()
@@ -192,8 +225,8 @@ public final class ChildProcess: @unchecked Sendable {
             var info = siginfo_t()
             while waitid(P_PID, id_t(id), &info, WEXITED | WNOWAIT) == -1 && errno == EINTR {}
             let (ending, waiting) = lock.withLock {
-                // Its leader is gone. What it started must not outlive a stop either.
-                if isStopping { killpg(id, SIGKILL) }
+                // Its leader is gone. What it started must not outlive a stop or a crash.
+                if isStopping || info.si_code != CLD_EXITED { killpg(id, SIGKILL) }
                 var status: Int32 = 0
                 while waitpid(id, &status, 0) == -1 && errno == EINTR {}
                 let code = status & 0x7f
