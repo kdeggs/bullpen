@@ -1,0 +1,146 @@
+"""Keeps one Blender open and renders the frames Bullpen asks for, one at a time.
+
+Bullpen starts Blender with this script in place of `-a`. The two talk in lines of JSON, over file descriptors of
+their own, because Blender and its add-ons print to standard output whenever they like.
+
+    Bullpen asks:   {"do": "render", "frame": 12, "into": "/out/.bullpen/staging/12"}
+                    {"do": "quit"}
+    Blender tells:  {"event": "ready", ...}
+                    {"event": "progress", "frame": 12, "sample": 40, "samples": 128}
+                    {"event": "wrote", "frame": 12, "files": ["0012.png"], "seconds": 71.8}
+                    {"event": "failed", "frame": 12, "message": "..."}
+
+If Bullpen goes away, the frame that is rendering still finishes, and then Blender quits.
+"""
+
+import json
+import os
+import re
+import sys
+import time
+
+READ_FD = 3
+WRITE_FD = 4
+SAMPLES = re.compile(r"(?:Sample|Rendering)\s+(\d+)\s*/\s*(\d+)")
+
+
+class Channel:
+    """Lines of JSON in both directions."""
+
+    def __init__(self, reader, writer):
+        self.reader = reader
+        self.writer = writer
+
+    def tell(self, event, **values):
+        line = json.dumps({"event": event, **values}, separators=(",", ":"))
+        try:
+            self.writer.write(line + "\n")
+            self.writer.flush()
+        except (BrokenPipeError, ValueError):
+            # Bullpen is gone. The current frame still finishes.
+            pass
+
+    def asks(self):
+        for line in self.reader:
+            if line.strip():
+                yield json.loads(line)
+
+
+class Driver:
+    def __init__(self, bpy, channel, clock=time.monotonic):
+        self.bpy = bpy
+        self.channel = channel
+        self.clock = clock
+        self.frame = None
+        self.last_progress = 0.0
+
+    @property
+    def scene(self):
+        return self.bpy.context.scene
+
+    def run(self):
+        problem = self.why_not()
+        if problem:
+            self.channel.tell("failed", message=problem)
+            return 1
+        self.bpy.app.handlers.render_stats.append(self.on_stats)
+        self.channel.tell("ready", **self.describe())
+        for ask in self.channel.asks():
+            if ask["do"] == "quit":
+                break
+            if ask["do"] == "render":
+                self.render(ask["frame"], ask["into"])
+        return 0
+
+    def why_not(self):
+        if self.scene.render.is_movie_format:
+            return "This scene saves a movie file. Bullpen needs an image format, such as PNG or OpenEXR"
+        return None
+
+    def describe(self):
+        """Only what the scene itself says."""
+        render = self.scene.render
+        scale = render.resolution_percentage / 100
+        about = {
+            "blender": self.bpy.app.version_string,
+            "engine": render.engine,
+            "first": self.scene.frame_start,
+            "last": self.scene.frame_end,
+            "step": self.scene.frame_step,
+            "width": int(render.resolution_x * scale),
+            "height": int(render.resolution_y * scale),
+            "format": render.image_settings.file_format,
+            "fps": render.fps / render.fps_base,
+        }
+        cycles = getattr(self.scene, "cycles", None)
+        if render.engine == "CYCLES" and cycles is not None:
+            about["samples"] = cycles.samples
+        return about
+
+    def render(self, frame, into):
+        render = self.scene.render
+        usual = render.filepath, render.use_overwrite, render.use_placeholder
+        # The file keeps the name it would have had. Only its folder is different.
+        render.filepath = os.path.join(into, os.path.basename(usual[0]))
+        render.use_overwrite = True
+        render.use_placeholder = False
+        self.frame = frame
+        began = self.clock()
+        try:
+            os.makedirs(into, exist_ok=True)
+            result = self.bpy.ops.render.render(animation=True, frame_start=frame, frame_end=frame)
+            files = sorted(name for name in os.listdir(into) if not name.startswith("."))
+            if "FINISHED" not in result:
+                self.channel.tell("failed", frame=frame, message="Blender cancelled the frame")
+            elif not files:
+                self.channel.tell("failed", frame=frame, message="Blender finished the frame but saved no file")
+            else:
+                self.channel.tell("wrote", frame=frame, files=files, seconds=round(self.clock() - began, 3))
+        except Exception as error:  # Add-ons can raise anything. The next frame may still work.
+            self.channel.tell("failed", frame=frame, message=str(error).strip() or type(error).__name__)
+        finally:
+            self.frame = None
+            render.filepath, render.use_overwrite, render.use_placeholder = usual
+
+    def on_stats(self, *arguments):
+        """Blender calls this many times a second. Two reports a second are plenty."""
+        found = next((SAMPLES.search(text) for text in arguments if isinstance(text, str)), None)
+        now = self.clock()
+        if found is None or self.frame is None or now - self.last_progress < 0.5:
+            return
+        self.last_progress = now
+        self.channel.tell("progress", frame=self.frame, sample=int(found[1]), samples=int(found[2]))
+
+
+def main():
+    import bpy
+
+    channel = Channel(os.fdopen(READ_FD, "r", encoding="utf-8"), os.fdopen(WRITE_FD, "w", encoding="utf-8"))
+    code = Driver(bpy, channel).run()
+    sys.stdout.flush()
+    # Quits without saving, and without waiting for add-ons that keep Blender open.
+    os._exit(code)
+
+
+if __name__ == "__main__":
+    main()

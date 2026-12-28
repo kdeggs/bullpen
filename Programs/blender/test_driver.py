@@ -1,0 +1,123 @@
+"""Runs the driver against a pretend Blender: `python3 -m unittest discover Programs/blender`."""
+
+import io
+import json
+import os
+import tempfile
+import types
+import unittest
+
+from driver import Channel, Driver
+
+
+def pretend_blender(render, movie=False, engine="CYCLES"):
+    settings = types.SimpleNamespace(
+        filepath="//frames/shot_", use_overwrite=False, use_placeholder=True, is_movie_format=movie,
+        resolution_x=3840, resolution_y=2160, resolution_percentage=50, engine=engine, fps=24, fps_base=1.0,
+        image_settings=types.SimpleNamespace(file_format="PNG"),
+    )
+    scene = types.SimpleNamespace(
+        render=settings, frame_start=1, frame_end=240, frame_step=1, cycles=types.SimpleNamespace(samples=128)
+    )
+    bpy = types.SimpleNamespace(
+        context=types.SimpleNamespace(scene=scene),
+        app=types.SimpleNamespace(version_string="5.2.3", handlers=types.SimpleNamespace(render_stats=[])),
+    )
+    bpy.ops = types.SimpleNamespace(render=types.SimpleNamespace(render=lambda **frames: render(bpy, **frames)))
+    return bpy
+
+
+def save_a_frame(bpy, animation, frame_start, frame_end):
+    assert animation and frame_start == frame_end
+    with open(f"{bpy.context.scene.render.filepath}{frame_start:04d}.png", "w") as file:
+        file.write("image")
+    return {"FINISHED"}
+
+
+class DriverTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+
+    def run_driver(self, bpy, *asks, clock=lambda: 0.0):
+        told = io.StringIO()
+        code = Driver(bpy, Channel(io.StringIO("".join(json.dumps(ask) + "\n" for ask in asks)), told), clock).run()
+        return code, [json.loads(line) for line in told.getvalue().splitlines()]
+
+    def ask(self, frame):
+        return {"do": "render", "frame": frame, "into": os.path.join(self.folder.name, str(frame))}
+
+    def test_says_what_the_scene_says(self):
+        _, told = self.run_driver(pretend_blender(save_a_frame))
+        self.assertEqual(told, [{
+            "event": "ready", "blender": "5.2.3", "engine": "CYCLES", "first": 1, "last": 240, "step": 1,
+            "width": 1920, "height": 1080, "format": "PNG", "fps": 24.0, "samples": 128,
+        }])
+
+    def test_leaves_out_samples_other_engines_do_not_have(self):
+        _, told = self.run_driver(pretend_blender(save_a_frame, engine="BLENDER_EEVEE"))
+        self.assertNotIn("samples", told[0])
+
+    def test_renders_each_frame_into_its_own_folder(self):
+        bpy = pretend_blender(save_a_frame)
+        code, told = self.run_driver(bpy, self.ask(7), self.ask(3), {"do": "quit"}, self.ask(9))
+        self.assertEqual(code, 0)
+        self.assertEqual([(event["frame"], event["files"]) for event in told[1:]],
+                         [(7, ["shot_0007.png"]), (3, ["shot_0003.png"])])
+        self.assertTrue(os.path.exists(os.path.join(self.folder.name, "7", "shot_0007.png")))
+
+    def test_puts_the_scene_back_as_it_was(self):
+        bpy = pretend_blender(save_a_frame)
+        self.run_driver(bpy, self.ask(1))
+        render = bpy.context.scene.render
+        self.assertEqual((render.filepath, render.use_overwrite, render.use_placeholder), ("//frames/shot_", False, True))
+
+    def test_a_frame_that_raises_does_not_stop_the_next_one(self):
+        def render(bpy, frame_start, **rest):
+            if frame_start == 1:
+                raise RuntimeError("Error: out of memory\n")
+            return save_a_frame(bpy, frame_start=frame_start, **rest)
+
+        _, told = self.run_driver(pretend_blender(render), self.ask(1), self.ask(2))
+        self.assertEqual(told[1], {"event": "failed", "frame": 1, "message": "Error: out of memory"})
+        self.assertEqual(told[2]["event"], "wrote")
+
+    def test_a_frame_without_a_file_is_not_finished(self):
+        _, told = self.run_driver(pretend_blender(lambda bpy, **frames: {"FINISHED"}), self.ask(1))
+        self.assertEqual(told[1]["event"], "failed")
+
+    def test_a_cancelled_frame_is_not_finished_even_with_a_file(self):
+        def render(bpy, **frames):
+            save_a_frame(bpy, **frames)
+            return {"CANCELLED"}
+
+        _, told = self.run_driver(pretend_blender(render), self.ask(1))
+        self.assertEqual(told[1]["event"], "failed")
+
+    def test_refuses_a_movie_file(self):
+        code, told = self.run_driver(pretend_blender(save_a_frame, movie=True), self.ask(1))
+        self.assertEqual((code, len(told), told[0]["event"]), (1, 1, "failed"))
+
+    def test_reports_progress_at_most_twice_a_second(self):
+        times = iter([0.0, 1.0, 1.1, 1.6, 2.0])
+
+        def render(bpy, **frames):
+            for text in ("Sample 10/128", "Sample 11/128", "Rendering 20 / 128 samples"):
+                bpy.app.handlers.render_stats[0](text)
+            return save_a_frame(bpy, **frames)
+
+        _, told = self.run_driver(pretend_blender(render), self.ask(5), clock=lambda: next(times))
+        self.assertEqual([event["sample"] for event in told if event["event"] == "progress"], [10, 20])
+
+    def test_finishes_quietly_when_bullpen_is_gone(self):
+        class Gone(io.StringIO):
+            def write(self, text):
+                raise BrokenPipeError
+
+        channel = Channel(io.StringIO(json.dumps(self.ask(1)) + "\n"), Gone())
+        self.assertEqual(Driver(pretend_blender(save_a_frame), channel, lambda: 0.0).run(), 0)
+        self.assertTrue(os.path.exists(os.path.join(self.folder.name, "1", "shot_0001.png")))
+
+
+if __name__ == "__main__":
+    unittest.main()
