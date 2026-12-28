@@ -29,6 +29,8 @@ The Makefile finds Xcode by itself. Don't run `xcode-select`.
 - Only the scheduler decides that a job may start.
 - A finished frame is never lost or overwritten without being asked.
 - No project, film, person or machine names in code, tests, docs or images.
+- Write for someone who sees the project for the first time. Comments, tests, docs and commit messages say what is true and why, not what an earlier version did or how a problem was found. Name a test after the behavior it protects.
+- Keep examples generic. Be specific only where a reader needs it, such as a version that has a known issue.
 - A feature is complete or it isn't there. No stubs behind visible controls.
 - New behavior comes with a test that fails without it.
 - Record a choice that is hard to reverse in `docs/decisions/`.

@@ -29,29 +29,30 @@ extension WaitReason {
     /// One plain sentence. `name` turns a job number into what the reader calls it.
     public func sentence(name: (JobID) -> String = { "job \($0)" }) -> String {
         switch self {
-        case .onHold: "On hold until someone starts it"
-        case .mac(.battery(let percent)): "Waits for power, the battery is at \(percent)%"
-        case .mac(.someoneIsUsingIt): "Waits until nobody is using the Mac"
-        case .mac(.restingAfterChipReset): "Rests after a graphics chip reset"
+        case .onHold: "On hold until you start it"
+        case .mac(.battery(let percent)): "Waiting for power. The battery is at \(percent)%"
+        case .mac(.someoneIsUsingIt): "Waiting until the Mac is idle"
+        case .mac(.recoveringFromGPUReset): "Waiting after a GPU reset"
         case .mac(.queuePaused): "The queue is paused"
-        case .setHours: "Waits for its set hours"
-        case .jobs(let ids): "Waits for \(ids.map(name).formatted(.list(type: .and).locale(Self.english)))"
+        case .setHours: "Waiting for its set hours"
+        case .jobs(let ids):
+            "Waiting for \(ids.map(name).formatted(.list(type: .and).locale(Self.english)))"
         case .disk(let free, let lowest):
-            "Its disk has \(Self.disk(free)) free, and the lowest limit is \(Self.disk(lowest))"
+            "Waiting for disk space. \(Self.disk(free)) is free, \(Self.disk(lowest)) is kept free"
         case .tooBig(let needs, let most):
-            "Needs \(Self.memory(needs)) of memory. This Mac can give \(Self.memory(most)) with the current limit"
-        case .turn(let id): "Waits its turn after \(name(id))"
-        case .outsideRender: "Waits for a render started outside Bullpen"
+            "Needs \(Self.memory(needs)) of memory. The current limit allows \(Self.memory(most))"
+        case .turn(let id): "Queued behind \(name(id))"
+        case .outsideRender: "Waiting for a render started outside Bullpen"
         case .memory(let needs, let available):
-            "Needs \(Self.memory(needs)) of memory, \(Self.memory(max(0, available))) is available"
+            "Waiting for memory. Needs \(Self.memory(needs)), \(Self.memory(max(0, available))) is available"
         case .lowMemory(let free, let keep):
-            "The Mac has \(Self.memory(max(0, free))) of memory free, and \(Self.memory(keep)) is kept for you"
-        case .mustRunAlone(let id): "Runs alone the first time, after \(name(id))"
-        case .beingMeasured(let id): "Waits while the memory use of \(name(id)) is measured"
-        case .roomKeptFor(let id): "Waits so \(name(id)) gets enough room"
-        case .nextBreak(let id): "Goes in at the next break of \(name(id))"
-        case .closing(let id): "Waits for \(name(id)) to close and free its memory"
-        case .onBreak(let id): "On a break for \(name(id))"
+            "Waiting for memory. \(Self.memory(max(0, free))) is free, \(Self.memory(keep)) is kept free"
+        case .mustRunAlone(let id): "Runs alone the first time. Waiting for \(name(id))"
+        case .beingMeasured(let id): "Waiting while the memory use of \(name(id)) is measured"
+        case .roomKeptFor(let id): "Waiting so \(name(id)) can start first"
+        case .nextBreak(let id): "Runs after the current frame of \(name(id))"
+        case .closing(let id): "Waiting for \(name(id)) to close and free its memory"
+        case .onBreak(let id): "Paused for \(name(id))"
         }
     }
 

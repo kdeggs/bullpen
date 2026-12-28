@@ -52,7 +52,7 @@ struct StartTests {
         #expect(decision.start == [JobID(2)])
     }
 
-    @Test("Renders started outside Bullpen hold the graphics chip")
+    @Test("Renders started outside Bullpen count toward the GPU limit")
     func outside() {
         let decision = decide([job(1)], outside: 1)
         #expect(decision.start.isEmpty && decision.breaks.isEmpty)
@@ -143,14 +143,14 @@ struct PriorityTests {
         #expect(decision.line == [3, 5, 4, 2, 6, 7, 1].map(JobID.init))
     }
 
-    @Test("A quick job goes in between frames of a long one")
+    @Test("A quick job runs between frames of a long one")
     func quickBreak() {
         let decision = decide([job(1, rendering, uses: 4), job(2, .waiting, .automatic, .seconds(60))])
         #expect(decision.breaks == [JobID(1): JobID(2)])
         #expect(decision.waiting[JobID(2)] == .nextBreak(of: JobID(1)))
     }
 
-    @Test("A quick job starts before the paused render, which then carries on")
+    @Test("A quick job starts before the paused render, which then resumes")
     func guestThenHost() {
         let paused = job(1, .onBreak(loaded: true), uses: 4)
         let during = decide([paused, job(2, .waiting, .automatic, .seconds(60))])
@@ -379,7 +379,7 @@ struct WorthwhileBreakTests {
         #expect(decision.waiting[JobID(3)] == .roomKeptFor(JobID(2)))
     }
 
-    @Test("Only the job that goes in says so")
+    @Test("Only the job that runs next says so")
     func honestReasons() {
         let first = decide([
             job(1, rendering, uses: 4), job(2, .waiting, .first, waited: 9), job(3, .waiting, .first),
@@ -398,7 +398,7 @@ struct WorthwhileBreakTests {
         #expect(decision.breaks.isEmpty)
     }
 
-    @Test("A paused program that can't carry on gives its memory back")
+    @Test("A paused program that can't resume gives its memory back")
     func pausedOutsideHours() {
         let decision = decide(
             [job(1, .onBreak(loaded: true), needs: 30, uses: 30, inHours: false), job(2, needs: 20)], free: 18
@@ -443,17 +443,40 @@ struct WorthwhileBreakTests {
 
 @Suite("Words")
 struct WaitReasonTests {
-    @Test("Reasons read as plain sentences")
+    @Test("Every reason names the state first, in the words of docs/voice.md")
     func sentences() {
-        #expect(
-            WaitReason.memory(needs: 18 * gb, available: 15 * gb).sentence()
-                == "Needs 18 GB of memory, 15 GB is available")
-        #expect(
-            WaitReason.turn(after: JobID(12)).sentence { _ in "Opening shot" }
-                == "Waits its turn after Opening shot")
-        #expect(WaitReason.jobs([JobID(3), JobID(4)]).sentence() == "Waits for job 3 and job 4")
-        #expect(
-            WaitReason.disk(free: 9_500_000_000, lowest: 50_000_000_000).sentence()
-                == "Its disk has 9.5 GB free, and the lowest limit is 50 GB")
+        let one = JobID(1)
+        let expected: [(WaitReason, String)] = [
+            (.onHold, "On hold until you start it"),
+            (.mac(.battery(percent: 30)), "Waiting for power. The battery is at 30%"),
+            (.mac(.someoneIsUsingIt), "Waiting until the Mac is idle"),
+            (.mac(.recoveringFromGPUReset(until: .distantFuture)), "Waiting after a GPU reset"),
+            (.mac(.queuePaused), "The queue is paused"),
+            (.setHours, "Waiting for its set hours"),
+            (.jobs([JobID(3), JobID(4)]), "Waiting for job 3 and job 4"),
+            (
+                .disk(free: 9_500_000_000, lowest: 50_000_000_000),
+                "Waiting for disk space. 9.5 GB is free, 50 GB is kept free"
+            ),
+            (
+                .tooBig(needs: 60 * gb, most: 56 * gb),
+                "Needs 60 GB of memory. The current limit allows 56 GB"
+            ),
+            (.turn(after: one), "Queued behind job 1"),
+            (.outsideRender, "Waiting for a render started outside Bullpen"),
+            (
+                .memory(needs: 18 * gb, available: 15 * gb),
+                "Waiting for memory. Needs 18 GB, 15 GB is available"
+            ),
+            (.lowMemory(free: 5 * gb, keep: 8 * gb), "Waiting for memory. 5 GB is free, 8 GB is kept free"),
+            (.mustRunAlone(running: one), "Runs alone the first time. Waiting for job 1"),
+            (.beingMeasured(one), "Waiting while the memory use of job 1 is measured"),
+            (.roomKeptFor(one), "Waiting so job 1 can start first"),
+            (.nextBreak(of: one), "Runs after the current frame of job 1"),
+            (.closing(one), "Waiting for job 1 to close and free its memory"),
+            (.onBreak(for: one), "Paused for job 1"),
+        ]
+        for (reason, sentence) in expected { #expect(reason.sentence() == sentence) }
+        #expect(WaitReason.turn(after: one).sentence { _ in "Opening shot" } == "Queued behind Opening shot")
     }
 }

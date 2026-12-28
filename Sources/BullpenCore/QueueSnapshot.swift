@@ -55,7 +55,7 @@ public struct MacState: Hashable, Sendable {
 public enum MacHold: Hashable, Sendable {
     case battery(percent: Int)
     case someoneIsUsingIt
-    case restingAfterChipReset(until: Date)
+    case recoveringFromGPUReset(until: Date)
     case queuePaused
 }
 

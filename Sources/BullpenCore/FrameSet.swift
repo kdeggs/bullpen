@@ -78,7 +78,7 @@ extension FrameSet {
         case tooManyFrames(limit: Int)
     }
 
-    /// The most frames one job may ask for. High enough for a feature film, low enough to catch a slip.
+    /// The most frames one job may ask for. High enough for a feature, low enough to catch a typo.
     public static let frameLimit = 1_000_000
 
     /// The largest frame number either way, which is also the largest Blender accepts.
