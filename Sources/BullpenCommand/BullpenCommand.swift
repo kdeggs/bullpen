@@ -126,12 +126,24 @@ struct Patience {
     private var tries = 0
     /// For something that a service started, so there was one a while ago.
     private let least: Int
+    /// Whether it waits for as long as the service is installed. macOS starts that one again.
+    private let isEndless: Bool
 
-    init(least: Int = 0) { self.least = least }
+    init(least: Int = 0, isEndless: Bool = false) {
+        self.least = least
+        self.isEndless = isEndless
+    }
+
+    /// How often to try, at one try a second.
+    func most(isInstalled: Bool, wasThere: Bool) -> Int {
+        isEndless && isInstalled ? .max : isInstalled || wasThere ? 60 : least
+    }
 
     mutating func wait(after error: Client.Unreachable, _ style: Style) async throws {
-        let mayComeBack = Service.wasThere.withLock { $0 } || ServiceAgent(home: Service.home).isInstalled
-        guard error == .notRunning, tries < (mayComeBack ? 60 : least) else { throw error }
+        let most = most(
+            isInstalled: ServiceAgent(home: Service.home).isInstalled,
+            wasThere: Service.wasThere.withLock { $0 })
+        guard error == .notRunning, tries < most else { throw error }
         tries += 1
         if tries == 3 {
             Out.aside(

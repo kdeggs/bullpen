@@ -54,8 +54,14 @@ public actor Engine {
         var isTurn: Bool
         /// A whole command was running. Nobody can say any more whether it did all of its work.
         var isUncertain: Bool
+        /// Whoever asked for this turn has heard that its script may start.
+        var isScriptNamed = false
         /// Since when it is gone, for a script whose caller may still say how it ended.
         var goneSince: Date?
+        /// A script that stands still at its checkpoint. It has no place until it goes on.
+        var isStandingStill = false
+        /// The checkpoints that wait to hear whether it may go on.
+        var atCheckpoint: [CheckedContinuation<Bool, Never>] = []
     }
 
     let store: Store
@@ -117,14 +123,19 @@ public actor Engine {
             guard let program = job.findings.program else { continue }
             leftOver[job.id] = LeftOver(
                 program: program, workload: job.request.workload, isTurn: job.request.isTurn,
-                isUncertain: job.state == .rendering && job.isWhole)
+                isUncertain: job.state == .rendering && job.isWhole,
+                isScriptNamed: job.findings.isScriptNamed == true, isStandingStill: job.isStandingStill)
+            if job.isStandingStill { steps.rest(job.id, true) }
             // It was being stopped when the service went away.
             if job.state == .cancelled, !job.request.isTurn { Task { await stopLeftOver(program) } }
         }
         for job in try store.queue() {
             try store.change(job.id) {
                 // The script of a turn isn't the service's own, and goes on without it.
-                if $0.request.isTurn, $0.state == .rendering, $0.findings.program != nil { return }
+                if $0.request.isTurn, $0.state != .stopping, $0.findings.program != nil {
+                    if $0.isStandingStill, $0.state == .rendering { $0.state = .waiting }
+                    return
+                }
                 $0 = $0.afterRestart
                 if $0.state.hasEnded, $0.endedAt == nil { $0.endedAt = clock() }
                 // Its caller was connected to the earlier service, and is gone with it.
@@ -149,7 +160,10 @@ public actor Engine {
         var rereads = 0
         while mustDecideAgain {
             mustDecideAgain = false
+            // What a script holds while it stands still is there for it when it goes on.
+            let standing = ((try? store.queue()) ?? []).filter { $0.isStandingStill && active[$0.id] == nil }
             let programs = Set(active.values.compactMap(\.program.identity))
+                .union(standing.compactMap(\.findings.program))
             let before = Set(leftOver.values.map(\.program)).union(steps.programs)
             let changesBefore = changes
             guard let reading = await mac.read(ours: programs, leftOver: before) else { return }
@@ -182,11 +196,13 @@ public actor Engine {
         outside = reading.outsideGPUJobs
         isOneAtATime = settings.isOneAtATime(reading)
         let decision = decide(
-            jobs.compactMap { facts(for: $0, now: now) }, reading, queued: queued, isOneAtATime: isOneAtATime,
+            jobs.compactMap { facts(for: $0, reading, now: now) }, reading, queued: queued,
+            isOneAtATime: isOneAtATime,
             now: now)
         reasons = decision.waiting
         if reading.outsideGPUJobs.isEmpty,
-            let own = leftOver.keys.filter(hasGPU).min() ?? steps.running.keys.min()
+            let own = leftOver.filter({ !$1.isStandingStill }).keys.filter(hasGPU).min()
+                ?? steps.running.keys.min()
         {
             // A program of ours that outlasted its job, or the service that started it, is nothing from outside.
             for (id, reason) in reasons where reason == .outsideRender { reasons[id] = .turn(after: own) }
@@ -231,7 +247,7 @@ public actor Engine {
             }
         }
         let outside = reading.outsideGPUJobs.count + stray
-        let (real, onRecord) = (facts, leftOver)
+        let (real, onRecord) = (facts, leftOver.filter { !$1.isStandingStill })
         func snapshot(lentTo lent: Set<JobID>) -> QueueSnapshot {
             var facts = real
             for index in facts.indices where isOneAtATime || lent.contains(facts[index].id) {
@@ -251,7 +267,7 @@ public actor Engine {
             return steps.wish(of: id).map { GraphicsWish(job: id, since: $0) }
         }
         let used =
-            outside + leftOver.values.count { $0.workload == .gpu }
+            outside + onRecord.values.count { $0.workload == .gpu }
             + real.count { $0.isRendering && $0.workload == .gpu }
         let (lent, decision) = Scheduler.decide(lendingTo: wishes, free: limits.graphicsJobs - used) { lent in
             let snapshot = snapshot(lentTo: lent)
@@ -270,6 +286,10 @@ public actor Engine {
     private func letGo(_ reading: MacReading, askedAbout before: Set<ProcessIdentity>) {
         let gone = before.subtracting(reading.stillRunning)
         for id in steps.end({ gone.contains($0.program) }) { record(id) }
+        for (id, left) in leftOver where left.goneSince != nil && reading.stillRunning.contains(left.program)
+        {
+            leftOver[id]!.goneSince = nil
+        }
         for (id, left) in leftOver
         where before.contains(left.program) && !reading.stillRunning.contains(left.program) {
             let isFromBefore = left.program.session != ProcessIdentity.thisSession
@@ -281,7 +301,7 @@ public actor Engine {
             do {
                 try store.change(id) {
                     if $0.findings.program == left.program { $0.findings.program = nil }
-                    if left.isTurn, $0.state == .rendering {
+                    if left.isTurn, !$0.state.hasEnded {
                         $0.state = .failed
                         $0.endedAt = clock()
                         $0.reason = "Bullpen restarted while it ran, so nobody knows how it ended"
@@ -293,11 +313,16 @@ public actor Engine {
                         "Bullpen restarted while this was running, and can't tell whether it finished. "
                         + "Resume runs it again from the start"
                 }
-                leftOver[id] = nil
+                forget(id)
             } catch {
                 // Tried again with the next decision.
             }
         }
+    }
+
+    /// Forgets a program from before a restart. A checkpoint that still waits hears that its turn is over.
+    private func forget(_ id: JobID) {
+        for one in leftOver.removeValue(forKey: id)?.atCheckpoint ?? [] { one.resume(returning: false) }
     }
 
     /// Notes how much memory each job holds, and remembers the most once it has rendered a frame.
@@ -316,10 +341,11 @@ public actor Engine {
     }
 
     /// `nil` for a job that can neither run nor start now.
-    private func facts(for job: JobRecord, now: Date) -> JobFacts? {
+    private func facts(for job: JobRecord, _ reading: MacReading, now: Date) -> JobFacts? {
         let running = active[job.id]
         if running == nil {
-            guard job.state == .waiting, leftOver[job.id] == nil, ended[job.id] == nil else { return nil }
+            guard job.state == .waiting, ended[job.id] == nil else { return nil }
+            if let left = leftOver[job.id], !left.isStandingStill || left.goneSince != nil { return nil }
             if let wait = blocked[job.id], wait.until > now { return nil }
         }
         let phase: JobFacts.Phase =
@@ -338,7 +364,9 @@ public actor Engine {
         return JobFacts(
             id: job.id, phase: phase, workload: job.request.workload, placement: job.placement,
             placedAt: job.placedAt, waitingSince: job.addedAt, frontSince: frontSince[job.id],
-            memoryNeed: job.findings.memoryBytes ?? job.request.memoryBytes, memoryUsed: running?.memory ?? 0,
+            memoryNeed: job.findings.memoryBytes ?? job.request.memoryBytes,
+            memoryUsed: running?.memory
+                ?? (job.isStandingStill ? job.findings.program.flatMap { reading.memory[$0] } : nil) ?? 0,
             forecast: forecast(job, isOpen: running != nil), loadingTime: job.findings.loadingSeconds ?? 0,
             canBreak: job.request.allowPauses && !job.isWhole && running?.mustLeave != true
                 && (!job.request.isTurn || job.findings.offersPauses == true),
@@ -397,6 +425,7 @@ public actor Engine {
             wake(id)
             return
         }
+        if leftOver[id]?.isStandingStill == true { return goOn(id, now: now) }
         // On record first. If that isn't possible, it doesn't start, and the next decision tries again.
         let started = try? store.change(id) {
             guard $0.state == .waiting else { return }
@@ -404,7 +433,8 @@ public actor Engine {
             $0.startedAt = $0.startedAt ?? now
             $0.reason = nil
             if $0.request.isTurn {
-                $0.findings.program = turns[id]?.caller
+                // One that was paused by hand has named its script already.
+                $0.findings.program = $0.findings.program ?? turns[id]?.caller
                 $0.findings.caller = turns[id]?.caller
             }
         }
@@ -423,10 +453,52 @@ public actor Engine {
         one.guestOf = host
         one.isTrial = isTrial
         one.folder = job.request.folder ?? job.findings.folder
-        if job.request.isTurn { one.program.identity = turns[id]?.caller }
+        if job.request.isTurn { one.program.identity = started.findings.program }
         active[id] = one
         Task { await drive(started) }
         if isTrial { stopTrial(of: id, began: one.program, after: limits.quickJob) }
+    }
+
+    /// Lets a script go on that has stood still since before a restart.
+    private func goOn(_ id: JobID, now: Date) {
+        let job = try? store.change(id) {
+            guard $0.state == .waiting else { return }
+            $0.state = .rendering
+            $0.reason = nil
+            $0.findings.standsStill = nil
+        }
+        guard let job, job.state == .rendering else { return }
+        store.note(.resumed, "Resumed", for: id, at: now)
+        steps.rest(id, false)
+        leftOver[id]!.isStandingStill = false
+        answerCheckpoints(of: id, true)
+    }
+
+    private func answerCheckpoints(of id: JobID, _ mayGoOn: Bool) {
+        let waiting = leftOver[id]?.atCheckpoint ?? []
+        leftOver[id]?.atCheckpoint = []
+        for one in waiting { one.resume(returning: mayGoOn) }
+    }
+
+    /// Between two frames of a script that got its turn before a restart. It stands still if it did so before, or if
+    /// somebody paused it. Returns whether it may go on.
+    func checkpointFromBefore(_ id: JobID) async throws -> Bool {
+        while leftOver[id]?.isStandingStill == false {
+            guard let job = try store.job(id), !job.state.hasEnded else { return false }
+            guard job.state == .paused else { return true }
+            // On record before anybody else gets its place.
+            if (try? store.change(id) { $0.findings.standsStill = true }) != nil {
+                leftOver[id]!.isStandingStill = true
+                steps.rest(id, true)
+                store.note(.paused, "Paused", for: id, at: clock())
+            } else {
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+        // It may have ended while it asked.
+        guard leftOver[id] != nil else { return false }
+        decideSoon()
+        return await withCheckedContinuation { leftOver[id]!.atCheckpoint.append($0) }
     }
 
     /// A trial frame that takes too long says enough: the job isn't quick.
@@ -488,6 +560,12 @@ public actor Engine {
                 // Its memory is free now, so someone may start.
                 decideSoon()
             } else if active[id]!.mustRender {
+                if job.request.isTurn {
+                    // Right before it hears that it may go on, and not when that is decided. Until then it stands still.
+                    let isWritten = await insist(
+                        id, until: { active[id]!.mustLeave }, change: { $0.findings.standsStill = nil })
+                    guard isWritten else { continue }
+                }
                 let outcome = await performance.run(willRun: willRun) { await self.shouldPause(id) }
                 guard outcome == .paused, !active[id]!.isTrial else { return outcome }
                 let isLoaded = await performance.isLoaded
@@ -497,6 +575,13 @@ public actor Engine {
                     changes += 1
                     active[id]!.program.identity = nil
                     active[id]!.memory = 0
+                }
+                if job.request.isTurn {
+                    // Before anybody else gets its place, so that a restart knows who has it.
+                    let isWritten = await insist(
+                        id, until: { active[id]!.isOver || active[id]!.isLeaving },
+                        change: { $0.findings.standsStill = true })
+                    guard isWritten, !active[id]!.isOver else { continue }
                 }
                 let isForJob = active[id]!.breakFor != nil
                 let other = active[id]!.breakFor.flatMap { try? store.job($0) }?.request.name
@@ -513,6 +598,18 @@ public actor Engine {
             }
         }
         return .paused
+    }
+
+    /// Writes down what a restart must not miss, and tries again for as long as the queue file refuses. Returns whether
+    /// it is written.
+    private func insist(
+        _ id: JobID, until isPointless: () -> Bool, change: (inout JobRecord) -> Void
+    ) async -> Bool {
+        while !isPointless() {
+            if (try? store.change(id, change)) != nil { return true }
+            try? await Task.sleep(for: .seconds(1))
+        }
+        return false
     }
 
     private func wake(_ id: JobID) { asleep.removeValue(forKey: id)?.resume() }
@@ -611,7 +708,13 @@ public actor Engine {
 
     /// The record may say more than the outcome, because people changed their minds while the program was closing.
     private static func end(_ job: inout JobRecord, with outcome: JobRun.Outcome, at now: Date) {
+        // A script that is paused at its checkpoint is still there.
+        if outcome == .paused, job.isStandingStill {
+            if job.state == .rendering { job.state = .waiting }
+            return
+        }
         job.findings.program = nil
+        job.findings.standsStill = nil
         guard !job.state.hasEnded else { return }
         if job.state == .stopping, outcome != .finished {
             job.state = .cancelled
@@ -700,6 +803,10 @@ public actor Engine {
 
     /// Whether an earlier service handed this turn out, and its script may still run.
     func isTurnFromBefore(_ id: JobID) -> Bool { leftOver[id]?.isTurn == true }
+    /// Whether that script renders, or may do so at any moment.
+    private func isRunningFromBefore(_ id: JobID) -> Bool {
+        leftOver[id].map { $0.isTurn && !$0.isStandingStill } ?? false
+    }
 
     /// Puts a script's turn in line. The caller waits for `itsTurn`, and calls `endTurn` once the script has ended.
     ///
@@ -707,6 +814,16 @@ public actor Engine {
     public func turn(
         _ request: JobRecord.Request, placement: Placement = .automatic, caller: ProcessIdentity?
     ) async throws -> (JobID, TurnRun) {
+        // Who asks again never heard that an earlier service let it start, so no script runs in that turn.
+        for (id, left) in leftOver where left.isTurn && !left.isScriptNamed && left.program == caller {
+            try store.change(id) {
+                $0.findings.program = nil
+                guard !$0.state.hasEnded else { return }
+                $0.state = .cancelled
+                $0.endedAt = clock()
+            }
+            forget(id)
+        }
         let job = try store.add(request, placement: placement, at: clock())
         try store.change(job.id) { $0.findings.isPlacedByOwner = request.sender.isPerson }
         let turn = TurnRun()
@@ -720,7 +837,7 @@ public actor Engine {
         guard let turn = turns[id] else {
             // Handed out by an earlier service.
             if leftOver[id]?.isTurn == true {
-                leftOver[id] = nil
+                forget(id)
                 ended[id] = outcome
                 await decide()
             }
@@ -741,15 +858,10 @@ public actor Engine {
 
     /// Pauses a job after the frame it is on.
     public func pause(_ id: JobID) async throws {
-        if let running = active[id], running.mustRender, let job = try store.job(id), let why = job.whyNoPause
+        if active[id]?.mustRender == true || isRunningFromBefore(id), let job = try store.job(id),
+            let why = job.whyNoPause
         {
             throw Refusal(description: "\(job.request.name) can't pause, because \(why). It can be cancelled")
-        }
-        if leftOver[id]?.isTurn == true, let job = try store.job(id) {
-            throw Refusal(
-                description:
-                    "\(job.request.name) can't pause, because Bullpen restarted while it ran. It can be cancelled"
-            )
         }
         try store.change(id) { if !$0.state.hasEnded { $0.state = .paused } }
         active[id]?.mustLeave = true
@@ -764,7 +876,7 @@ public actor Engine {
         let failed = try store.frames(of: id).filter { $0.state == .failed }.map(\.frame)
         try store.forget(failed, of: id)
         // Between frames it can go straight on. If its program is closing already, it gets back in line.
-        let goesOn = active[id].map { !$0.isLeaving } ?? false
+        let goesOn = active[id].map { !$0.isLeaving } ?? isRunningFromBefore(id)
         let job = try store.change(id) {
             if replacing { $0.request.replaces = true }
             if $0.placement == .byHand(.hold) { $0.placement = .automatic }
@@ -789,6 +901,12 @@ public actor Engine {
         // The ones that run count until they are gone.
         steps.answerWaiting(of: id, .cancelled)
         store.note(.cancelled, "Cancelled", for: id, at: now)
+        // It still has to end, and may use the Mac until then.
+        if leftOver[id]?.isStandingStill == true {
+            steps.rest(id, false)
+            leftOver[id]!.isStandingStill = false
+            answerCheckpoints(of: id, false)
+        }
         active[id]?.mustLeave = true
         if let turn = turns[id] {
             // Before its task closes it, so that the task waits until the script has stopped.
@@ -872,6 +990,9 @@ public actor Engine {
             default: return (.pausedForJob, sentence(job.id))
             }
         }
+        if isRunningFromBefore(job.id), !job.state.hasEnded {
+            return (.rendering, job.state == .paused ? "Pausing after this frame" : nil)
+        }
         switch job.state {
         case .finished: return (.finished, nil)
         case .failed: return (.failed, job.reason)
@@ -881,8 +1002,7 @@ public actor Engine {
         case .waiting, .rendering, .stopping: break
         }
         if let wait = blocked[job.id] { return (.paused, wait.reason) }
-        if let left = leftOver[job.id] {
-            if left.isTurn { return (.rendering, nil) }
+        if let left = leftOver[job.id], !left.isTurn {
             return (
                 .waiting,
                 left.isUncertain
@@ -959,15 +1079,16 @@ public actor Engine {
             return .init(name: job.request.name, job: id)
         }
         let before = leftOver.keys.sorted().compactMap { id -> MacReport.Render? in
-            guard leftOver[id]!.workload == .gpu || steps.running[id] != nil, let job = try? store.job(id)
+            guard !leftOver[id]!.isStandingStill,
+                leftOver[id]!.workload == .gpu || steps.running[id] != nil, let job = try? store.job(id)
             else { return nil }
             return .init(name: job.request.name, job: id)
         }
         // A step can outlast the job around it.
         let steps = steps.running.keys.sorted().compactMap { id -> MacReport.Render? in
-            guard active[id]?.mustRender != true, leftOver[id] == nil, let job = try? store.job(id) else {
-                return nil
-            }
+            guard active[id]?.mustRender != true, leftOver[id]?.isStandingStill != false,
+                !self.steps.resting.contains(id), let job = try? store.job(id)
+            else { return nil }
             return .init(name: job.request.name, job: id)
         }
         return (
@@ -995,7 +1116,7 @@ public actor Engine {
         }
         if !job.state.hasEnded { report.timeLeft = timeLeft(job, known) }
         if job.placement != .automatic { report.placement = job.placement }
-        let isStanding = job.state == .paused && active[job.id] == nil
+        let isStanding = job.state == .paused && active[job.id] == nil && !isRunningFromBefore(job.id)
         if isStanding || job.state == .needsApproval || state == .held || needsSomeone(job.id) {
             report.needsAnswer = true
         }
@@ -1063,9 +1184,17 @@ public actor Engine {
 
     /// Whose job goes on with the script of a turn, and which program to look for after a restart.
     public func scriptStarted(_ id: JobID, _ script: ProcessIdentity) throws {
-        guard turns[id] != nil else { return }
-        try store.change(id) { $0.findings.program = script }
+        guard turns[id] != nil || isTurnFromBefore(id) else { return }
+        // `bullpen turn` says it again and again, and the queue file is only written for something new.
+        if let left = leftOver[id], left.isScriptNamed, left.program == script { return }
+        try store.change(id) {
+            $0.findings.program = script
+            $0.findings.isScriptNamed = true
+        }
         active[id]?.program.identity = script
+        leftOver[id]?.program = script
+        leftOver[id]?.isScriptNamed = true
+        leftOver[id]?.goneSince = nil
     }
 
     /// Whether a job in this place would overtake one that `isOthers` picks out.
