@@ -12,8 +12,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Cheap and always runs. It also decides whether the Mac job is needed.
+  # Cheap and always runs. It looks for secrets and home folder paths, and decides whether the Mac job is needed.
+  # Private names are only checked by `make check` on a contributor's own Mac, because that list isn't published.
   text:
+    name: secrets and scope
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -36,6 +38,7 @@ jobs:
           fi
 
   mac:
+    name: build and test
     needs: text
     if: needs.text.outputs.code == 'true'
     runs-on: xcode-27
