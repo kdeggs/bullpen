@@ -29,7 +29,7 @@ public struct JobReport: Codable, Hashable, Sendable {
     public var framesDone: Int?
     public var framesTotal: Int?
     public var timeLeft: TimeLeft?
-    public var sentBy: String
+    public var submittedBy: String
     public var addedAt: Date
     public var startedAt: Date?
     public var endedAt: Date?
@@ -50,7 +50,7 @@ public struct JobReport: Codable, Hashable, Sendable {
 
     public init(
         job: JobID, name: String, state: State, reason: String? = nil, framesDone: Int? = nil,
-        framesTotal: Int? = nil, timeLeft: TimeLeft? = nil, sentBy: String, addedAt: Date,
+        framesTotal: Int? = nil, timeLeft: TimeLeft? = nil, submittedBy: String, addedAt: Date,
         startedAt: Date? = nil,
         endedAt: Date? = nil, command: [String], folder: String? = nil, log: String? = nil,
         note: String? = nil
@@ -62,7 +62,7 @@ public struct JobReport: Codable, Hashable, Sendable {
         self.framesDone = framesDone
         self.framesTotal = framesTotal
         self.timeLeft = timeLeft
-        self.sentBy = sentBy
+        self.submittedBy = submittedBy
         self.addedAt = addedAt
         self.startedAt = startedAt
         self.endedAt = endedAt

@@ -14,7 +14,8 @@ struct WireTests {
 
     private func job(_ state: JobReport.State, ended: Bool = false) -> JobReport {
         JobReport(
-            job: JobID(1), name: "a", state: state, sentBy: "b", addedAt: added, endedAt: ended ? added : nil,
+            job: JobID(1), name: "a", state: state, submittedBy: "b", addedAt: added,
+            endedAt: ended ? added : nil,
             command: ["c"])
     }
 
@@ -31,14 +32,14 @@ struct WireTests {
         var job = JobReport(
             job: JobID(12), name: "Opening shot", state: .rendering, framesDone: 96, framesTotal: 240,
             timeLeft: TimeLeft(leastSeconds: 9900, mostSeconds: 10800, basedOn: .recentFrames),
-            sentBy: "Claude Code",
+            submittedBy: "Claude Code",
             addedAt: Date(timeIntervalSince1970: 1_800_000_000),
             command: ["blender", "-b", "opening.blend", "-a"],
             folder: "/tmp/opening")
         let expected =
             #"{"added_at":"2027-01-15T08:00:00Z","command":["blender","-b","opening.blend","-a"],"#
             + #""folder":"/tmp/opening","frames_done":96,"frames_total":240,"job":12,"name":"Opening shot","#
-            + #""sent_by":"Claude Code","state":"rendering","#
+            + #""state":"rendering","submitted_by":"Claude Code","#
             + #""time_left":{"based_on":"recent_frames","least_seconds":9900,"most_seconds":10800}}"#
         #expect(text(try Wire.encode(job)) == expected)
         #expect(try Wire.decoder.decode(JobReport.self, from: Data(expected.utf8)) == job)
@@ -61,16 +62,17 @@ struct WireTests {
     func status() throws {
         let line = try Wire.line(asking: StatusAsk(), id: 1)
         #expect(text(line) == #"{"ask":"status","id":1,"v":"1.0","with":{}}"#)
-        let one =
-            #"{"added_at":"2027-01-15T08:00:00Z","command":["c"],"job":1,"name":"a","sent_by":"b","state":"#
-        let ended = one.replacing(#""job""#, with: #""ended_at":"2027-01-15T08:00:00Z","job""#)
+        func one(_ state: String, ended: String = "") -> String {
+            #"{"added_at":"2027-01-15T08:00:00Z","command":["c"],\#(ended)"job":1,"name":"a","#
+                + #""state":"\#(state)","submitted_by":"b"}"#
+        }
+        let failed = one("failed", ended: #""ended_at":"2027-01-15T08:00:00Z","#)
         let answer = StatusAsk.Answer(
             rendering: [job(.rendering)], line: [job(.held)], ended: [job(.failed, ended: true)])
         #expect(
             text(try Wire.line(answering: 1, with: answer))
-                == #"{"answer":{"ended":["# + ended + #""failed"}],"line":["# + one
-                + #""held"}],"rendering":["#
-                + one + #""rendering"}]},"id":1,"v":"1.0"}"#)
+                == #"{"answer":{"ended":[\#(failed)],"line":[\#(one("held"))],"#
+                + #""rendering":[\#(one("rendering"))]},"id":1,"v":"1.0"}"#)
     }
 
     @Test("Add, with every field")
@@ -171,7 +173,8 @@ struct WireTests {
     func unknownWords() throws {
         let start = #"{"v":"1.4","id":1,"answer":{"rendering":[],"ended":[],"line":[{"job":1,"name":"a","#
         let line = Data(
-            (start + #""state":"verifying","sent_by":"b","added_at":"2027-01-15T08:00:00Z","command":[],"#
+            (start
+                + #""state":"verifying","submitted_by":"b","added_at":"2027-01-15T08:00:00Z","command":[],"#
                 + #""time_left":{"least_seconds":1,"most_seconds":2,"based_on":"stars"}}]}}"#).utf8)
         let answer = try Wire.answer(to: StatusAsk.self, from: line)
         #expect(answer.line.first?.state.rawValue == "verifying")
@@ -268,10 +271,10 @@ struct WireTests {
 
     @Test("A new session of the same agent in the same project owns its jobs")
     func ownership() {
-        let before = Sender(name: "Claude Code", project: "/films/one", session: "a")
-        #expect(before.owns(Sender(name: "Claude Code", project: "/films/one", session: "b")))
-        #expect(!before.owns(Sender(name: "Codex", project: "/films/one")))
-        #expect(!before.owns(Sender(name: "Claude Code", project: "/films/two")))
+        let before = Sender(name: "Claude Code", project: "/projects/one", session: "a")
+        #expect(before.owns(Sender(name: "Claude Code", project: "/projects/one", session: "b")))
+        #expect(!before.owns(Sender(name: "Codex", project: "/projects/one")))
+        #expect(!before.owns(Sender(name: "Claude Code", project: "/projects/two")))
         // Two scripts that say nothing about themselves are not the same sender.
         #expect(!Sender(name: "Script").owns(Sender(name: "Script")))
         #expect(Sender(name: "Script", session: "a").owns(Sender(name: "Script", session: "a")))

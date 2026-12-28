@@ -27,7 +27,7 @@ public struct ShowAsk: Ask {
     public init(job: JobID) { self.job = job }
 }
 
-/// Who sends a job. The same agent in the same project counts as the same sender.
+/// Who submits a job. The same agent in the same project counts as the same sender.
 ///
 /// This prevents mistakes between agents of one person. It isn't a security barrier.
 public struct Sender: Codable, Hashable, Sendable {
