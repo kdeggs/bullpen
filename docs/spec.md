@@ -215,13 +215,14 @@ Agents can't post issues themselves unless the owner turns that on, because issu
 
 ### Updates
 
-- Bullpen can look for a new version on GitHub once a day. The first run asks whether it may, and Settings can change that. Looking by hand always works.
+- Bullpen can look for a new version on GitHub once a day, if the owner said yes to that at the first run or in Settings. Until then it looks only when somebody asks it to.
 - A new version shows in Settings, in the menu bar item and with `bullpen update`, along with what changed.
-- Nothing is installed until the owner says so. An agent can look for a new version, and needs the owner's approval to install it.
+- Nothing is installed until the owner says so, in the app or with `bullpen update`. When an agent asks, the owner approves in the app or its notification.
 - The app, the command and the service are updated together.
-- **An update waits for a safe moment.** No new job starts, frames that are rendering finish, and a command that runs as one piece runs to its end. Scripts started with `bullpen turn` keep running. Bullpen says what it waits for, and the update can be called off until it begins. Afterwards the queue goes on by itself.
+- **An update waits for a safe moment.** No new job starts. A render pauses after the frame it is on, and a command that runs as one piece runs to its end. Scripts started with `bullpen turn` keep running, and their checkpoints work with the new version. Bullpen says what it waits for, and the update can be cancelled until it begins. Afterwards the queue resumes by itself.
 - Only a release that is signed by Bullpen's developer and checked by Apple is installed.
-- If the new version doesn't start, the one before comes back, with the queue as it was.
+- If the new version doesn't answer within a minute, Bullpen goes back to the previous one and keeps the queue.
+- If this account can't change the folder Bullpen is in, Bullpen says so and installs nothing.
 - A copy that was built from source isn't replaced. Bullpen shows that there is a new version and how to build it.
 
 ## How it works
@@ -296,7 +297,7 @@ A crash at any point leaves either a finished frame or none. After a restart, Bu
 | The Mac restarts | Jobs resume after the owner logs in |
 | A drive is unplugged or full | The job pauses and resumes when the drive is back or has room |
 | The scene changes | The job goes on, and Bullpen lists which frames came from which version |
-| A new version doesn't start | The one before comes back, with the queue as it was |
+| A new version doesn't start | Goes back to the previous version and keeps the queue |
 
 ### How time left is worked out
 
@@ -315,13 +316,13 @@ A crash at any point leaves either a finished frame or none. After a restart, Bu
 | Frames being rendered, and replaced frames | A hidden `.bullpen` folder in the output folder |
 | Job settings kept with a project | `bullpen.json`, only if someone makes one |
 | Feedback drafts | `~/Library/Application Support/Bullpen/feedback` |
-| The version before an update, and a copy of its queue | With the queue, until the new version has started |
+| The previous version, and a copy of the queue | With the queue, until the new version has started |
 
 A job saves its command, its folder, `PATH` and the variables its sender names. It never saves the sender's whole environment, which often holds passwords and keys.
 
 ## The command line
 
-The `bullpen` command is an equal way in, for people, scripts and AI agents. It does everything the app does, except approve skipping the wait or changing someone else's job, works with the app closed, and shows up in the app's queue and history.
+The `bullpen` command is an equal way in, for people, scripts and AI agents. It does everything the app does, except approve what an agent asks for: skipping the wait, changing someone else's job or installing an update, works with the app closed, and shows up in the app's queue and history.
 
 | Command | What it does |
 | --- | --- |
@@ -404,7 +405,7 @@ Leaving `bullpen run` while the job goes on returns 5, or 130 after Ctrl-C, so t
 **Privacy**
 
 - Bullpen sends nothing about the owner, this Mac or its jobs anywhere, except feedback the owner posts or lets agents post. It has no account, no usage tracking and no crash reporting service.
-- Looking for a new version asks GitHub for the list of releases, the way opening that page would. With the daily look turned off, Bullpen asks only when the owner does.
+- Looking for a new version and downloading it are requests to GitHub. GitHub sees this Mac's internet address, as it does when someone opens the releases page. Bullpen adds nothing about the owner or the jobs.
 - The service can be reached only by the owner's own user account on this Mac, not over the network.
 - Feedback drafts leave out file paths, project names and commands. The owner reads each draft before it goes to GitHub, unless they let agents post themselves.
 
@@ -494,11 +495,11 @@ Each line is done when its test passes. The step is the one in the build order t
 | A1 | A new agent session can pick up a job | Claude Code and Codex each finish a half-done job from the command alone | 1 |
 | A2 | Agents aren't forced | With a task Bullpen can't do, the agent finishes it another way and saves a feedback draft | 1 |
 | A3 | The switch leaves no trace | Turning it off restores the folder exactly, and a guide the owner edited isn't removed without asking | 3 |
-| R1 | An update costs no frame | Updating during a Blender render, a script with a turn and a command in one piece loses no finished frame, and each of them ends as it would have | 2 |
-| R2 | A failed update undoes itself | A new version that doesn't start leaves the one before running with the same queue, even if it changed the queue file | 2 |
+| R1 | An update costs no frame | Changing between two builds during a Blender render, a script with checkpoints and a command in one piece loses no finished frame. Bullpen says what it waits for, cancelling changes nothing, and the queue resumes by itself | 2 |
+| R2 | A failed update undoes itself | A new version that crashes, never answers or has changed the queue file each leave the previous one running with the same queue | 2 |
 | R3 | Only a genuine release is installed | A changed, an older and a differently signed download are each refused, and the installed version keeps running | 5 |
-| R4 | Updating is the owner's choice | With the daily look turned off nothing is asked of GitHub, and nothing is installed without the owner's yes | 5 |
-| R5 | A release can update itself | An installed release updates from GitHub to the next one, in the app and with the command | 6 |
+| R4 | Updating is the owner's choice | GitHub is asked at most once a day, and never by itself before the owner said yes. An agent's request waits for approval, and a copy built from source is left as it is | 5 |
+| R5 | A release can update itself | While a job renders, an installed release updates from GitHub to the next one, in the app and with the command. All parts report the same version, and a release that Apple hasn't checked is refused | 6 |
 | U1 | Everyone can use the app | Every screen works with VoiceOver and the keyboard alone, in both looks | 6 |
 | U2 | Bullpen stays out of the way | Every speed limit above is met during a real render | 6 |
 
@@ -515,7 +516,7 @@ All six steps are part of version 1. The core comes first, so the extras can't h
 
 ## What finished means
 
-- Every version 1 feature works in the app and from the command line, on a Mac with no earlier setup. The one exception is the owner's approval to skip the wait or change someone else's job, which is given only in the app or its notification.
+- Every version 1 feature works in the app and from the command line, on a Mac with no earlier setup. The one exception is the owner's approval of what an agent asks for, to skip the wait, change someone else's job or install an update, which is given only in the app or its notification.
 - The app and the command line use the same documented background service, with no private shortcuts.
 - Quitting the app, a crashed render, a restart and a full disk have each been tested, with no finished frame lost.
 - Every number on screen has been checked against its source.
