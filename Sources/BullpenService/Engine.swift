@@ -581,18 +581,28 @@ public actor Engine {
         return try store.job(job.id) ?? job
     }
 
-    /// An agent may put its job behind another one of its own. Once that one has left the line, the place behind it is
-    /// the top of the line, and that may belong to somebody who has waited longer.
+    /// An agent may put its job behind another one of its own, and never past somebody else's. The line changes, so this
+    /// is looked at with every decision.
     private func giveUpPlaces(_ jobs: [JobRecord]) {
-        let waiting = jobs.filter { active[$0.id] == nil && $0.state == .waiting }
-        for job in waiting {
-            guard case .byHand(.after(let target)) = job.placement, job.findings.isPlacedByOwner != true,
-                !waiting.contains(where: { $0.id == target }),
-                waiting.contains(where: {
-                    $0.addedAt < job.addedAt && !job.request.sender.owns($0.request.sender)
-                })
-            else { continue }
-            _ = try? store.change(job.id) { $0.placement = .automatic }
+        func isWaiting(_ job: JobRecord) -> Bool { active[job.id] == nil && job.state == .waiting }
+        for job in jobs where isWaiting(job) && job.findings.isPlacedByOwner != true {
+            guard case .byHand(.after(let target)) = job.placement else { continue }
+            let others = jobs.filter { isWaiting($0) && !job.request.sender.owns($0.request.sender) }
+            let front = jobs.first { $0.id == target }
+            let passes: Bool
+            if let front, front.startedAt == nil, active[target] == nil {
+                // It comes first in any case. While it can't start, the job behind it waits as well.
+                guard isWaiting(front), front.placement != .byHand(.hold),
+                    let place = line.firstIndex(of: target)
+                else { continue }
+                passes = others.contains { other in
+                    other.addedAt < job.addedAt && line.firstIndex(of: other.id).map { $0 > place } ?? false
+                }
+            } else {
+                // The place behind a job that has started or ended is the top of the line.
+                passes = !others.isEmpty
+            }
+            if passes { _ = try? store.change(job.id) { $0.placement = .automatic } }
         }
     }
 

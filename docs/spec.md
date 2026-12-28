@@ -258,7 +258,7 @@ One part of the service decides every start, one job at a time. Two senders can'
 4. Automatic, by how long they have waited.
 5. Background, only when nothing else can use the Mac.
 
-A job further back may start early if it fits and the one ahead doesn't. After the job at the front has waited 30 minutes for room, nothing behind it may take the room it needs, except quick jobs within their share. Run first and next in line get their room kept at once. A job placed right behind another never starts before it.
+A job further back may start early if it fits and the one ahead doesn't. After the job at the front has waited 30 minutes for room, nothing behind it may take the room it needs, except quick jobs within their share. Run first and next in line get their room kept at once. A job placed right behind another never starts before it. An agent can use that among its own jobs, and gives the place up when it would pass somebody else's.
 
 **Breaks for quick jobs**
 

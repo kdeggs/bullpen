@@ -184,6 +184,39 @@ struct DeskTests {
         try await close()
     }
 
+    @Test(
+        "A job behind another one waits for it, also while that one is paused, and doesn't pass others when it moves"
+    )
+    func behindOneThatMoves() async throws {
+        let client = try client()
+        _ = try await client.ask(add("rendering"))
+        let held = try await client.ask(add("held", from: codex) { $0.placement = .byHand(.hold) }).job
+        let mine = try await client.ask(add("mine")).job
+        let behind = try await client.ask(add("behind", from: codex) { $0.placement = .byHand(.after(held)) })
+            .job
+        await engine.decide()
+        #expect(
+            try store.job(behind)?.placement == .byHand(.after(held)),
+            "it never starts before the one in front")
+        // It goes back to where its age puts it, and that is ahead of mine. The one behind it is younger.
+        _ = try await client.ask(ControlAsk(job: held, action: .resume, sender: codex))
+        await engine.decide()
+        #expect(try await client.ask(StatusAsk()).line.map(\.job) == [held, mine, behind])
+
+        let front = try await client.ask(add("front", from: codex)).job
+        let last = try await client.ask(add("last", from: codex) { $0.placement = .byHand(.after(front)) })
+            .job
+        _ = try await client.ask(ControlAsk(job: front, action: .pause, sender: codex))
+        await engine.decide()
+        #expect(try store.job(last)?.placement == .byHand(.after(front)))
+        // The owner's choice counts, however late it came.
+        let next = try await client.ask(add("next", from: person) { $0.placement = .byHand(.next) }).job
+        _ = try await client.ask(ControlAsk(job: front, action: .cancel, sender: codex))
+        #expect(try await client.ask(StatusAsk()).line.first?.job == next)
+        #expect(try store.job(last)?.placement == .automatic)
+        try await close()
+    }
+
     @Test("What can't work is refused right away, with what to change")
     func refusals() async throws {
         let client = try client()
@@ -300,6 +333,12 @@ struct DeskTests {
         for number in 0..<400 {
             store.note(.frame, "\(number) " + String(repeating: "x", count: 900), for: job, at: Date())
         }
+        func twentyAnswers() async throws -> Duration {
+            let began = ContinuousClock.now
+            for _ in 0..<20 { _ = try await good.ask(StatusAsk()) }
+            return ContinuousClock.now - began
+        }
+        let calm = try await twentyAnswers()
         var files: [Int32] = []
         defer { for file in files { Darwin.close(file) } }
         for _ in 0..<6 {
@@ -311,9 +350,8 @@ struct DeskTests {
             for _ in 0..<300 { _ = line.withUnsafeBytes { write(file, $0.baseAddress, $0.count) } }
         }
         try await settle()
-        let began = ContinuousClock.now
-        for _ in 0..<20 { _ = try await good.ask(StatusAsk()) }
-        #expect(ContinuousClock.now - began < .seconds(3))
+        // How long that takes depends on the Mac and on what else it is doing, so it is compared with a calm moment.
+        #expect(try await twentyAnswers() < calm * 5 + .seconds(1))
         try await close()
     }
 
