@@ -25,7 +25,7 @@ if [ -s .private-names ]; then
     scan "a private name" -iwF -f .private-names
     clean="No secrets, home folder paths or private names found."
 else
-    clean="No secrets or home folder paths found. Private names weren't checked, because there is no .private-names file."
+    clean="No secrets or home folder paths found. Private names weren't checked, because .private-names is missing or empty."
 fi
 
 [ "$status" -eq 0 ] && echo "$clean"
