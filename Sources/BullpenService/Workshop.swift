@@ -1,0 +1,55 @@
+import BullpenPrograms
+import BullpenProtocol
+import Foundation
+
+/// Gets jobs ready to run: which program, with which files around it.
+public struct Workshop: Sendable {
+    private let home: BullpenHome
+    private let store: Store
+    private let driver: String
+    /// What every program gets from the service's own surroundings. None of it is saved with a job.
+    private let surroundings: [String: String]
+
+    public init(home: BullpenHome, store: Store, environment: [String: String]) throws {
+        self.home = home
+        self.store = store
+        surroundings = environment.filter {
+            ["HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL"].contains($0.key)
+        }
+        let programs = home.folder.appending(path: "programs")
+        for folder in [home.logs, programs] {
+            try FileManager.default.createDirectory(
+                at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        }
+        // Written every time, so it always fits this version.
+        let file = programs.appending(path: "blender-driver.py")
+        try Data(PackageResources.driver_py).write(to: file, options: .atomic)
+        driver = file.path(percentEncoded: false)
+    }
+
+    public func log(of job: JobRecord) -> String {
+        home.logs.appending(path: "job-\(job.id).log").path(percentEncoded: false)
+    }
+
+    public func stage(_ job: JobRecord) throws -> any Performance {
+        var environment = surroundings.merging(job.request.environment) { $1 }
+        environment["BULLPEN_JOB"] = "\(job.id)"
+        if !home.isUsual { environment["BULLPEN_HOME"] = home.path }
+        let setup = ChildProcess.Setup(
+            command: job.request.command, directory: job.request.directory, environment: environment,
+            log: log(of: job))
+        let retries = try Settings(from: store).retries
+        var rules = JobRun.Rules()
+        rules.retries = retries
+        if let command = job.request.frameCommand {
+            let worker = CommandWorker(command, frames: job.request.frames, setup: setup)
+            return JobRun(job.id, store: store, worker: worker, rules: rules)
+        }
+        if let command = try? BlenderCommand(job.request.command) {
+            let worker = BlenderWorker(
+                command, driver: driver, directory: setup.directory, environment: environment, log: setup.log)
+            return JobRun(job.id, store: store, worker: worker, rules: rules)
+        }
+        return CommandRun(setup, retries: retries)
+    }
+}

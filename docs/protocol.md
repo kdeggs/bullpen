@@ -2,11 +2,9 @@
 
 Most scripts should run the `bullpen` command with `--json`. This page is for programs that connect to the service directly.
 
-> The service isn't built yet. The message formats below are fixed by tests, and the list of questions is still growing.
-
 ## Connection
 
-The service listens on a Unix socket that only your user account can open: `~/Library/Application Support/Bullpen/bullpend.sock`. Set `BULLPEN_HOME` to use another folder. Each message is one line of JSON, up to 4 MB.
+The service listens on a Unix socket that only your user account can open: `~/Library/Application Support/Bullpen/bullpend.sock`. Set `BULLPEN_HOME` to use another folder. Each message is one line of JSON. A question can have up to 4 MB, and an answer up to 64 MB. A client can have 200 questions open at once, and answers come in any order.
 
 ## A question and its answer
 
@@ -29,10 +27,33 @@ Check `code` in programs and show `message` to people. If the service couldn't r
 
 | Question | What it does |
 | --- | --- |
-| `status` | The whole queue: rendering, in line and lately ended |
-| `show` | One job |
+| `about` | Which version of the service this is |
+| `status` | The whole queue: rendering, in line and lately ended. Long commands and notes are shortened |
+| `show` | One job, with all its `details` |
+| `log` | What happened to a job, line by line. `after` leaves out the lines you have. With `"is_cut": true` there are more, so ask again |
 | `add` | Put a job in the queue |
-| `control` | Pause, resume, cancel, approve, or stop a job after its current frame |
+| `control` | An `action`: `pause`, `resume`, `cancel`, `approve`, or `stop_after_frame`. `resume_replacing` resumes and lets files that are in the way make room |
+| `priority` | Give a job another place in line: `automatic`, `first`, `background`, `next`, `after:12` or `hold` |
+| `note` | Change the note a job carries |
+| `settings` | List the settings, or change one with `name` and `value` |
+| `mac` | How this Mac is doing. `cpu_watts` is an estimate on some chips, and macOS doesn't say on which |
+
+### A turn for your own script
+
+Your program runs the script itself, and Bullpen only says when:
+
+1. `turn` puts it in line and answers with the job.
+2. `turn_wait` answers once there is room. With `"may_run": false` the job was cancelled, and the script must not run.
+3. Run the script, and name its process with `turn_started`. Its place then stays taken for as long as it runs, even if your program goes away.
+4. `turn_cancelled` answers with `"may_run": false` if somebody cancels it meanwhile, so that you can stop the script. It also answers when the turn ends.
+5. `turn_checkpoint`, between two frames, gives the place away if another job needs it and answers when it is back. Any program may ask this, also over another connection.
+6. `turn_end` says how it ended, with `exit_code`.
+
+The turn belongs to the connection that asked for it, and only that one can use the other questions about it, apart from `turn_checkpoint`. When it closes, the turn ends with the script, or at once if none was named.
+
+### Who is asking
+
+`add`, `control`, `priority`, `note` and `turn` carry a `sender`: a `name`, and the `project` folder if there is one. The same name in the same project counts as the same sender. Without a project, only the same `session` does. `"is_person": true` stands for the owner of the Mac, who may change every job. This prevents mistakes between agents of one person. It isn't a security barrier.
 
 ## Rules
 
@@ -40,5 +61,5 @@ Check `code` in programs and show `message` to people. If the service couldn't r
 - **Newer services.** Ignore fields you don't know, and expect new words in `state`, `based_on` and `code`. A job has ended when it has `ended_at`. Treat an unknown state that has ended, and an unknown `code`, as a failure.
 - **Unknown values are left out.** They are never zero or a guess.
 - **Times** are ISO 8601 in UTC, to the second. Lengths of time are in seconds, and sizes in bytes.
-- **Forecasts** are always a range, and say what they are based on.
+- **Forecasts** are a range, and say what they are based on. Both ends are the same if the sender gave one time.
 - **Frames** are text, such as `1-240`, `1,60,120` or `1-100x10`.

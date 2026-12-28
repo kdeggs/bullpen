@@ -67,6 +67,14 @@ public final class Store: @unchecked Sendable {
                     """)
                 try database.run("CREATE TABLE queue (id TEXT NOT NULL)")
                 try database.run("INSERT INTO queue (id) VALUES (lower(hex(randomblob(4))))")
+                try database.run(
+                    """
+                    CREATE TABLE event (
+                        number INTEGER PRIMARY KEY AUTOINCREMENT,
+                        job INTEGER NOT NULL REFERENCES job (id) ON DELETE CASCADE, at REAL NOT NULL,
+                        kind TEXT NOT NULL, text TEXT NOT NULL)
+                    """)
+                try database.run("CREATE INDEX eventJob ON event (job, number)")
                 try database.run("CREATE TABLE setting (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
             }
             try database.run("PRAGMA user_version = \(version)")
@@ -142,6 +150,16 @@ public final class Store: @unchecked Sendable {
             [.integer(Int64(limit))])
     }
 
+    /// The last job that ran the same command in the same folder.
+    public func past(like job: JobRecord) throws -> JobRecord? {
+        let last = try jobs(
+            "WHERE id < ? AND startedAt IS NOT NULL ORDER BY id DESC LIMIT 200", [Self.value(job.id)])
+        return last.first {
+            $0.request.command == job.request.command && $0.request.directory == job.request.directory
+                && $0.request.frameCommand == job.request.frameCommand
+        }
+    }
+
     private func jobs(_ which: String, _ values: [Database.Value] = []) throws -> [JobRecord] {
         try locked { try $0.run("SELECT * FROM job \(which)", values).map(Self.job) }
     }
@@ -184,6 +202,31 @@ public final class Store: @unchecked Sendable {
         try locked { database in
             try database.run("SELECT * FROM frame WHERE job = ? ORDER BY frame", [Self.value(job)])
                 .map(Self.frame)
+        }
+    }
+
+    // MARK: Events
+
+    /// Adds a line to the log of a job. The log is for people, so a line that can't be written stops nothing.
+    public func note(_ kind: JobEvent.Kind, _ text: String, for job: JobID, at now: Date) {
+        _ = try? locked { database in
+            try database.run(
+                "INSERT INTO event (job, at, kind, text) VALUES (?, ?, ?, ?)",
+                [Self.value(job), Self.value(now), .text(kind.rawValue), .text(text)])
+        }
+    }
+
+    /// The lines after a number, oldest first.
+    public func events(of job: JobID, after number: Int = 0) throws -> [JobEvent] {
+        try locked { database in
+            try database.run(
+                "SELECT * FROM event WHERE job = ? AND number > ? ORDER BY number",
+                [Self.value(job), .integer(Int64(number))]
+            ).map { row in
+                JobEvent(
+                    number: try row.integer("number"), at: Self.date(try row.real("at")),
+                    kind: try Self.state(try row.text("kind")), text: try row.text("text"))
+            }
         }
     }
 

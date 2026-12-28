@@ -87,9 +87,9 @@ struct AnyOrderTests {
         let counter = Counter()
         let progress = Shared<[JobID: Shared<Int>]>([:])
         let next = Shared<UInt64>(UInt64(seed) * 1000)
-        var limits = Limits()
-        limits.quickJob = 0.004
-        let engine = try Engine(store: store, mac: mac, limits: limits) { job in
+        var settings = Settings()
+        settings.limits.quickJob = 0.004
+        let engine = try Engine(store: store, mac: mac, settings: settings) { job in
             let done = progress.withLock { all in
                 let done = all[job.id] ?? Shared(0)
                 all[job.id] = done
@@ -109,7 +109,8 @@ struct AnyOrderTests {
         func request(_ index: Int) throws -> JobRecord.Request {
             let expected = [nil, 0.002, 7200][index % 3]
             return JobRecord.Request(
-                name: "\(index)", command: ["blender"], directory: "/", environment: [:],
+                name: "\(index)", command: ["blender", "-b", "shot.blend", "-a"], directory: "/",
+                environment: [:],
                 sender: Sender(name: "Script"), frames: try FrameSet(parsing: "1-5"), workload: .gpu,
                 memoryBytes: 1 << 30, expectedSeconds: expected, waitsFor: [], allowPauses: true)
         }
@@ -131,7 +132,7 @@ struct AnyOrderTests {
                     counter.begin("script")
                     try? await Task.sleep(for: .microseconds(900))
                     counter.end()
-                    mayRun = await turn.checkpoint()
+                    mayRun = try await engine.checkpoint(id) == true
                 }
                 await engine.endTurn(id, .finished)
             }
@@ -149,8 +150,11 @@ struct AnyOrderTests {
             let id = (jobs + scripts).randomElement(using: &dice)!
             switch Int.random(in: 0..<9, using: &dice) {
             case 0, 1:
-                try await engine.pause(id)
-                wishes[id] = "pause"
+                // A script that hasn't offered a pause yet refuses.
+                do {
+                    try await engine.pause(id)
+                    wishes[id] = "pause"
+                } catch is Engine.Refusal {}
             case 2, 3, 4:
                 try await engine.resume(id)
                 wishes[id] = "resume"

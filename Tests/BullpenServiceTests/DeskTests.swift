@@ -1,0 +1,508 @@
+import BullpenCore
+import BullpenMac
+import BullpenPrograms
+import Darwin
+import Foundation
+import Testing
+
+@testable import BullpenProtocol
+@testable import BullpenService
+
+/// A whole service with a pretend Mac and pretend render programs, reached the way real clients reach it.
+@Suite("Asking the service", .timeLimit(.minutes(1)))
+struct DeskTests {
+    private let home: BullpenHome
+    private let store: Store
+    private let mac = PretendMac()
+    private let engine: Engine
+    private let listener: Listener
+    private let jobs = Shared([String: PretendJob]())
+    private let me = Sender(name: "Claude Code", project: "/projects/one", session: "a")
+    private let codex = Sender(name: "Codex", project: "/projects/one", session: "b")
+    private let person = Sender(name: "You", isPerson: true)
+
+    init() throws {
+        home = BullpenHome(environment: ["BULLPEN_HOME": "/tmp/bullpen-\(UInt32.random(in: 0 ... .max))"])
+        store = try Store(folder: home.folder)
+        let workshop = try Workshop(home: home, store: store, environment: [:])
+        let counter = Counter()
+        engine = try Engine(store: store, mac: mac) { [jobs] job in
+            let made = PretendJob(job.request.name, frames: 3, isHeld: true, counter: counter)
+            jobs.withLock { $0[job.request.name] = made }
+            return made
+        }
+        listener = try Listener(home.socket)
+        let (engine, store, connections) = (engine, store, listener.connections)
+        Task {
+            for await connection in connections {
+                let caller = connection.peer.flatMap { ProcessTable.identity(of: $0.process) }
+                let desk = Desk(
+                    engine: engine, store: store, workshop: workshop, station: MacStation(macmon: nil),
+                    caller: caller)
+                Task { await Desk.serve(connection, at: desk) }
+            }
+        }
+    }
+
+    private func close() async throws {
+        for job in try store.queue() { try await engine.cancel(job.id) }
+        listener.close()
+        try? FileManager.default.removeItem(at: home.folder)
+    }
+
+    private func client() throws -> Client { try Client(path: home.socket) }
+
+    private func add(_ name: String, from sender: Sender? = nil, _ change: (inout AddAsk) -> Void = { _ in })
+        -> AddAsk
+    {
+        var ask = AddAsk(
+            command: ["blender", "-b", "/projects/one/\(name).blend", "-a"], directory: "/projects/one",
+            environment: ["PATH": "/bin"], sender: sender ?? me)
+        ask.memoryBytes = 1 << 30
+        ask.expectedSeconds = 7200
+        change(&ask)
+        return ask
+    }
+
+    private func running(_ name: String) async throws -> PretendJob {
+        try await waitUntil("\(name) runs") { jobs.withLock { $0[name] } != nil }
+        let job = jobs.withLock { $0[name]! }
+        await job.frameBegins()
+        return job
+    }
+
+    @Test("A job goes from added to finished, and everybody can see how")
+    func wholeJob() async throws {
+        let client = try client()
+        let added = try await client.ask(add("opening") { $0.note = "Night version" })
+        #expect(
+            added.name == "opening" && added.submittedBy == "Claude Code" && added.note == "Night version")
+        let waiting = try await client.ask(add("closing"))
+        #expect(waiting.state == .waiting && waiting.reason == "Queued behind opening")
+        let job = try await running("opening")
+        var status = try await client.ask(StatusAsk())
+        #expect(status.rendering.map(\.name) == ["opening"] && status.line.map(\.name) == ["closing"])
+        for _ in 0..<3 { await job.finishFrame() }
+        try await waitUntil("it finished") {
+            try await client.ask(ShowAsk(job: added.job)).state == .finished
+        }
+        status = try await client.ask(StatusAsk())
+        #expect(status.ended.map(\.name) == ["opening"])
+        let log = try await client.ask(LogAsk(job: added.job)).lines
+        #expect(log.map(\.text) == ["Added by Claude Code", "Started", "Completed"])
+        #expect(
+            try await client.ask(LogAsk(job: added.job, after: log[1].number)).lines.map(\.kind) == [
+                "finished"
+            ])
+        try await close()
+    }
+
+    @Test("A person can change every job, and an agent only its own")
+    func ownership() async throws {
+        let client = try client()
+        let job = try await client.ask(add("opening")).job
+        let problem = await #expect(throws: Problem.self) {
+            try await client.ask(ControlAsk(job: job, action: .cancel, sender: codex))
+        }
+        #expect(problem?.code == .needsApproval)
+        #expect(
+            problem?.message
+                == "Job 1 belongs to Claude Code. Only they or the owner of this Mac can cancel it")
+        #expect(try store.job(job)?.state == .rendering)
+        // A new session of the same agent in the same project goes on with its own work.
+        let later = Sender(name: me.name, project: me.project, session: "later")
+        #expect(
+            try await client.ask(NoteAsk(job: job, note: "Check frame 88", sender: later)).note
+                == "Check frame 88")
+        await #expect(throws: Problem.self) {
+            try await client.ask(NoteAsk(job: job, note: "", sender: codex))
+        }
+        #expect(
+            try await client.ask(ControlAsk(job: job, action: .cancel, sender: person)).state == .cancelled)
+        try await close()
+    }
+
+    @Test("An agent can't go ahead of somebody else's job, and can sort its own")
+    func goingAhead() async throws {
+        let client = try client()
+        let first = try await client.ask(add("opening")).job
+        let second = try await client.ask(add("closing")).job
+        #expect(
+            try await client.ask(PriorityAsk(job: second, placement: .first, sender: me)).placement == .first)
+        let other = try await client.ask(add("title", from: codex)).job
+        for placement in [Placement.first, .byHand(.next)] {
+            let problem = await #expect(throws: Problem.self) {
+                try await client.ask(PriorityAsk(job: other, placement: placement, sender: codex))
+            }
+            #expect(problem?.code == .needsApproval)
+            #expect(problem?.message.contains("belongs to Claude Code") == true)
+            await #expect(throws: Problem.self) {
+                try await client.ask(add("more", from: codex) { $0.placement = placement })
+            }
+        }
+        #expect(try store.queue().count == 3, "a refused job isn't added")
+        // The first one renders. Right behind it is ahead of the second one.
+        await #expect(throws: Problem.self) {
+            try await client.ask(PriorityAsk(job: other, placement: .byHand(.after(first)), sender: codex))
+        }
+        await #expect(throws: Problem.self) {
+            try await client.ask(add("more", from: codex) { $0.placement = .byHand(.after(first)) })
+        }
+        #expect(
+            try await client.ask(PriorityAsk(job: other, placement: .byHand(.after(second)), sender: codex))
+                .placement != nil)
+        _ = try await client.ask(PriorityAsk(job: other, placement: .background, sender: codex))
+        #expect(
+            try await client.ask(PriorityAsk(job: other, placement: .first, sender: person)).placement
+                == .first)
+        await #expect(throws: Problem(.noSuchJob, "There is no job 99")) {
+            try await client.ask(PriorityAsk(job: first, placement: .byHand(.after(JobID(99))), sender: me))
+        }
+        try await close()
+    }
+
+    @Test("An agent doesn't get ahead of others through a job of its own that leaves the line")
+    func sideDoor() async throws {
+        let client = try client()
+        _ = try await client.ask(add("rendering"))
+        let mine = try await client.ask(add("mine")).job
+        let own = try await client.ask(add("own", from: codex)).job
+        let behind = try await client.ask(add("behind", from: codex) { $0.placement = .byHand(.after(own)) })
+            .job
+        let waiting = try await client.ask(
+            add("placed by me", from: person) { $0.placement = .byHand(.after(mine)) }
+        ).job
+        func line() async throws -> [JobID] { try await client.ask(StatusAsk()).line.map(\.job) }
+        #expect(try await line() == [mine, waiting, own, behind])
+        _ = try await client.ask(ControlAsk(job: own, action: .cancel, sender: codex))
+        #expect(try await line() == [mine, waiting, behind])
+        #expect(try store.job(behind)?.placement == .automatic)
+        // What the owner decides stays.
+        _ = try await client.ask(
+            PriorityAsk(job: behind, placement: .byHand(.after(JobID(1))), sender: person))
+        #expect(try await line() == [behind, mine, waiting])
+        try await close()
+    }
+
+    @Test(
+        "A job behind another one waits for it, also while that one is paused, and doesn't pass others when it moves"
+    )
+    func behindOneThatMoves() async throws {
+        let client = try client()
+        _ = try await client.ask(add("rendering"))
+        let held = try await client.ask(add("held", from: codex) { $0.placement = .byHand(.hold) }).job
+        let mine = try await client.ask(add("mine")).job
+        let behind = try await client.ask(add("behind", from: codex) { $0.placement = .byHand(.after(held)) })
+            .job
+        await engine.decide()
+        #expect(
+            try store.job(behind)?.placement == .byHand(.after(held)),
+            "it never starts before the one in front")
+        // It goes back to where its age puts it, and that is ahead of mine. The one behind it is younger.
+        _ = try await client.ask(ControlAsk(job: held, action: .resume, sender: codex))
+        await engine.decide()
+        #expect(try await client.ask(StatusAsk()).line.map(\.job) == [held, mine, behind])
+
+        let front = try await client.ask(add("front", from: codex)).job
+        let last = try await client.ask(add("last", from: codex) { $0.placement = .byHand(.after(front)) })
+            .job
+        _ = try await client.ask(ControlAsk(job: front, action: .pause, sender: codex))
+        await engine.decide()
+        #expect(try store.job(last)?.placement == .byHand(.after(front)))
+        // The owner's choice counts, however late it came.
+        let next = try await client.ask(add("next", from: person) { $0.placement = .byHand(.next) }).job
+        _ = try await client.ask(ControlAsk(job: front, action: .cancel, sender: codex))
+        #expect(try await client.ask(StatusAsk()).line.first?.job == next)
+        #expect(try store.job(last)?.placement == .automatic)
+        try await close()
+    }
+
+    @Test("What can't work is refused right away, with what to change")
+    func refusals() async throws {
+        let client = try client()
+        func problem(_ ask: AddAsk) async -> String? {
+            do {
+                _ = try await client.ask(ask)
+                return nil
+            } catch { return (error as? Problem)?.message }
+        }
+        #expect(await problem(add("a") { $0.command = [] }) == "There is no command to run")
+        #expect(await problem(add("a") { $0.folder = "frames" })?.contains("whole paths") == true)
+        #expect(await problem(add("a") { $0.command = ["blender", "a.blend", "-f"] }) == "-f needs a value")
+        #expect(
+            await problem(
+                add("a") {
+                    $0.command = ["./export.sh"]
+                    $0.frames = FrameSet([1])
+                })?.contains("runs as one piece, so a frame range can't be used") == true)
+        #expect(
+            await problem(add("a") { $0.frameCommand = ["render", "{into}"] })?.contains("{frame}") == true)
+        #expect(
+            await problem(add("a") { $0.frameCommand = ["render", "{frame}", "{into}"] })?.contains(
+                "which frames") == true)
+        #expect(await problem(add("a") { $0.waitsFor = [JobID(7)] }) == "There is no job 7")
+        #expect(try store.queue().isEmpty)
+
+        let job = try await client.ask(add("opening")).job
+        for (action, words) in [
+            (ControlAsk.Action.approve, "opening has no test frames to approve"), (.cancel, nil),
+            (.cancel, "opening has ended already"), (.pause, "opening has ended already"),
+        ] {
+            do {
+                _ = try await client.ask(ControlAsk(job: job, action: action, sender: me))
+                #expect(words == nil)
+            } catch { #expect((error as? Problem)?.message == words) }
+        }
+        try await close()
+    }
+
+    @Test("Settings change the queue at once, and are kept")
+    func settings() async throws {
+        let client = try client()
+        #expect(try await client.ask(SettingsAsk()).settings.count == Settings.keys.count)
+        _ = try await client.ask(add("opening"))
+        _ = try await client.ask(add("closing"))
+        #expect(jobs.withLock { $0["closing"] } == nil)
+        let answer = try await client.ask(SettingsAsk(name: "gpu-jobs", value: "2")).settings
+        #expect(answer == [.init(name: "gpu-jobs", title: "GPU jobs at once", value: "2", text: "2")])
+        _ = try await running("closing")
+        #expect(try Settings(from: store).limits.graphicsJobs == 2)
+        await #expect(throws: Problem(.badRequest, "gpu-jobs takes a number from 1 to 8")) {
+            try await client.ask(SettingsAsk(name: "gpu-jobs", value: "none"))
+        }
+        try await close()
+    }
+
+    @Test("Two settings changed at the same moment are both changed")
+    func settingsAtOnce() async throws {
+        let (one, two) = (try client(), try client())
+        for round in 1...50 {
+            async let first = one.ask(SettingsAsk(name: "retries", value: "\(round % 20)"))
+            async let second = two.ask(SettingsAsk(name: "battery", value: "\(round)%"))
+            _ = try await (first, second)
+            let now = await engine.settings
+            #expect(now.retries == round % 20 && now.battery == round)
+            #expect(try Settings(from: store) == now)
+        }
+        try await close()
+    }
+
+    @Test("What a job carries has a limit, so that everybody can still read the queue")
+    func limits() async throws {
+        let client = try client()
+        let long = String(repeating: "x", count: 10_001)
+        await #expect(throws: Problem.self) { try await client.ask(add("a") { $0.note = long }) }
+        await #expect(throws: Problem.self) { try await client.ask(add("a") { $0.name = long }) }
+        await #expect(throws: Problem.self) {
+            try await client.ask(add("a") { $0.command = Array(repeating: long, count: 11) })
+        }
+        for seconds in [Double.greatestFiniteMagnitude, -1, 0] {
+            await #expect(throws: Problem.self) {
+                try await client.ask(add("a") { $0.expectedSeconds = seconds })
+            }
+        }
+        await #expect(throws: Problem.self) { try await client.ask(add("a") { $0.memoryBytes = -1 }) }
+        let words =
+            ["blender", "-b", "a.blend", "-a"]
+            + Array(repeating: String(repeating: "y", count: 900), count: 20)
+        let job = try await client.ask(
+            add("a") {
+                $0.command = words
+                $0.note = String(long.dropLast())
+            }
+        ).job
+        await #expect(throws: Problem.self) {
+            try await client.ask(NoteAsk(job: job, note: long, sender: me))
+        }
+        let listed = try #require(try await client.ask(StatusAsk()).rendering.first)
+        #expect(listed.command.last == "…" && listed.note?.count == 200)
+        let shown = try await client.ask(ShowAsk(job: job))
+        #expect(shown.command == words && shown.note?.count == 10_000)
+        try await close()
+    }
+
+    @Test("A client that floods the service or never reads slows down only itself")
+    func badClients() async throws {
+        func raw() throws -> Int32 {
+            let file = socket(AF_UNIX, SOCK_STREAM, 0)
+            try #require(SocketAddress(home.socket)?.use { connect(file, $0, $1) } == 0)
+            return file
+        }
+        let good = try client()
+        let job = try await good.ask(add("opening")).job
+        for number in 0..<400 {
+            store.note(.frame, "\(number) " + String(repeating: "x", count: 900), for: job, at: Date())
+        }
+        func twentyAnswers() async throws -> Duration {
+            let began = ContinuousClock.now
+            for _ in 0..<20 { _ = try await good.ask(StatusAsk()) }
+            return ContinuousClock.now - began
+        }
+        let calm = try await twentyAnswers()
+        var files: [Int32] = []
+        defer { for file in files { Darwin.close(file) } }
+        for _ in 0..<6 {
+            let file = try raw()
+            files.append(file)
+            _ = fcntl(file, F_SETFL, O_NONBLOCK)
+            // Asks for a lot, and never reads any of it.
+            let line = try Wire.line(asking: LogAsk(job: job), id: 1) + Data("\n".utf8)
+            for _ in 0..<300 { _ = line.withUnsafeBytes { write(file, $0.baseAddress, $0.count) } }
+        }
+        try await settle()
+        // How long that takes depends on the Mac and on what else it is doing, so it is compared with a calm moment.
+        #expect(try await twentyAnswers() < calm * 5 + .seconds(1))
+        try await close()
+    }
+
+    @Test("A question that is too long gets an answer that says so")
+    func tooLong() async throws {
+        let file = socket(AF_UNIX, SOCK_STREAM, 0)
+        try #require(SocketAddress(home.socket)?.use { connect(file, $0, $1) } == 0)
+        let connection = Connection(file)
+        Task { try? await connection.send(Data(repeating: 65, count: Wire.longestLine + 10)) }
+        var lines = connection.lines.makeAsyncIterator()
+        let answer = try #require(try await lines.next())
+        #expect(String(decoding: answer, as: UTF8.self).contains("The message is too long"))
+        try await close()
+    }
+
+    @Test("The Mac's own numbers are there, and what it lacks is left out")
+    func thisMac() async throws {
+        let client = try client()
+        mac.state.withLock { $0.outside = ["Blender"] }
+        let report = try await client.ask(MacAsk())
+        #expect(report.memoryTotalBytes > 0 && report.memoryAvailableBytes <= report.memoryTotalBytes)
+        #expect(report.system.hasPrefix("macOS "))
+        #expect(report.rendering == [.init(name: "Blender")])
+        #expect(report.gpuTemperature == nil && report.fans == nil, "nothing can read them here")
+        try await close()
+    }
+
+    // MARK: Turns
+
+    private func turn(_ name: String) -> TurnAsk {
+        var ask = TurnAsk(command: ["./\(name).sh"], directory: "/", sender: me)
+        ask.memoryBytes = 1 << 30
+        return ask
+    }
+
+    @Test("A script waits for its turn, and another program can offer the pauses between its frames")
+    func turns() async throws {
+        let client = try client()
+        let first = try await client.ask(turn("one"))
+        #expect(first.name == "one.sh" && first.log == nil)
+        #expect(try await client.ask(TurnWaitAsk(job: first.job)).mayRun)
+        let second = try await self.client().ask(turn("two"))
+        #expect(second.state == .cancelled || second.state == .waiting)
+        // `bullpen checkpoint` runs inside the script, with a connection of its own.
+        let inside = try self.client()
+        #expect(try await inside.ask(TurnCheckpointAsk(job: first.job)).mayRun)
+        let end = try await client.ask(TurnEndAsk(job: first.job, exitCode: 3))
+        #expect(end.job == first.job)
+        try await waitUntil("it is on record") { try store.job(first.job)?.state == .failed }
+        #expect(try store.job(first.job)?.reason == "The script ended with code 3")
+        await #expect(throws: Problem(.notPossibleNow, "The turn of one.sh is over")) {
+            try await inside.ask(TurnCheckpointAsk(job: first.job))
+        }
+        await #expect(throws: Problem.self) { try await client.ask(TurnEndAsk(job: first.job, exitCode: 0)) }
+        try await close()
+    }
+
+    @Test("A turn ends with the terminal that asked for it")
+    func closedTerminal() async throws {
+        var client: Client? = try client()
+        let job = try #require(try await client?.ask(turn("one"))).job
+        #expect(try await client?.ask(TurnWaitAsk(job: job)).mayRun == true)
+        client = nil
+        try await waitUntil("it is over") { try store.job(job)?.state == .failed }
+        #expect(try store.job(job)?.reason == "The terminal that ran it was closed")
+        try await waitUntil("its place is free") { await !engine.isBusy }
+        try await close()
+    }
+
+    @Test("Nobody else can end a turn, or take it for their own")
+    func foreignTurn() async throws {
+        let client = try client()
+        let job = try await client.ask(turn("one")).job
+        #expect(try await client.ask(TurnWaitAsk(job: job)).mayRun)
+        let stranger = try self.client()
+        let words = Problem(.notPossibleNow, "The turn of one.sh belongs to another terminal, or is over")
+        await #expect(throws: words) { try await stranger.ask(TurnEndAsk(job: job, exitCode: 0)) }
+        await #expect(throws: words) { try await stranger.ask(TurnWaitAsk(job: job)) }
+        await #expect(throws: words) { try await stranger.ask(TurnStartedAsk(job: job, process: 1)) }
+        #expect(try store.job(job)?.state == .rendering)
+        try await close()
+    }
+
+    @Test("A script that goes on without its terminal keeps its place until it ends")
+    func scriptOutlivesTerminal() async throws {
+        let script = Process()
+        script.executableURL = URL(filePath: "/bin/sleep")
+        script.arguments = ["30"]
+        try script.run()
+        var client: Client? = try client()
+        let job = try #require(try await client?.ask(turn("one"))).job
+        #expect(try await client?.ask(TurnWaitAsk(job: job)).mayRun == true)
+        _ = try await client?.ask(TurnStartedAsk(job: job, process: script.processIdentifier))
+        #expect(try store.job(job)?.findings.program?.pid == script.processIdentifier)
+        client = nil
+        try await Task.sleep(for: .milliseconds(1500))
+        #expect(try store.job(job)?.state == .rendering, "it still uses the Mac")
+        script.terminate()
+        script.waitUntilExit()
+        try await waitUntil("its place is free") { try store.job(job)?.state == .failed }
+        try await close()
+    }
+
+    @Test("Stopped at a checkpoint, a script is told to end, and keeps its place until it has")
+    func stopTurn() async throws {
+        let client = try client()
+        let job = try await client.ask(turn("one")).job
+        #expect(try await client.ask(TurnWaitAsk(job: job)).mayRun)
+        let early = await #expect(throws: Problem.self) {
+            try await client.ask(ControlAsk(job: job, action: .stopAfterFrame, sender: person))
+        }
+        #expect(early?.message.contains("hasn't offered a pause") == true, "it might never come to one")
+        #expect(try await client.ask(TurnCheckpointAsk(job: job)).mayRun)
+        _ = try await client.ask(ControlAsk(job: job, action: .stopAfterFrame, sender: person))
+        #expect(try await client.ask(TurnCheckpointAsk(job: job)).mayRun == false)
+        #expect(try await client.ask(TurnCancelledAsk(job: job)).mayRun == false)
+        #expect(await engine.isBusy, "the script may still be cleaning up")
+        _ = try await client.ask(TurnEndAsk(job: job, exitCode: 6))
+        try await waitUntil("its place is free") { await !engine.isBusy }
+        #expect(try store.job(job)?.state == .cancelled)
+        try await close()
+    }
+
+    @Test("A script hears that its turn was cancelled, whether it waits or runs", arguments: [true, false])
+    func cancelledTurn(_ isRunning: Bool) async throws {
+        let client = try client()
+        if !isRunning { mac.state.withLock { $0.hold = .queuePaused } }
+        let job = try await client.ask(turn("one")).job
+        if isRunning { #expect(try await client.ask(TurnWaitAsk(job: job)).mayRun) }
+        let listening = Task { try await client.ask(TurnCancelledAsk(job: job)).mayRun }
+        let waiting = Task { try await client.ask(TurnWaitAsk(job: job)).mayRun }
+        try await settle()
+        _ = try await self.client().ask(ControlAsk(job: job, action: .cancel, sender: person))
+        #expect(try await listening.value == false)
+        #expect(try await waiting.value == isRunning)
+        _ = try? await client.ask(TurnEndAsk(job: job, exitCode: 130))
+        try await waitUntil("its place is free") { await !engine.isBusy }
+        #expect(try store.job(job)?.state == .cancelled)
+        try await close()
+    }
+
+    @Test(
+        "Jobs get a name that says what they are, and count as GPU jobs unless they are known not to",
+        arguments: [
+            (["blender", "-b", "/a/Opening shot.blend", "-a"], "Opening shot", Workload.gpu),
+            (["blender", "-b", "a.blend", "-a", "--", "--cycles-device", "CPU"], "a", .cpu),
+            (["python3", "tools/render.py", "--fast"], "render.py", .gpu),
+            (["/opt/homebrew/bin/ffmpeg", "-i", "a.mov", "b.mp4"], "ffmpeg", .cpu), (["./go"], "go", .gpu),
+        ])
+    func names(_ command: [String], _ name: String, _ workload: Workload) {
+        #expect(Desk.name(for: command) == name)
+        #expect(Desk.workload(of: command) == workload)
+    }
+}

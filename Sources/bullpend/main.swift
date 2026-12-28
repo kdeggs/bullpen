@@ -1,0 +1,66 @@
+import BullpenMac
+import BullpenProtocol
+import BullpenService
+import Darwin
+import Foundation
+
+// The background service. launchd starts it, and it owns the queue.
+
+if CommandLine.arguments.contains("--version") {
+    print("bullpend \(Bullpen.version)")
+    exit(0)
+}
+
+func say(_ text: String) {
+    FileHandle.standardError.write(Data("\(Date().formatted(.iso8601)) \(text)\n".utf8))
+}
+
+// Every client and every render needs a few open files.
+var files = rlimit()
+if getrlimit(RLIMIT_NOFILE, &files) == 0 {
+    files.rlim_cur = min(files.rlim_max, 8192)
+    setrlimit(RLIMIT_NOFILE, &files)
+}
+
+let home = BullpenHome()
+do {
+    let store = try Store(folder: home.folder)
+    let workshop = try Workshop(
+        home: home, store: store, environment: ProcessInfo.processInfo.environment)
+    let engine = try Engine(store: store, settings: try Settings(from: store)) { try workshop.stage($0) }
+    let listener = try Listener(home.socket)
+    let macmon = Bundle.main.executableURL?.resolvingSymlinksInPath().deletingLastPathComponent()
+        .appending(path: "macmon").path(percentEncoded: false)
+    let station = MacStation(
+        macmon: macmon.flatMap { FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil })
+    say("Bullpen \(Bullpen.version) is ready")
+
+    // Renders that go on by themselves are found again by the next service.
+    let signals = [SIGTERM, SIGINT].map { number in
+        signal(number, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
+        source.setEventHandler {
+            say("Bullpen stops")
+            listener.close()
+            exit(0)
+        }
+        source.resume()
+        return source
+    }
+
+    Task {
+        while true {
+            if await engine.isBusy { await engine.decide() }
+            try? await Task.sleep(for: .seconds(3))
+        }
+    }
+    for await connection in listener.connections {
+        let caller = connection.peer.flatMap { ProcessTable.identity(of: $0.process) }
+        let desk = Desk(engine: engine, store: store, workshop: workshop, station: station, caller: caller)
+        Task { await Desk.serve(connection, at: desk) }
+    }
+    withExtendedLifetime(signals) {}
+} catch {
+    say("Bullpen can't start: \(error)")
+    exit(1)
+}

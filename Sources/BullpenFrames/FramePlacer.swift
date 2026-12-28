@@ -102,10 +102,12 @@ public struct FramePlacer: Sendable {
         }
     }
 
-    /// Whether there are staged files for this frame, all of them saved since the Mac started.
+    /// Whether there are staged files for this frame, all of them saved since the Mac started. Something else than files,
+    /// such as a link, is no frame.
     public func wasSaved(_ id: String, since start: Date) throws -> Bool {
         let folder = hidden.staging.appending(path: id, directoryHint: .isDirectory)
-        let files = try staged(id)
+        let files: [String]
+        do { files = try staged(id) } catch PlacementProblem.inTheWay { return false }
         return !files.isEmpty
             && files.allSatisfy { file in
                 guard let stamp = FileBytes.Stamp(path: folder.appending(path: file).plainPath) else {

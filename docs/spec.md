@@ -258,7 +258,7 @@ One part of the service decides every start, one job at a time. Two senders can'
 4. Automatic, by how long they have waited.
 5. Background, only when nothing else can use the Mac.
 
-A job further back may start early if it fits and the one ahead doesn't. After the job at the front has waited 30 minutes for room, nothing behind it may take the room it needs, except quick jobs within their share. Run first and next in line get their room kept at once. A job placed right behind another never starts before it.
+A job further back may start early if it fits and the one ahead doesn't. After the job at the front has waited 30 minutes for room, nothing behind it may take the room it needs, except quick jobs within their share. Run first and next in line get their room kept at once. A job placed right behind another never starts before it. An agent can use that among its own jobs, and gives the place up when it would pass somebody else's.
 
 **Breaks for quick jobs**
 
@@ -299,7 +299,7 @@ A crash at any point leaves either a finished frame or none. After a restart, Bu
 | What | Where |
 | --- | --- |
 | Queue, history and settings | `~/Library/Application Support/Bullpen`, open only to the owner |
-| A job's log | `render.log` in the job's output folder |
+| A job's log, and what its program printed | With the queue. A drive that is full or gone can't hold up a log, and no file of yours is touched |
 | Frames being rendered, and replaced frames | A hidden `.bullpen` folder in the output folder |
 | Job settings kept with a project | `bullpen.json`, only if someone makes one |
 | Feedback drafts | `~/Library/Application Support/Bullpen/feedback` |

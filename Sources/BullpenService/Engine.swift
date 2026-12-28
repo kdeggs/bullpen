@@ -21,6 +21,9 @@ public actor Engine {
         var performance: (any Performance)?
         let program = LastProgram()
         let began: Date
+        /// How long it has rendered, up to the last time it stood still.
+        var rendered: Double = 0
+        var renderingSince: Date?
         /// What the scheduler wants: rendering, or standing still for another job.
         var mustRender = true
         /// The scheduler wants the memory of its program, which stands still.
@@ -58,8 +61,15 @@ public actor Engine {
     private let stage: Stage
     private let clock: @Sendable () -> Date
     private let stopLeftOver: @Sendable (ProcessIdentity) async -> Void
-    public private(set) var limits: Limits
-    public private(set) var order: LineOrder
+    public private(set) var settings: Settings
+    private var limits: Limits { settings.limits }
+    private let awake = KeepAwake()
+    /// What keeps every job from rendering, as of the last look at the Mac.
+    private var hold: MacHold?
+    /// Somebody uses the Mac, and the owner wants one job at a time then.
+    private var isOneAtATime = false
+    /// Renders started outside Bullpen, as of the last look at the Mac.
+    private var outside: [String] = []
 
     private var active: [JobID: Active] = [:]
     /// Tasks of jobs that stand still, until there is something to do.
@@ -72,6 +82,8 @@ public actor Engine {
     /// Jobs that wait for something outside Bullpen, why, and when to look again.
     private var blocked: [JobID: (reason: String, until: Date)] = [:]
     private var reasons: [JobID: WaitReason] = [:]
+    /// Why each job was blocked last, so that the log says it once and not with every try.
+    private var lastReason: [JobID: String] = [:]
     private var line: [JobID] = []
     private var frontSince: [JobID: Date] = [:]
     /// The times each long render stood still for quick jobs.
@@ -83,8 +95,8 @@ public actor Engine {
 
     /// - Parameter stopLeftOver: Ends a program that an earlier service started.
     public init(
-        store: Store, mac: any MacReader = ThisMac(), limits: Limits = Limits(),
-        order: LineOrder = .automatic, clock: @escaping @Sendable () -> Date = { Date() },
+        store: Store, mac: any MacReader = ThisMac(), settings: Settings = Settings(),
+        clock: @escaping @Sendable () -> Date = { Date() },
         stopLeftOver: @escaping @Sendable (ProcessIdentity) async -> Void = {
             await LeftOverProgram.stop($0)
         },
@@ -92,8 +104,7 @@ public actor Engine {
     ) throws {
         self.store = store
         self.mac = mac
-        self.limits = limits
-        self.order = order
+        self.settings = settings
         self.clock = clock
         self.stopLeftOver = stopLeftOver
         self.stage = stage
@@ -108,6 +119,7 @@ public actor Engine {
         for job in try store.queue() {
             try store.change(job.id) {
                 $0 = $0.afterRestart
+                if $0.state.hasEnded, $0.endedAt == nil { $0.endedAt = clock() }
                 // Its caller was connected to the earlier service, and is gone with it.
                 if $0.request.isTurn {
                     $0.state = .cancelled
@@ -153,20 +165,30 @@ public actor Engine {
         letGo(reading, askedAbout: before)
         measure(reading)
         let now = clock()
+        if let jobs = try? store.queue() { giveUpPlaces(jobs) }
         guard var jobs = try? store.queue() else { return }
         let queued = Set(jobs.map(\.id))
         // A cancelled job isn't in the queue any more. It still counts until its program is gone.
         jobs += active.keys.filter { !queued.contains($0) }.compactMap { try? store.job($0) }
         for job in jobs { active[job.id]?.folder = job.request.folder ?? job.findings.folder }
-        let facts = jobs.compactMap { facts(for: $0, now: now) }
-        let stray = leftOver.values.count { $0.workload == .gpu }
+        hold = settings.hold(reading)
+        outside = reading.outsideGPUJobs
+        var facts = jobs.compactMap { facts(for: $0, now: now) }
+        var limits = limits
+        isOneAtATime = settings.isOneAtATime(reading)
+        if isOneAtATime {
+            // One job at a time is what one GPU job at a time does, when every job counts as one.
+            limits.graphicsJobs = 1
+            for index in facts.indices { facts[index].workload = .gpu }
+        }
+        let stray = leftOver.values.count { $0.workload == .gpu || isOneAtATime }
         let decision = Scheduler.decide(
             QueueSnapshot(
                 now: now,
                 mac: MacState(
                     totalMemory: reading.totalMemory, freeMemory: reading.freeMemory,
-                    outsideGraphicsJobs: reading.outsideGPUJobs.count + stray, hold: reading.hold),
-                limits: limits, order: order, jobs: facts,
+                    outsideGraphicsJobs: reading.outsideGPUJobs.count + stray, hold: hold),
+                limits: limits, order: settings.order, jobs: facts,
                 standingStill: queued.subtracting(facts.map(\.id))))
 
         reasons = decision.waiting
@@ -182,6 +204,7 @@ public actor Engine {
             guard let job = jobs.first(where: { $0.id == id }) else { continue }
             start(job, guestOf: decision.guests[id], isTrial: decision.trials.contains(id), now: now)
         }
+        awake.set(active.values.contains { $0.mustRender })
     }
 
     /// Forgets the left-over programs that are gone.
@@ -246,9 +269,22 @@ public actor Engine {
             placedAt: job.placedAt, waitingSince: job.addedAt, frontSince: frontSince[job.id],
             memoryNeed: job.findings.memoryBytes ?? job.request.memoryBytes, memoryUsed: running?.memory ?? 0,
             forecast: forecast(job, isOpen: running != nil), loadingTime: job.findings.loadingSeconds ?? 0,
-            canBreak: job.request.allowPauses && !job.isWhole && running?.mustLeave != true,
+            canBreak: job.request.allowPauses && !job.isWhole && running?.mustLeave != true
+                && (!job.request.isTurn || job.findings.offersPauses == true),
             quickTimeGiven: quickTime, guestOf: running?.guestOf, waitsFor: Set(job.request.waitsFor),
-            freeDisk: freeSpace(job.request.folder ?? job.findings.folder))
+            freeDisk: freeSpace(job.request.folder ?? job.findings.folder),
+            isWithinSetHours: mayRun(job, isOpen: running != nil, now: now))
+    }
+
+    /// Long renders wait for their hours, if the owner set any. So does one that nobody can estimate.
+    private func mayRun(_ job: JobRecord, isOpen: Bool, now: Date) -> Bool {
+        guard let hours = settings.hours else { return true }
+        let time = Calendar.current.dateComponents([.hour, .minute], from: now)
+        if hours.contains(minute: (time.hour ?? 0) * 60 + (time.minute ?? 0)) { return true }
+        switch forecast(job, isOpen: isOpen) {
+        case .seconds(let seconds): return seconds <= Settings.longRender
+        case .needsTrial, .unknown: return false
+        }
     }
 
     private func freeSpace(_ folder: String?) -> Int64? { folder.flatMap(mac.freeSpace) }
@@ -263,6 +299,10 @@ public actor Engine {
             return .seconds(Double(left) * average + loading)
         }
         if let expected = job.request.expectedSeconds { return .seconds(expected) }
+        if let left, let past = job.findings.pastSecondsPerFrame {
+            return .seconds(Double(left) * past + loading)
+        }
+        if let past = job.findings.pastSeconds { return .seconds(past) }
         if let atLeast = job.findings.frameTakesMoreThan {
             // Longer than this, so never as short as it.
             return .seconds(Double(max(1, left ?? 1)) * atLeast + 1)
@@ -277,7 +317,9 @@ public actor Engine {
         if let paused = active[id] {
             guard !paused.mustLeave else { return }
             if let since = paused.pausedSince { given[id, default: []].append(since...max(since, now)) }
+            store.note(.resumed, "Resumed", for: id, at: now)
             active[id]!.mustRender = true
+            active[id]!.renderingSince = now
             active[id]!.breakFor = nil
             active[id]!.pausedSince = nil
             active[id]!.guestOf = nil
@@ -293,8 +335,17 @@ public actor Engine {
             if $0.request.isTurn { $0.findings.program = turns[id]?.caller }
         }
         guard let started, started.state == .rendering else { return }
+        if blocked[id] == nil {
+            store.note(
+                .started,
+                isTrial
+                    ? "Rendering one trial frame, to measure it"
+                    : job.startedAt == nil ? "Started" : "Continued", for: id, at: now)
+        }
+        lastReason[id] = blocked[id]?.reason
         blocked[id] = nil
         var one = Active(began: now)
+        one.renderingSince = now
         one.guestOf = host
         one.isTrial = isTrial
         one.folder = job.request.folder ?? job.findings.folder
@@ -325,6 +376,10 @@ public actor Engine {
             active[id]!.performance = performance
             outcome = await drive(job, performance)
             active[id]!.isLeaving = true
+            if job.request.isTurn, try store.job(id)?.state != .paused, let turn = turns[id]?.run {
+                // It was stopped at a checkpoint. The script has to hear that, and only its end frees the place.
+                await turn.interrupt()
+            }
             if active[id]!.isOver, outcome == .paused {
                 // The script ended while it was on its way out. Its run says how.
                 outcome = await performance.run(willRun: { _ in }, shouldPause: { true })
@@ -369,9 +424,15 @@ public actor Engine {
                     active[id]!.program.identity = nil
                     active[id]!.memory = 0
                 }
+                let isForJob = active[id]!.breakFor != nil
+                let other = active[id]!.breakFor.flatMap { try? store.job($0) }?.request.name
+                store.note(.paused, other.map { "Paused for \($0)" } ?? "Paused", for: id, at: clock())
                 active[id]!.mustRender = false
                 active[id]!.breakFor = nil
-                active[id]!.pausedSince = clock()
+                // Only what other jobs take counts as given to them, and not a wait for power or room.
+                active[id]!.pausedSince = isForJob ? clock() : nil
+                active[id]!.rendered += active[id]!.renderingSince.map { clock().timeIntervalSince($0) } ?? 0
+                active[id]!.renderingSince = nil
                 decideSoon()
             } else {
                 await withCheckedContinuation { asleep[id] = $0 }
@@ -415,6 +476,19 @@ public actor Engine {
         if job.breakFor != nil || (job.isTrial && job.framesStarted > 0) { return true }
         // The scheduler lets it go on once there is room again.
         if let free = freeSpace(job.folder), free < limits.lowestDiskSpace { return true }
+        if hold != nil { return true }
+        if isOneAtATime,
+            let first = active.filter({ $0.value.mustRender && !$0.value.mustLeave }).min(by: {
+                ($0.value.began, $0.key) < ($1.value.began, $1.key)
+            }), first.key != id
+        {
+            // The one that began first goes on.
+            return true
+        }
+        if settings.hours != nil, let record = try? store.job(id), !mayRun(record, isOpen: true, now: clock())
+        {
+            return true
+        }
         active[id]!.framesStarted += 1
         return false
     }
@@ -426,8 +500,13 @@ public actor Engine {
         for (id, outcome) in ended {
             let now = clock()
             do {
-                let job = try store.change(id) { Self.end(&$0, with: outcome, at: now) }
+                var before: JobRecord.State?
+                let job = try store.change(id) {
+                    before = $0.state
+                    Self.end(&$0, with: outcome, at: now)
+                }
                 ended[id] = nil
+                if let job { noteEnd(of: job, before: before, outcome, at: now) }
                 if case .blocked(let reason) = outcome, job?.state == .waiting {
                     blocked[id] = (reason, now.addingTimeInterval(30))
                 }
@@ -436,10 +515,36 @@ public actor Engine {
         }
     }
 
+    private func noteEnd(
+        of job: JobRecord, before: JobRecord.State?, _ outcome: JobRun.Outcome, at now: Date
+    ) {
+        func note(_ kind: JobEvent.Kind, _ text: String) { store.note(kind, text, for: job.id, at: now) }
+        if case .blocked(let reason) = outcome, job.state == .waiting {
+            if lastReason[job.id] != reason { note(.blocked, reason) }
+            return
+        }
+        lastReason[job.id] = nil
+        switch job.state {
+        case .finished: note(.finished, "Completed")
+        case .failed: note(.failed, "Failed. \(job.reason ?? "The log of the program may say why")")
+        case .needsApproval: note(.needsApproval, "The test frames are ready and need approval")
+        case .paused: note(.paused, job.reason.map { "Paused. \($0)" } ?? "Paused")
+        // A cancel is noted when somebody asks for it.
+        case .cancelled where before == .stopping: note(.cancelled, "Stopped after the frame")
+        default: break
+        }
+    }
+
     /// The record may say more than the outcome, because people changed their minds while the program was closing.
     private static func end(_ job: inout JobRecord, with outcome: JobRun.Outcome, at now: Date) {
         job.findings.program = nil
         guard !job.state.hasEnded else { return }
+        if job.state == .stopping, outcome != .finished {
+            job.state = .cancelled
+            job.endedAt = now
+            job.reason = nil
+            return
+        }
         switch outcome {
         case .finished:
             job.state = .finished
@@ -469,8 +574,54 @@ public actor Engine {
     public func add(_ request: JobRecord.Request, placement: Placement = .automatic) async throws -> JobRecord
     {
         let job = try store.add(request, placement: placement, at: clock())
+        try store.change(job.id) { $0.findings.isPlacedByOwner = request.sender.isPerson }
+        try useThePast(for: job)
+        store.note(.added, "Added by \(request.sender.name)", for: job.id, at: clock())
         await decide()
         return try store.job(job.id) ?? job
+    }
+
+    /// An agent may put its job behind another one of its own, and never past somebody else's. The line changes, so this
+    /// is looked at with every decision.
+    private func giveUpPlaces(_ jobs: [JobRecord]) {
+        func isWaiting(_ job: JobRecord) -> Bool { active[job.id] == nil && job.state == .waiting }
+        for job in jobs where isWaiting(job) && job.findings.isPlacedByOwner != true {
+            guard case .byHand(.after(let target)) = job.placement else { continue }
+            let others = jobs.filter { isWaiting($0) && !job.request.sender.owns($0.request.sender) }
+            let front = jobs.first { $0.id == target }
+            let passes: Bool
+            if let front, front.startedAt == nil, active[target] == nil {
+                // It comes first in any case. While it can't start, the job behind it waits as well.
+                guard isWaiting(front), front.placement != .byHand(.hold),
+                    let place = line.firstIndex(of: target)
+                else { continue }
+                passes = others.contains { other in
+                    other.addedAt < job.addedAt && line.firstIndex(of: other.id).map { $0 > place } ?? false
+                }
+            } else {
+                // The place behind a job that has started or ended is the top of the line.
+                passes = !others.isEmpty
+            }
+            if passes { _ = try? store.change(job.id) { $0.placement = .automatic } }
+        }
+    }
+
+    /// The last job with the same command says how much memory and time this one will need.
+    private func useThePast(for job: JobRecord) throws {
+        guard let past = try store.past(like: job) else { return }
+        let times = try store.frames(of: past.id).filter { $0.state == .done }.compactMap(\.seconds)
+        try store.change(job.id) {
+            // A run that was cut short may not have reached its peak.
+            if past.state == .finished || !times.isEmpty {
+                $0.findings.memoryBytes = past.findings.memoryBytes
+            }
+            $0.findings.loadingSeconds = past.findings.loadingSeconds
+            if !times.isEmpty {
+                $0.findings.pastSecondsPerFrame = times.reduce(0, +) / Double(times.count)
+            } else if past.state == .finished, let start = past.startedAt, let end = past.endedAt {
+                $0.findings.pastSeconds = end.timeIntervalSince(start)
+            }
+        }
     }
 
     /// Puts a script's turn in line. The caller waits for `itsTurn`, and calls `endTurn` once the script has ended.
@@ -480,6 +631,7 @@ public actor Engine {
         _ request: JobRecord.Request, placement: Placement = .automatic, caller: ProcessIdentity?
     ) async throws -> (JobID, TurnRun) {
         let job = try store.add(request, placement: placement, at: clock())
+        try store.change(job.id) { $0.findings.isPlacedByOwner = request.sender.isPerson }
         let turn = TurnRun()
         turns[job.id] = (turn, caller)
         await decide()
@@ -503,10 +655,9 @@ public actor Engine {
 
     /// Pauses a job after the frame it is on.
     public func pause(_ id: JobID) async throws {
-        if let running = active[id], running.mustRender, let job = try store.job(id), job.isWhole {
-            throw Refusal(
-                description:
-                    "\(job.request.name) can't pause, because it runs as one piece. It can be cancelled")
+        if let running = active[id], running.mustRender, let job = try store.job(id), let why = job.whyNoPause
+        {
+            throw Refusal(description: "\(job.request.name) can't pause, because \(why). It can be cancelled")
         }
         try store.change(id) { if !$0.state.hasEnded { $0.state = .paused } }
         active[id]?.mustLeave = true
@@ -515,12 +666,15 @@ public actor Engine {
     }
 
     /// Puts a job that was paused, held, failed or cancelled back in line. Finished frames stay finished.
-    public func resume(_ id: JobID) async throws {
+    ///
+    /// - Parameter replacing: Whether files that are in the way make room. They are kept apart, not deleted.
+    public func resume(_ id: JobID, replacing: Bool = false) async throws {
         let failed = try store.frames(of: id).filter { $0.state == .failed }.map(\.frame)
         try store.forget(failed, of: id)
         // Between frames it can go straight on. If its program is closing already, it gets back in line.
         let goesOn = active[id].map { !$0.isLeaving } ?? false
         let job = try store.change(id) {
+            if replacing { $0.request.replaces = true }
             if $0.placement == .byHand(.hold) { $0.placement = .automatic }
             guard $0.state != .finished, $0.state != .rendering, $0.state != .needsApproval else { return }
             $0.state = goesOn ? .rendering : .waiting
@@ -540,6 +694,7 @@ public actor Engine {
             $0.endedAt = now
         }
         guard job?.state == .cancelled else { return }
+        store.note(.cancelled, "Cancelled", for: id, at: now)
         active[id]?.mustLeave = true
         if let turn = turns[id] {
             // Before its task closes it, so that the task waits until the script has stopped.
@@ -557,6 +712,7 @@ public actor Engine {
     }
 
     public func approve(_ id: JobID) async throws {
+        store.note(.approved, "Test frames approved", for: id, at: clock())
         try store.change(id) {
             $0.isApproved = true
             if $0.state == .needsApproval { $0.state = .waiting }
@@ -564,18 +720,43 @@ public actor Engine {
         await decide()
     }
 
-    public func place(_ id: JobID, _ placement: Placement) async throws {
+    public func place(_ id: JobID, _ placement: Placement, byOwner: Bool = true) async throws {
         let now = clock()
         try store.change(id) {
+            $0.findings.isPlacedByOwner = byOwner
             $0.placement = placement
             $0.placedAt = now
         }
         await decide()
     }
 
-    public func set(_ limits: Limits, order: LineOrder) async {
-        self.limits = limits
-        self.order = order
+    public func set(_ settings: Settings) async {
+        self.settings = settings
+        await decide()
+    }
+
+    /// Changes one setting and saves it. Nothing waits in between, so two changes at once both count.
+    func set(_ name: String, to text: String) async throws {
+        var changed = settings
+        try changed.set(name, to: text)
+        try store.set(name, to: try Settings.key(name).typed(changed))
+        settings = changed
+        await decide()
+    }
+
+    /// Ends a job after the frame it is on. Finished frames stay. Without a program, it ends right away.
+    public func stop(_ id: JobID) async throws {
+        guard let running = active[id], running.mustRender, !running.isLeaving else {
+            return try await cancel(id)
+        }
+        if let job = try store.job(id), let why = job.whyNoPause {
+            throw Refusal(
+                description:
+                    "\(job.request.name) can't stop after a frame, because \(why). It can be cancelled")
+        }
+        try store.change(id) { if !$0.state.hasEnded { $0.state = .stopping } }
+        active[id]?.mustLeave = true
+        wake(id)
         await decide()
     }
 
@@ -589,7 +770,12 @@ public actor Engine {
     public func state(of job: JobRecord) -> (state: JobReport.State, reason: String?) {
         if let running = active[job.id], !job.state.hasEnded {
             if job.state == .paused { return (.rendering, "Pausing after this frame") }
-            return running.mustRender ? (.rendering, nil) : (.pausedForJob, sentence(job.id))
+            if job.state == .stopping { return (.rendering, "Stopping after this frame") }
+            if running.mustRender { return (.rendering, nil) }
+            switch reasons[job.id] {
+            case .mac, .setHours, .disk: return (.paused, sentence(job.id))
+            default: return (.pausedForJob, sentence(job.id))
+            }
         }
         switch job.state {
         case .finished: return (.finished, nil)
@@ -597,7 +783,7 @@ public actor Engine {
         case .cancelled: return (.cancelled, nil)
         case .needsApproval: return (.needsApproval, "The test frames are ready")
         case .paused: return (.paused, job.reason)
-        case .waiting, .rendering: break
+        case .waiting, .rendering, .stopping: break
         }
         if let wait = blocked[job.id] { return (.paused, wait.reason) }
         if let left = leftOver[job.id] {
@@ -615,6 +801,176 @@ public actor Engine {
         reasons[id]?.sentence { other in
             (try? store.job(other))?.request.name ?? "job \(other)"
         }
+    }
+
+    /// Between two frames of a script. Returns whether it may go on.
+    public func checkpoint(_ id: JobID) async throws -> Bool? {
+        guard let turn = turns[id]?.run else { return nil }
+        if try store.job(id)?.findings.offersPauses != true {
+            try store.change(id) { $0.findings.offersPauses = true }
+            await decide()
+        }
+        return await turn.checkpoint()
+    }
+
+    /// The turn a script holds or waits for, until it has ended.
+    public func turnRun(_ id: JobID) -> TurnRun? { turns[id]?.run }
+
+    /// Who uses the GPU now, and what keeps everything else from starting.
+    public func usingTheGPU() -> ([MacReport.Render], hold: String?) {
+        let own = active.keys.sorted().compactMap { id -> MacReport.Render? in
+            guard active[id]!.mustRender, let job = try? store.job(id), job.request.workload == .gpu else {
+                return nil
+            }
+            return .init(name: job.request.name, job: id)
+        }
+        return (own + outside.map { .init(name: $0) }, hold.map { WaitReason.mac($0).sentence() })
+    }
+
+    /// A job as clients see it.
+    public func report(
+        _ job: JobRecord, isDetailed: Bool = false, log: @Sendable (JobRecord) -> String
+    ) async throws -> JobReport {
+        let known = try store.frames(of: job.id)
+        let done = known.filter { $0.state == .done }
+        let (state, reason) = state(of: job)
+        var report = JobReport(
+            job: job.id, name: job.request.name, state: state, reason: reason,
+            submittedBy: job.request.sender.name, addedAt: job.addedAt, startedAt: job.startedAt,
+            endedAt: state.rawValue == job.state.rawValue || job.state.hasEnded ? job.endedAt : nil,
+            command: isDetailed ? job.request.command : Self.shortened(job.request.command),
+            folder: job.request.folder ?? job.findings.folder, log: job.request.isTurn ? nil : log(job),
+            note: isDetailed ? job.request.note : job.request.note.map { String($0.prefix(200)) })
+        if let frames = job.frames {
+            report.framesDone = done.count
+            report.framesTotal = frames.count
+        }
+        if !job.state.hasEnded { report.timeLeft = timeLeft(job, known) }
+        if job.placement != .automatic { report.placement = job.placement }
+        guard isDetailed else { return report }
+
+        var details = JobReport.Details()
+        let current = active[job.id]?.performance?.current
+        details.current = current.map {
+            .init(frame: $0.frame, began: $0.began, sample: $0.samplesDone, samples: $0.samples)
+        }
+        details.frames = job.frames
+        func set(_ frames: [FrameRecord]) -> FrameSet? {
+            frames.isEmpty ? nil : FrameSet(frames.map(\.frame))
+        }
+        details.framesFailed = set(known.filter { $0.state == .failed })
+        details.framesUnchecked = set(done.filter { !$0.isChecked })
+        details.testFrames = job.request.testFrames
+        let timed = done.sorted { $0.at < $1.at }.suffix(200)
+        let times = timed.compactMap { frame in
+            frame.seconds.map { JobReport.Details.FrameTime(frame: frame.frame, seconds: $0) }
+        }
+        details.frameTimes = times.isEmpty ? nil : times
+        details.memoryBytes = job.findings.memoryBytes
+        details.waitsFor = job.request.waitsFor.isEmpty ? nil : job.request.waitsFor
+        details.warnings = job.findings.warnings
+        details.pausesFor = active[job.id]?.mustRender == true ? active[job.id]?.breakFor : nil
+        details.line = line.firstIndex(of: job.id).map { $0 + 1 }
+        if let facts = job.findings.scene {
+            var scene = JobReport.Details.Scene()
+            scene.program = facts.program
+            scene.engine = facts.engine
+            scene.width = facts.width
+            scene.height = facts.height
+            scene.samples = facts.samples
+            scene.format = facts.format
+            scene.uncheckedFiles = job.findings.uncheckedFiles.flatMap { $0.isEmpty ? nil : $0.count }
+            if let now = job.findings.version {
+                scene.olderFrames = set(done.filter { $0.scene != nil && $0.scene != now })
+            }
+            if let file = facts.files.first, let saved = job.findings.sceneSavedAt, !job.state.hasEnded {
+                // The drive of the scene may not answer, and this must.
+                let place = "Look at \(file)"
+                let now = await DriveWork.shared.run(in: place, patience: .seconds(1), wait: .init()) { _ in
+                    JobRun.savedAt(URL(filePath: file))
+                }
+                if let now = try? now?.get(), now != saved { scene.changedAt = now }
+            }
+            details.scene = scene
+        }
+        report.details = details
+        return report
+    }
+
+    /// A list of jobs has to stay small, however long their commands are.
+    private static func shortened(_ command: [String]) -> [String] {
+        var room = 1000
+        let kept = command.prefix { word in
+            room -= word.utf8.count
+            return room >= 0
+        }
+        return kept.count == command.count ? command : kept + ["…"]
+    }
+
+    /// Whose job goes on with the script of a turn, and which program to look for after a restart.
+    public func scriptStarted(_ id: JobID, _ script: ProcessIdentity) throws {
+        guard turns[id] != nil else { return }
+        try store.change(id) { $0.findings.program = script }
+        active[id]?.program.identity = script
+    }
+
+    /// Whether a job in this place would overtake one that `isOthers` picks out.
+    func overtaken(by id: JobID?, at placement: Placement, _ isOthers: (JobRecord) -> Bool) throws
+        -> JobRecord?
+    {
+        let others = try store.queue().filter { $0.id != id && isOthers($0) }
+        // Where it would be, and where it is now. A new job is behind everybody.
+        let now = id.flatMap(line.firstIndex) ?? .max
+        let new: Int
+        switch placement {
+        case .first:
+            // This one can pause a render, too.
+            if let running = others.first(where: { active[$0.id]?.mustRender == true }) { return running }
+            new = -1
+        case .byHand(.next): new = -1
+        // Behind a job that has left the line already is the top of the line.
+        case .byHand(.after(let other)): new = line.firstIndex(of: other) ?? -1
+        case .automatic, .background, .byHand(.hold): return nil
+        }
+        return others.first { job in line.firstIndex(of: job.id).map { $0 > new && $0 < now } ?? false }
+    }
+
+    /// Hidden until there is something real to go by.
+    private func timeLeft(_ job: JobRecord, _ known: [FrameRecord]) -> TimeLeft? {
+        guard !job.request.isTurn || job.request.expectedSeconds != nil else { return nil }
+        let times = known.filter { $0.state == .done }.sorted { $0.at < $1.at }.compactMap(\.seconds).suffix(
+            10)
+        let left = job.frames.map { Double($0.subtracting(FrameSet(known.map(\.frame))).count) }
+        if let left, times.count >= 3 {
+            let average = times.reduce(0, +) / Double(times.count)
+            let spread = times.reduce(0) { $0 + ($1 - average) * ($1 - average) } / Double(times.count - 1)
+            // How far off the average may be, and how much the frames ahead vary among themselves.
+            let doubt = 2 * (spread / Double(times.count) + spread / max(1, left)).squareRoot()
+            let margin = max(doubt, average * 0.05)
+            let begun = active[job.id]?.performance?.current.map { clock().timeIntervalSince($0.began) } ?? 0
+            let ahead = max(0, left * average - min(begun, average))
+            return TimeLeft(
+                leastSeconds: (max(0, ahead - left * margin)).rounded(),
+                mostSeconds: (ahead + left * margin).rounded(), basedOn: .recentFrames)
+        }
+        // What a whole job takes, less the time it has run. Once that is used up, nobody knows any more.
+        let begun =
+            active[job.id].map { one in
+                one.rendered + (one.renderingSince.map { clock().timeIntervalSince($0) } ?? 0)
+            } ?? 0
+        func rest(_ least: Double, _ most: Double, _ basis: TimeLeft.Basis) -> TimeLeft? {
+            guard most > begun else { return nil }
+            return TimeLeft(
+                leastSeconds: max(0, least - begun).rounded(), mostSeconds: (most - begun).rounded(),
+                basedOn: basis)
+        }
+        if let left, let past = job.findings.pastSecondsPerFrame {
+            return TimeLeft(
+                leastSeconds: (past * left * 0.85).rounded(), mostSeconds: (past * left * 1.15).rounded(),
+                basedOn: .pastRender)
+        }
+        if let past = job.findings.pastSeconds { return rest(past * 0.85, past * 1.15, .pastRender) }
+        return job.request.expectedSeconds.flatMap { rest($0, $0, .submitter) }
     }
 
     public func line(of id: JobID) -> Int? { line.firstIndex(of: id) }
@@ -643,7 +999,13 @@ extension JobRecord {
     var frames: FrameSet? { request.frames ?? findings.scene?.frames }
     /// Whether one frame can be rendered by itself.
     var canSplit: Bool {
-        !request.isTurn && (request.frameCommand != nil || BlenderCommand.isBlender(request.command))
+        !request.isTurn && (request.frameCommand != nil || (try? BlenderCommand(request.command)) != nil)
+    }
+    /// The end of a sentence, if nothing can happen between two frames of this job.
+    var whyNoPause: String? {
+        if isWhole { return "it runs as one piece" }
+        return request.isTurn && findings.offersPauses != true
+            ? "its script hasn't offered a pause so far" : nil
     }
     /// A command that runs from start to end in one piece.
     var isWhole: Bool { !request.isTurn && !canSplit }

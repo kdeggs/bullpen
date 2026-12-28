@@ -38,7 +38,7 @@ struct EngineTests {
         _ name: String, frames: String = "1-3", _ change: (inout JobRecord.Request) -> Void = { _ in }
     ) throws -> JobRecord.Request {
         var request = JobRecord.Request(
-            name: name, command: ["blender"], directory: "/", environment: [:],
+            name: name, command: ["blender", "-b", "shot.blend", "-a"], directory: "/", environment: [:],
             sender: Sender(name: "Script"),
             frames: try FrameSet(parsing: frames), workload: .gpu, memoryBytes: 1 << 30,
             expectedSeconds: 7200,
@@ -262,14 +262,14 @@ struct EngineTests {
         let (id, turn) = try await engine.turn(try script("script"), caller: nil)
         #expect(await turn.itsTurn())
         // Nobody needs the place, so it goes straight on.
-        #expect(await turn.checkpoint())
+        #expect(try await engine.checkpoint(id) == true)
         #expect(try await state(id, engine) == .rendering)
         _ = try await engine.add(try request("urgent", frames: "1"), placement: .first)
-        let pausing = Task { await turn.checkpoint() }
+        let pausing = Task { try await engine.checkpoint(id) == true }
         let urgent = try await performance("urgent")
         #expect(try await state(id, engine) == .pausedForJob)
         await urgent.finishFrame()
-        #expect(await pausing.value)
+        #expect(try await pausing.value)
         #expect(try await state(id, engine) == .rendering)
         await engine.endTurn(id, .finished)
         try await waitUntil("all ended") { try store.queue().isEmpty }
@@ -297,7 +297,7 @@ struct EngineTests {
         #expect(await turn.itsTurn())
         _ = try await engine.add(try request("next"))
         try await engine.cancel(id)
-        #expect(await turn.checkpoint() == false, "the script has to hear that it was cancelled")
+        #expect(try await engine.checkpoint(id) == false, "the script has to hear that it was cancelled")
         try await settle()
         #expect(counter.most == 0, "the script may still be using the GPU")
         await engine.endTurn(id, .failed("The script ended with code 1"))
@@ -312,10 +312,10 @@ struct EngineTests {
         let (id, turn) = try await engine.turn(try script("script"), caller: nil)
         #expect(await turn.itsTurn())
         let urgent = try await engine.add(try request("urgent", frames: "1"), placement: .first)
-        let pausing = Task { await turn.checkpoint() }
+        let pausing = Task { try await engine.checkpoint(id) == true }
         _ = try await performance("urgent")
         await engine.endTurn(id, .failed("The terminal was closed"))
-        #expect(await pausing.value == false)
+        #expect(try await pausing.value == false)
         try await waitUntil("it is on record") { try store.job(id)?.state == .failed }
         #expect(try store.job(urgent.id)?.state == .rendering)
         try await engine.cancel(urgent.id)

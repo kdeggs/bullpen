@@ -38,6 +38,10 @@ public struct JobReport: Codable, Hashable, Sendable {
     public var folder: String?
     public var log: String?
     public var note: String?
+    /// Where it stands in line, unless Bullpen decides.
+    public var placement: Placement?
+    /// Only in the answer to `show`.
+    public var details: Details?
 
     /// The service gives every ended job an end time, and takes it away if the job goes back in line. That way a
     /// client can also tell for a state added later.
@@ -71,6 +75,65 @@ public struct JobReport: Codable, Hashable, Sendable {
         self.folder = folder
         self.log = log
         self.note = note
+    }
+}
+
+extension JobReport {
+    /// What a new session needs to pick up a job.
+    public struct Details: Codable, Hashable, Sendable {
+        public struct Scene: Codable, Hashable, Sendable {
+            public var program: String?
+            public var engine: String?
+            public var width: Int?
+            public var height: Int?
+            public var samples: Int?
+            public var format: String?
+            /// Since the program loaded it. The render goes on with the version it loaded.
+            public var changedAt: Date?
+            /// Finished frames from an older version of the scene.
+            public var olderFrames: FrameSet?
+            /// Linked files that couldn't be read, so a change in them goes unnoticed.
+            public var uncheckedFiles: Int?
+            public init() {}
+        }
+        public struct Current: Codable, Hashable, Sendable {
+            public var frame: Int
+            public var began: Date
+            public var sample: Int?
+            public var samples: Int?
+            public init(frame: Int, began: Date, sample: Int? = nil, samples: Int? = nil) {
+                self.frame = frame
+                self.began = began
+                self.sample = sample
+                self.samples = samples
+            }
+        }
+        public struct FrameTime: Codable, Hashable, Sendable {
+            public var frame: Int
+            public var seconds: Double
+            public init(frame: Int, seconds: Double) {
+                self.frame = frame
+                self.seconds = seconds
+            }
+        }
+
+        public var current: Current?
+        public var scene: Scene?
+        public var frames: FrameSet?
+        public var framesFailed: FrameSet?
+        /// Finished frames in a format that Bullpen can't check.
+        public var framesUnchecked: FrameSet?
+        public var testFrames: FrameSet?
+        /// In the order they were finished, the last 200 at most.
+        public var frameTimes: [FrameTime]?
+        public var memoryBytes: Int64?
+        public var waitsFor: [JobID]?
+        public var warnings: [String]?
+        /// The job this one pauses for after the current frame.
+        public var pausesFor: JobID?
+        /// Which place in line it has, starting at 1.
+        public var line: Int?
+        public init() {}
     }
 }
 

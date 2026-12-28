@@ -106,7 +106,7 @@ struct WireTests {
     @Test("Control, with every action")
     func control() throws {
         let words = ControlAsk.Action.allCases.map(\.rawValue)
-        #expect(words == ["pause", "resume", "cancel", "approve", "stop_after_frame"])
+        #expect(words == ["pause", "resume", "cancel", "approve", "stop_after_frame", "resume_replacing"])
         let ask = ControlAsk(job: JobID(4), action: .stopAfterFrame, sender: Sender(name: "Codex"))
         #expect(
             text(try Wire.line(asking: ask, id: 3))

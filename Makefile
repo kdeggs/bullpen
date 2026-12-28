@@ -6,7 +6,7 @@ JOBS ?= 4
 NICE ?= nice -n 15
 SWIFT_FILES = Package.swift Sources Tests
 
-.PHONY: help build test format lint names check clean
+.PHONY: help build test format lint names check clean macmon
 
 help: ## Show this list
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
@@ -28,6 +28,9 @@ names: ## Look for secrets and private names in tracked files
 	./scripts/check-private.sh
 
 check: names lint build test ## Everything a pull request must pass
+
+macmon: ## Download the reader for temperatures, fans and power
+	./scripts/fetch-macmon.sh
 
 clean: ## Remove build products
 	rm -rf .build

@@ -28,3 +28,5 @@ flowchart LR
 | `BullpenPrograms` | Blender, ffmpeg and any command | In progress |
 | `BullpenMac` | Mac readings | In progress |
 | `BullpenFrames` | Reading and checking frames | In progress |
+| `BullpenSetup` | Installing the service with launchd | In progress |
+| `bullpend` | The service itself: a socket in front of `BullpenService` | In progress |

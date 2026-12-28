@@ -20,6 +20,7 @@ public struct StatusAsk: Ask {
     }
 }
 
+/// One job with all its `details`.
 public struct ShowAsk: Ask {
     public static let name = "show"
     public typealias Answer = JobReport
@@ -35,16 +36,20 @@ public struct Sender: Codable, Hashable, Sendable {
     public var project: String?
     /// The agent's session, if it has one.
     public var session: String?
+    /// The owner of the Mac in person, who may change every job.
+    public var isPerson: Bool?
 
-    public init(name: String, project: String? = nil, session: String? = nil) {
+    public init(name: String, project: String? = nil, session: String? = nil, isPerson: Bool? = nil) {
         self.name = name
         self.project = project
         self.session = session
+        self.isPerson = isPerson
     }
 
     /// Without a project only the same session counts, or any two scripts would own each other's jobs. So the
     /// command always sends a project, and for a person in Terminal that is the folder they are in.
     public func owns(_ other: Sender) -> Bool {
+        if isPerson == true { return true }
         guard name == other.name, project == other.project else { return false }
         return project != nil || (session != nil && session == other.session)
     }
@@ -71,6 +76,9 @@ public struct AddAsk: Ask {
     public var waitsFor: [JobID]?
     /// Whether the job may pause between frames so another job can run.
     public var allowPauses: Bool?
+    /// Whether frames that are there already make room for the new ones. The old ones are kept apart.
+    public var replaces: Bool?
+    public var placement: Placement?
     public var note: String?
 
     public init(command: [String], directory: String, environment: [String: String], sender: Sender) {
@@ -88,6 +96,8 @@ public struct ControlAsk: Ask {
     public enum Action: String, Codable, Sendable, CaseIterable {
         case pause, resume, cancel, approve
         case stopAfterFrame = "stop_after_frame"
+        /// Like `resume`, and files that are in the way make room. The old ones are kept apart.
+        case resumeReplacing = "resume_replacing"
     }
 
     public var job: JobID
@@ -98,5 +108,212 @@ public struct ControlAsk: Ask {
         self.job = job
         self.action = action
         self.sender = sender
+    }
+}
+
+public struct PriorityAsk: Ask {
+    public static let name = "priority"
+    public typealias Answer = JobReport
+
+    public var job: JobID
+    public var placement: Placement
+    public var sender: Sender
+
+    public init(job: JobID, placement: Placement, sender: Sender) {
+        self.job = job
+        self.placement = placement
+        self.sender = sender
+    }
+}
+
+/// Changes the note a job carries for the next session.
+public struct NoteAsk: Ask {
+    public static let name = "note"
+    public typealias Answer = JobReport
+
+    public var job: JobID
+    public var note: String
+    public var sender: Sender
+
+    public init(job: JobID, note: String, sender: Sender) {
+        self.job = job
+        self.note = note
+        self.sender = sender
+    }
+}
+
+/// What happened to a job, oldest first.
+public struct LogAsk: Ask {
+    public static let name = "log"
+
+    public var job: JobID
+    /// Only lines with a higher number than this.
+    public var after: Int?
+
+    public init(job: JobID, after: Int? = nil) {
+        self.job = job
+        self.after = after
+    }
+
+    public struct Line: Codable, Hashable, Sendable {
+        public var number: Int
+        public var at: Date
+        /// New kinds may appear within version 1.
+        public var kind: String
+        public var text: String
+
+        public init(number: Int, at: Date, kind: String, text: String) {
+            self.number = number
+            self.at = at
+            self.kind = kind
+            self.text = text
+        }
+    }
+    public struct Answer: Codable, Hashable, Sendable {
+        public var lines: [Line]
+        /// There are more. Ask again with the number of the last one as `after`.
+        public var isCut: Bool?
+        public init(lines: [Line], isCut: Bool? = nil) {
+            self.lines = lines
+            self.isCut = isCut
+        }
+    }
+}
+
+/// Without a name it lists all settings. With a value it changes one first.
+public struct SettingsAsk: Ask {
+    public static let name = "settings"
+
+    public var name: String?
+    public var value: String?
+
+    public init(name: String? = nil, value: String? = nil) {
+        self.name = name
+        self.value = value
+    }
+
+    public struct Setting: Codable, Hashable, Sendable {
+        public var name: String
+        public var title: String
+        /// The way it is typed.
+        public var value: String
+        /// The way it reads.
+        public var text: String
+
+        public init(name: String, title: String, value: String, text: String) {
+            self.name = name
+            self.title = title
+            self.value = value
+            self.text = text
+        }
+    }
+    public struct Answer: Codable, Hashable, Sendable {
+        public var settings: [Setting]
+        public init(settings: [Setting]) { self.settings = settings }
+    }
+}
+
+public struct MacAsk: Ask {
+    public static let name = "mac"
+    public typealias Answer = MacReport
+    public init() {}
+}
+
+/// Which service this is.
+public struct AboutAsk: Ask {
+    public static let name = "about"
+    public init() {}
+
+    public struct Answer: Codable, Hashable, Sendable {
+        public var version: String
+        public var process: Int32
+        public init(version: String, process: Int32) {
+            self.version = version
+            self.process = process
+        }
+    }
+}
+
+// MARK: - Turns
+
+/// Puts a script in line that its caller runs itself. The turn belongs to this connection, and ends with it.
+///
+/// Next comes `turn_wait`, then the script, then `turn_end`.
+public struct TurnAsk: Ask {
+    public static let name = "turn"
+    public typealias Answer = JobReport
+
+    public var command: [String]
+    public var directory: String
+    public var sender: Sender
+    public var name: String?
+    public var workload: Workload?
+    public var memoryBytes: Int64?
+    public var expectedSeconds: Double?
+    public var waitsFor: [JobID]?
+    public var placement: Placement?
+    /// Whether the script calls `turn_checkpoint` between its frames.
+    public var allowPauses: Bool?
+
+    public init(command: [String], directory: String, sender: Sender) {
+        self.command = command
+        self.directory = directory
+        self.sender = sender
+    }
+}
+
+/// Answers once the script may run, or never will.
+public struct TurnWaitAsk: Ask {
+    public static let name = "turn_wait"
+    public var job: JobID
+    public init(job: JobID) { self.job = job }
+
+    public struct Answer: Codable, Hashable, Sendable {
+        /// If not, the job was cancelled and the script must not run, or go on.
+        public var mayRun: Bool
+        public init(mayRun: Bool) { self.mayRun = mayRun }
+    }
+}
+
+/// Tells which program the script is, so that its place stays taken for as long as it runs, whatever happens to the
+/// connection.
+public struct TurnStartedAsk: Ask {
+    public static let name = "turn_started"
+    public typealias Answer = JobReport
+    public var job: JobID
+    public var process: Int32
+
+    public init(job: JobID, process: Int32) {
+        self.job = job
+        self.process = process
+    }
+}
+
+/// Between two frames of a script: gives the place away if another job needs it, and answers when it is back.
+public struct TurnCheckpointAsk: Ask {
+    public static let name = "turn_checkpoint"
+    public typealias Answer = TurnWaitAsk.Answer
+    public var job: JobID
+    public init(job: JobID) { self.job = job }
+}
+
+/// Answers when somebody cancels the turn, or when it has ended.
+public struct TurnCancelledAsk: Ask {
+    public static let name = "turn_cancelled"
+    public typealias Answer = TurnWaitAsk.Answer
+    public var job: JobID
+    public init(job: JobID) { self.job = job }
+}
+
+public struct TurnEndAsk: Ask {
+    public static let name = "turn_end"
+    public typealias Answer = JobReport
+    public var job: JobID
+    /// What the script returned.
+    public var exitCode: Int32
+
+    public init(job: JobID, exitCode: Int32) {
+        self.job = job
+        self.exitCode = exitCode
     }
 }

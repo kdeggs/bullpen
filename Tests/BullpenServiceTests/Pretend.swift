@@ -18,6 +18,8 @@ final class PretendMac: MacReader {
         /// What each program takes, once it is asked for.
         var memory: Int64 = 1 << 20
         var freeDisk: Int64?
+        var power: PowerState?
+        var idle: Double?
         /// Holds back what was read until a test opens it.
         var slow: Gate?
     }
@@ -30,7 +32,8 @@ final class PretendMac: MacReader {
                 totalMemory: 128 << 30, freeMemory: state.free, outsideGPUJobs: state.outside,
                 hold: state.hold,
                 memory: Dictionary(uniqueKeysWithValues: ours.map { ($0, state.memory) }),
-                stillRunning: state.stillRunning.intersection(leftOver))
+                stillRunning: state.stillRunning.intersection(leftOver),
+                power: state.power, idleSeconds: state.idle)
         }
         await slow?.wait()
         return reading
