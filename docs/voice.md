@@ -36,6 +36,7 @@ Command names are typed exactly as they are, even where the sentence around them
 
 These are Bullpen's own terms. Keep them, and explain each one once, where it is set:
 
+- **Break:** a pause between two frames of a render, so another job can run. On screen the render is *paused for* that job.
 - **Quick job:** short enough to run between two frames of a long render.
 - **Test frames:** rendered first, then the job waits for approval.
 
