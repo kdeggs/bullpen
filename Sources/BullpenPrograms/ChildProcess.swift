@@ -132,8 +132,8 @@ public final class ChildProcess: @unchecked Sendable {
         var environment =
             setup.environment.sorted { $0.key < $1.key }.map { strdup("\($0.key)=\($0.value)") } + [nil]
         defer {
-            arguments.forEach { free($0) }
-            environment.forEach { free($0) }
+            for argument in arguments { free(argument) }
+            for variable in environment { free(variable) }
         }
         var id: pid_t = 0
         let result = posix_spawn(&id, path, &actions, &attributes, &arguments, &environment)
@@ -202,7 +202,7 @@ public final class ChildProcess: @unchecked Sendable {
                 defer { self.waiting = [:] }
                 return (ending, self.waiting.values)
             }
-            waiting.forEach { $0.resume(returning: ending) }
+            for continuation in waiting { continuation.resume(returning: ending) }
         }
     }
 
