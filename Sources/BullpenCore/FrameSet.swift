@@ -126,7 +126,7 @@ extension FrameSet {
 }
 
 extension FrameSet: CustomStringConvertible {
-    /// The shortest plain form, such as `1-61,88`. Parsing it gives back the same set.
+    /// The shortest plain form, such as `1-60,90`. Parsing it gives back the same set.
     public var description: String {
         ranges.map { $0.count == 1 ? "\($0.lowerBound)" : "\($0.lowerBound)-\($0.upperBound)" }
             .joined(separator: ",")

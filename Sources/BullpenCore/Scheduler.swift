@@ -122,7 +122,7 @@ private struct Round {
         rendering = jobs.values.filter(\.isRendering).sorted { $0.id < $1.id }
         memory =
             snapshot.mac.freeMemory - limits.memoryToKeepFree - rendering.reduce(0) { $0 + $1.stillToTake }
-        graphicsJobs = snapshot.mac.outsideGraphicsJobs + rendering.count(where: { $0.workload == .graphics })
+        graphicsJobs = snapshot.mac.outsideGraphicsJobs + rendering.count(where: { $0.workload == .gpu })
     }
 
     var isAutomatic: Bool { snapshot.order == .automatic }
@@ -263,9 +263,9 @@ private struct Round {
         }
 
         let others = keptRoom(besides: job)
-        if job.workload == .graphics {
+        if job.workload == .gpu {
             if graphicsJobs >= limits.graphicsJobs {
-                let running = rendering.first { $0.workload == .graphics }
+                let running = rendering.first { $0.workload == .gpu }
                 return running.map { .turn(after: $0.id) } ?? .outsideRender
             }
             if graphicsJobs + others.reduce(0, { $0 + $1.graphics }) >= limits.graphicsJobs,
@@ -311,7 +311,7 @@ private struct Round {
         }
         rendering.append(job)
         memory -= job.stillToTake
-        if job.workload == .graphics { graphicsJobs += 1 }
+        if job.workload == .gpu { graphicsJobs += 1 }
     }
 
     /// Keeps room for a job that found none.
@@ -332,9 +332,9 @@ private struct Round {
         guard !kept.contains(where: { $0.id == job.id }) else { return }
         // If it only waits for a graphics render to end, that render's memory comes back with it.
         var returning: Int64 = 0
-        if job.workload == .graphics, graphicsJobs >= limits.graphicsJobs {
+        if job.workload == .gpu, graphicsJobs >= limits.graphicsJobs {
             returning =
-                rendering.filter { $0.workload == .graphics }.map { $0.stillToTake + $0.memoryUsed }.min()
+                rendering.filter { $0.workload == .gpu }.map { $0.stillToTake + $0.memoryUsed }.min()
                 ?? 0
         }
         keep(job, returning: returning)
@@ -350,7 +350,7 @@ private struct Round {
         kept.append(
             Kept(
                 id: job.id, memory: max(0, job.stillToTake - returning),
-                graphics: job.workload == .graphics ? 1 : 0,
+                graphics: job.workload == .gpu ? 1 : 0,
                 alone: job.memoryNeed == nil))
     }
 
@@ -364,7 +364,7 @@ private struct Round {
             guard let job = jobs[id], !job.isRendering, standingReason(job) == nil else { continue }
             keep(job, returning: hosts.reduce(0) { $0 + $1.stillToTake + $1.memoryUsed })
             kept[kept.count - 1].isPromised = true
-            if hosts.contains(where: { $0.workload == .graphics }) { kept[kept.count - 1].graphics = 0 }
+            if hosts.contains(where: { $0.workload == .gpu }) { kept[kept.count - 1].graphics = 0 }
         }
     }
 

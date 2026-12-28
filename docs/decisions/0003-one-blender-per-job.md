@@ -14,5 +14,5 @@ A small Python driver inside Blender renders one frame, reports it and waits for
 
 - A break costs no reload while there is memory for both programs.
 - A frame counts as done only when Bullpen has read it.
-- Simulations that aren't baked may differ when frames are drawn one at a time. Those jobs need a continuous mode without breaks.
+- Simulations that aren't baked may differ when frames are rendered one at a time. Those jobs need a continuous mode without breaks.
 - One movie file can't be built this way, so jobs must save image sequences.

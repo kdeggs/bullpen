@@ -64,7 +64,7 @@ private struct Night {
                 }
             let facts = JobFacts(
                 id: JobID(number),
-                workload: Int.random(in: 0..<4, using: &random) == 0 ? .processor : .graphics,
+                workload: Int.random(in: 0..<4, using: &random) == 0 ? .cpu : .gpu,
                 placement: placement, placedAt: at, waitingSince: at,
                 memoryNeed: Bool.random(using: &random) ? need : nil,
                 forecast: [.seconds(Double(frames) * frameTime + 20), .needsTrial, .unknown]
@@ -142,7 +142,7 @@ private struct Night {
             broken.append("told a program to close and to start")
         }
         let running = work.values.filter { $0.facts.isRendering || started.contains($0.facts.id) }
-        if running.count(where: { $0.facts.workload == .graphics }) > limits.graphicsJobs {
+        if running.count(where: { $0.facts.workload == .gpu }) > limits.graphicsJobs {
             broken.append("over the graphics limit")
         }
         if running.count > 1, running.contains(where: { $0.facts.memoryNeed == nil }) {

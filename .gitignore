@@ -7,8 +7,7 @@ xcuserdata/
 /dist/
 /vendor/
 
-# Private working files. Never commit these.
-/design/
+# Local files. Never commit these.
 /.claude/launch.json
 /.claude/worktrees/
 /.claude/settings.local.json

@@ -8,7 +8,7 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
 
 private func job(
     _ id: Int, _ phase: JobFacts.Phase = .waiting, _ placement: Placement = .automatic,
-    workload: Workload = .graphics, waited: Double = 0, placedAt: Double = 0, front: Double? = nil,
+    workload: Workload = .gpu, waited: Double = 0, placedAt: Double = 0, front: Double? = nil,
     needs: Int64? = 4, uses: Int64 = 0, _ forecast: Forecast = .seconds(3600), loading: Double = 20,
     breaks: Bool = true, given: Double = 0, guestOf: JobID? = nil, after: Set<JobID> = [], disk: Int64? = nil,
     inHours: Bool = true
@@ -48,7 +48,7 @@ struct StartTests {
 
     @Test("A processor job fits beside a render")
     func beside() {
-        let decision = decide([job(1, rendering, uses: 4), job(2, workload: .processor)])
+        let decision = decide([job(1, rendering, uses: 4), job(2, workload: .cpu)])
         #expect(decision.start == [JobID(2)])
     }
 
@@ -63,16 +63,16 @@ struct StartTests {
     func growingMemory() {
         // 30 free, 8 kept, and the render still needs 12 more. That leaves 10.
         let decision = decide(
-            [job(1, rendering, needs: 14, uses: 2), job(2, workload: .processor, needs: 11)], free: 30)
+            [job(1, rendering, needs: 14, uses: 2), job(2, workload: .cpu, needs: 11)], free: 30)
         #expect(decision.waiting[JobID(2)] == .memory(needs: 11 * gb, available: 10 * gb))
     }
 
     @Test("An unmeasured job runs alone")
     func unmeasured() {
         #expect(decide([job(1, needs: nil)]).start == [JobID(1)])
-        let beside = decide([job(1, rendering, uses: 4), job(2, workload: .processor, needs: nil)])
+        let beside = decide([job(1, rendering, uses: 4), job(2, workload: .cpu, needs: nil)])
         #expect(beside.waiting[JobID(2)] == .mustRunAlone(running: JobID(1)))
-        let during = decide([job(1, rendering, needs: nil), job(2, workload: .processor)])
+        let during = decide([job(1, rendering, needs: nil), job(2, workload: .cpu)])
         #expect(during.waiting[JobID(2)] == .beingMeasured(JobID(1)))
     }
 
@@ -107,9 +107,9 @@ struct StartTests {
     func patience() {
         func jobs(_ front: Double) -> [JobFacts] {
             [
-                job(1, rendering, workload: .processor, needs: 10, uses: 10),
-                job(2, workload: .processor, waited: 9000, front: front, needs: 36),
-                job(3, workload: .processor, needs: 5),
+                job(1, rendering, workload: .cpu, needs: 10, uses: 10),
+                job(2, workload: .cpu, waited: 9000, front: front, needs: 36),
+                job(3, workload: .cpu, needs: 5),
             ]
         }
         let early = decide(jobs(60), free: 38)
@@ -124,7 +124,7 @@ struct StartTests {
             [
                 job(1, rendering, needs: 20, uses: 20, breaks: false),
                 job(2, waited: 9000, front: 9000, needs: 20),
-                job(3, workload: .processor, needs: 5),
+                job(3, workload: .cpu, needs: 5),
             ], free: 28)
         #expect(decision.start == [JobID(3)])
     }
@@ -226,7 +226,7 @@ struct PriorityTests {
     @Test("In the order added, nothing passes and nothing is interrupted")
     func asAdded() {
         let decision = decide(
-            [job(1, rendering, uses: 4), job(2, waited: 60), job(3, .waiting, .first, workload: .processor)],
+            [job(1, rendering, uses: 4), job(2, waited: 60), job(3, .waiting, .first, workload: .cpu)],
             order: .asAdded)
         #expect(decision.start.isEmpty && decision.breaks.isEmpty)
         #expect(decision.waiting[JobID(3)] == .turn(after: JobID(2)))
@@ -257,7 +257,7 @@ struct WorthwhileBreakTests {
     @Test("A break for another kind of job is really used")
     func breakAcrossWorkloads() {
         let jobs = [
-            job(1, rendering, workload: .processor, needs: 30, uses: 30),
+            job(1, rendering, workload: .cpu, needs: 30, uses: 30),
             job(2, .waiting, .automatic, needs: 20, .seconds(60)),
         ]
         #expect(decide(jobs, free: 18).breaks == [JobID(1): JobID(2)])
@@ -278,8 +278,8 @@ struct WorthwhileBreakTests {
     func unmeasuredFront() {
         func small(front: Double) -> Scheduler.Decision {
             decide([
-                job(1, rendering, workload: .processor, uses: 4, breaks: false),
-                job(2, waited: 9000, front: front, needs: nil), job(3, workload: .processor, needs: 2),
+                job(1, rendering, workload: .cpu, uses: 4, breaks: false),
+                job(2, waited: 9000, front: front, needs: nil), job(3, workload: .cpu, needs: 2),
             ])
         }
         #expect(small(front: 60).start == [JobID(3)])
@@ -302,7 +302,7 @@ struct WorthwhileBreakTests {
         let decision = decide(
             [
                 job(1, .onBreak(loaded: true), needs: 25, uses: 25), job(2, .waiting, .first, needs: 30),
-                job(3, workload: .processor, needs: 12, breaks: false),
+                job(3, workload: .cpu, needs: 12, breaks: false),
             ], free: 23)
         #expect(decision.close == [JobID(1): JobID(2)] && decision.start.isEmpty)
         #expect(decision.waiting[JobID(3)] == .roomKeptFor(JobID(2)))
@@ -314,7 +314,7 @@ struct WorthwhileBreakTests {
             [
                 job(1, .rendering(breakFor: JobID(2)), needs: 20, uses: 20),
                 job(2, .waiting, .first, needs: 38),
-                job(3, workload: .processor, needs: 5),
+                job(3, workload: .cpu, needs: 5),
             ], free: 28)
         #expect(decision.breaks == [JobID(1): JobID(2)] && decision.start.isEmpty)
     }
@@ -337,7 +337,7 @@ struct WorthwhileBreakTests {
         let several = decide(
             [
                 job(1, rendering, needs: 4, uses: 4),
-                job(2, rendering, workload: .processor, needs: 20, uses: 20),
+                job(2, rendering, workload: .cpu, needs: 20, uses: 20),
                 job(3, .waiting, .first, needs: 30),
             ], free: 24)
         #expect(several.breaks == [JobID(1): JobID(3), JobID(2): JobID(3)])
@@ -348,8 +348,8 @@ struct WorthwhileBreakTests {
         let decision = decide(
             [
                 job(1, .onBreak(loaded: true), needs: 24, uses: 24),
-                job(2, .rendering(breakFor: JobID(3)), workload: .processor, needs: 14, uses: 14),
-                job(3, .waiting, .first, workload: .processor, needs: 28),
+                job(2, .rendering(breakFor: JobID(3)), workload: .cpu, needs: 14, uses: 14),
+                job(3, .waiting, .first, workload: .cpu, needs: 28),
             ], free: 10)
         #expect(decision.start.isEmpty && decision.breaks == [JobID(2): JobID(3)])
         #expect(decision.waiting[JobID(1)] == .onBreak(for: JobID(3)))
@@ -359,7 +359,7 @@ struct WorthwhileBreakTests {
     func keptRoomAndBreaks() {
         let decision = decide(
             [
-                job(1, rendering, workload: .processor, needs: 20, uses: 20, breaks: false),
+                job(1, rendering, workload: .cpu, needs: 20, uses: 20, breaks: false),
                 job(2, rendering, .background, uses: 4), job(3, waited: 9000, front: 9000, needs: 30),
                 job(4, waited: 10, needs: 4),
             ], free: 24)
@@ -372,8 +372,8 @@ struct WorthwhileBreakTests {
             [
                 job(1, .onBreak(loaded: true), needs: 10, uses: 10),
                 job(4, rendering, needs: 2, uses: 2, .seconds(60), guestOf: JobID(1)),
-                job(2, workload: .processor, waited: 9000, front: 9000, needs: 38),
-                job(3, workload: .processor, needs: 5),
+                job(2, workload: .cpu, waited: 9000, front: 9000, needs: 38),
+                job(3, workload: .cpu, needs: 5),
             ], free: 36)
         #expect(decision.front == JobID(2))
         #expect(decision.waiting[JobID(3)] == .roomKeptFor(JobID(2)))
@@ -429,7 +429,7 @@ struct WorthwhileBreakTests {
         let decision = decide(
             [
                 job(1, rendering, needs: 21, uses: 5, given: 283),
-                job(2, .waiting, .automatic, workload: .processor, needs: 21, .needsTrial),
+                job(2, .waiting, .automatic, workload: .cpu, needs: 21, .needsTrial),
             ], free: 42)
         #expect(decision.breaks.isEmpty)
     }
@@ -443,7 +443,7 @@ struct WorthwhileBreakTests {
 
 @Suite("Words")
 struct WaitReasonTests {
-    @Test("Every reason names the state first, in the words of docs/voice.md")
+    @Test("Reasons use the words of docs/voice.md")
     func sentences() {
         let one = JobID(1)
         let expected: [(WaitReason, String)] = [
@@ -456,27 +456,40 @@ struct WaitReasonTests {
             (.jobs([JobID(3), JobID(4)]), "Waiting for job 3 and job 4"),
             (
                 .disk(free: 9_500_000_000, lowest: 50_000_000_000),
-                "Waiting for disk space. 9.5 GB is free, 50 GB is kept free"
+                "Waiting for disk space. 9.5 GB is free, at least 50 GB must stay free"
             ),
             (
                 .tooBig(needs: 60 * gb, most: 56 * gb),
-                "Needs 60 GB of memory. The current limit allows 56 GB"
+                "Needs 60 GB of memory. Renders on this Mac can use up to 56 GB"
             ),
             (.turn(after: one), "Queued behind job 1"),
             (.outsideRender, "Waiting for a render started outside Bullpen"),
             (
                 .memory(needs: 18 * gb, available: 15 * gb),
-                "Waiting for memory. Needs 18 GB, 15 GB is available"
+                "Waiting for 18 GB of memory, 15 GB is available"
             ),
-            (.lowMemory(free: 5 * gb, keep: 8 * gb), "Waiting for memory. 5 GB is free, 8 GB is kept free"),
+            (
+                .lowMemory(free: 5 * gb, keep: 8 * gb),
+                "Waiting for memory. 5 GB is free, at least 8 GB must stay free"
+            ),
             (.mustRunAlone(running: one), "Runs alone the first time. Waiting for job 1"),
-            (.beingMeasured(one), "Waiting while the memory use of job 1 is measured"),
-            (.roomKeptFor(one), "Waiting so job 1 can start first"),
+            (.beingMeasured(one), "Waiting for the memory use of job 1 to be measured"),
+            (.roomKeptFor(one), "Waiting to leave room for job 1"),
             (.nextBreak(of: one), "Runs after the current frame of job 1"),
-            (.closing(one), "Waiting for job 1 to close and free its memory"),
+            (.closing(one), "Waiting for the program of job 1 to close and free its memory"),
             (.onBreak(for: one), "Paused for job 1"),
         ]
         for (reason, sentence) in expected { #expect(reason.sentence() == sentence) }
         #expect(WaitReason.turn(after: one).sentence { _ in "Opening shot" } == "Queued behind Opening shot")
+    }
+
+    @Test("Two amounts that differ never look the same")
+    func closeAmounts() {
+        #expect(
+            WaitReason.memory(needs: 18 * gb, available: 18 * gb - gb / 4).sentence()
+                == "Waiting for 18 GB of memory, 17.75 GB is available")
+        #expect(
+            WaitReason.disk(free: 49_800_000_000, lowest: 50_000_000_000).sentence()
+                == "Waiting for disk space. 49.8 GB is free, at least 50 GB must stay free")
     }
 }

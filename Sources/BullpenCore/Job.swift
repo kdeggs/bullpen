@@ -15,9 +15,9 @@ public struct JobID: Hashable, Sendable, Codable, Comparable, CustomStringConver
     public var description: String { "\(number)" }
 }
 
-/// What a job mostly uses. Graphics jobs share a limit, because two at once can reset the chip.
+/// What a job mostly uses. GPU jobs share a limit, because too many at once can reset the GPU.
 public enum Workload: String, Sendable, Codable, CaseIterable {
-    case graphics, processor
+    case gpu, cpu
 }
 
 /// Where a job stands in line, and who decides that.
@@ -48,7 +48,7 @@ public enum LineOrder: String, Sendable, Codable, CaseIterable {
 
 /// How long a job should take, loading included, and how Bullpen knows.
 public enum Forecast: Hashable, Sendable {
-    /// From finished frames, past renders or the sender.
+    /// From finished frames, past renders or whoever submitted the job.
     case seconds(Double)
     /// Unknown, but one frame can be drawn and measured.
     case needsTrial

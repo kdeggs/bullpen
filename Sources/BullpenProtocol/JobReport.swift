@@ -13,7 +13,8 @@ public struct JobReport: Codable, Hashable, Sendable {
         public static let held = State(rawValue: "held")
         public static let waiting = State(rawValue: "waiting")
         public static let rendering = State(rawValue: "rendering")
-        public static let onBreak = State(rawValue: "on_break")
+        /// Stands still between frames so another job can run.
+        public static let pausedForJob = State(rawValue: "paused_for_job")
         public static let paused = State(rawValue: "paused")
         public static let needsApproval = State(rawValue: "needs_approval")
         public static let finished = State(rawValue: "finished")
@@ -43,7 +44,7 @@ public struct JobReport: Codable, Hashable, Sendable {
     public var hasEnded: Bool {
         switch state {
         case .finished, .failed, .cancelled: true
-        case .held, .waiting, .rendering, .onBreak, .paused, .needsApproval: false
+        case .held, .waiting, .rendering, .pausedForJob, .paused, .needsApproval: false
         default: endedAt != nil
         }
     }
@@ -82,7 +83,7 @@ public struct TimeLeft: Codable, Hashable, Sendable {
 
         public static let recentFrames = Basis(rawValue: "recent_frames")
         public static let pastRender = Basis(rawValue: "past_render")
-        public static let sender = Basis(rawValue: "sender")
+        public static let submitter = Basis(rawValue: "submitter")
     }
 
     public var leastSeconds: Double
