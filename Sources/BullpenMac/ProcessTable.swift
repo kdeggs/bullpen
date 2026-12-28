@@ -1,0 +1,215 @@
+import Darwin
+import Foundation
+
+/// One run of one program. macOS reuses process numbers, so the number alone could mean a different program later.
+public struct ProcessIdentity: Hashable, Sendable, Codable {
+    public var pid: Int32
+    /// Microseconds since 1970. A whole number, so it survives being stored and compared.
+    public var startedAt: Int64
+
+    public init(pid: Int32, startedAt: Int64) {
+        self.pid = pid
+        self.startedAt = startedAt
+    }
+
+    public var startTime: Date { Date(timeIntervalSince1970: Double(startedAt) / 1_000_000) }
+}
+
+/// What is known about a process. Anything macOS didn't tell is nil.
+public struct RunningProcess: Hashable, Sendable {
+    public var identity: ProcessIdentity
+    public var parent: Int32
+    public var group: Int32
+    public var executable: String?
+    /// Starts with the name the program was called by.
+    public var arguments: [String]?
+    public var workingDirectory: String?
+    /// Bytes, as "Memory" in Activity Monitor counts them, including compressed memory.
+    public var footprint: Int64?
+
+    public var pid: Int32 { identity.pid }
+
+    public init(
+        identity: ProcessIdentity, parent: Int32, group: Int32, executable: String? = nil,
+        arguments: [String]? = nil, workingDirectory: String? = nil, footprint: Int64? = nil
+    ) {
+        self.identity = identity
+        self.parent = parent
+        self.group = group
+        self.executable = executable
+        self.arguments = arguments
+        self.workingDirectory = workingDirectory
+        self.footprint = footprint
+    }
+}
+
+/// The processes of one user at one moment.
+public struct ProcessTable: Sendable {
+    public let processes: [RunningProcess]
+    private let byPID: [Int32: RunningProcess]
+    private let byParent: [Int32: [RunningProcess]]
+
+    public init(_ processes: [RunningProcess]) {
+        self.processes = processes
+        byPID = Dictionary(processes.map { ($0.pid, $0) }, uniquingKeysWith: { $1 })
+        byParent = Dictionary(grouping: processes, by: \.parent)
+    }
+
+    /// Nil if that run has ended, even if its number is in use again.
+    public subscript(identity: ProcessIdentity) -> RunningProcess? {
+        guard let process = byPID[identity.pid], process.identity == identity else { return nil }
+        return process
+    }
+
+    /// The group, and everything its processes started, in whatever group that is now.
+    ///
+    /// A process that left the group and whose parent has quit belongs to launchd, and can't be traced back.
+    public func members(ofGroup group: Int32) -> [RunningProcess] {
+        var found = processes.filter { $0.group == group }
+        var seen = Set(found.map(\.pid))
+        var next = 0
+        while next < found.count {
+            for child in byParent[found[next].pid] ?? [] where seen.insert(child.pid).inserted {
+                found.append(child)
+            }
+            next += 1
+        }
+        return found
+    }
+
+    /// Nil if the group has no processes, or if one of them can't be read, because the sum would be too low.
+    public func memory(ofGroup group: Int32) -> Int64? {
+        let members = members(ofGroup: group)
+        guard !members.isEmpty else { return nil }
+        var sum: Int64 = 0
+        for member in members {
+            guard let footprint = member.footprint else { return nil }
+            sum += footprint
+        }
+        return sum
+    }
+}
+
+// MARK: - Reading
+
+extension ProcessTable {
+    /// The current user's processes. Ones that have exited or exit during the read are left out.
+    ///
+    /// Nil if macOS doesn't give the list.
+    public static func now() -> ProcessTable? {
+        guard let list = list() else { return nil }
+        // One buffer for every process, because arguments can take up to a megabyte.
+        let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: argumentLimit(), alignment: 16)
+        defer { buffer.deallocate() }
+        return ProcessTable(list.compactMap { read($0, buffer: buffer) })
+    }
+
+    private static func list() -> [kinfo_proc]? {
+        var name = [CTL_KERN, KERN_PROC, KERN_PROC_UID, Int32(bitPattern: geteuid())]
+        let stride = MemoryLayout<kinfo_proc>.stride
+        // The list can grow between asking for its size and reading it.
+        for _ in 0..<5 {
+            var size = 0
+            guard sysctl(&name, 4, nil, &size, nil, 0) == 0 else { return nil }
+            var list = [kinfo_proc](repeating: kinfo_proc(), count: size / stride + 32)
+            size = list.count * stride
+            if sysctl(&name, 4, &list, &size, nil, 0) == 0 {
+                return Array(list.prefix(size / stride))
+            }
+            guard errno == ENOMEM else { return nil }
+        }
+        return nil
+    }
+
+    private static func read(_ info: kinfo_proc, buffer: UnsafeMutableRawBufferPointer) -> RunningProcess? {
+        // A zombie has finished and only waits for its parent to notice.
+        guard Int32(info.kp_proc.p_stat) != SZOMB else { return nil }
+        let pid = info.kp_proc.p_pid
+        let start = info.kp_proc.p_un.__p_starttime
+
+        var usage = rusage_info_v4()
+        let result = withUnsafeMutablePointer(to: &usage) { pointer in
+            pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
+                proc_pid_rusage(pid, RUSAGE_INFO_V4, $0)
+            }
+        }
+        if result != 0, errno == ESRCH { return nil }
+
+        let launch = launch(of: pid, buffer: buffer)
+        return RunningProcess(
+            identity: ProcessIdentity(
+                pid: pid, startedAt: Int64(start.tv_sec) * 1_000_000 + Int64(start.tv_usec)),
+            parent: info.kp_eproc.e_ppid,
+            group: info.kp_eproc.e_pgid,
+            executable: path(of: pid, buffer: buffer) ?? launch?.executable,
+            arguments: launch?.arguments,
+            workingDirectory: workingDirectory(of: pid),
+            footprint: result == 0 ? Int64(clamping: usage.ri_phys_footprint) : nil)
+    }
+
+    private static func argumentLimit() -> Int {
+        var limit: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        guard sysctlbyname("kern.argmax", &limit, &size, nil, 0) == 0, limit > 0 else { return 1 << 20 }
+        return Int(limit)
+    }
+
+    private static func launch(of pid: Int32, buffer: UnsafeMutableRawBufferPointer) -> Launch? {
+        var name = [CTL_KERN, KERN_PROCARGS2, pid]
+        var size = buffer.count
+        guard sysctl(&name, 3, buffer.baseAddress, &size, nil, 0) == 0 else { return nil }
+        return Launch(UnsafeRawBufferPointer(rebasing: buffer[..<size]))
+    }
+
+    private static func path(of pid: Int32, buffer: UnsafeMutableRawBufferPointer) -> String? {
+        // libproc refuses a larger buffer than four paths.
+        let length = proc_pidpath(pid, buffer.baseAddress, UInt32(min(buffer.count, 4 * Int(MAXPATHLEN))))
+        guard length > 0 else { return nil }
+        return String(decoding: buffer[..<Int(length)], as: UTF8.self)
+    }
+
+    private static func workingDirectory(of pid: Int32) -> String? {
+        var info = proc_vnodepathinfo()
+        let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, size) == size else { return nil }
+        let path = withUnsafeBytes(of: info.pvi_cdir.vip_path) {
+            String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
+        }
+        return path.isEmpty ? nil : path
+    }
+
+    /// How a program was started, from the block of memory macOS keeps about it.
+    struct Launch: Equatable {
+        var executable: String
+        var arguments: [String]
+
+        init(executable: String, arguments: [String]) {
+            self.executable = executable
+            self.arguments = arguments
+        }
+
+        /// The block is the number of arguments, the program's path, padding, the arguments and then the environment.
+        /// The environment can hold passwords, so nothing after the last argument is read.
+        init?(_ block: some Collection<UInt8>) {
+            let head = block.prefix(4)
+            guard head.count == 4 else { return nil }
+            var count = head.reversed().reduce(0) { $0 << 8 | Int($1) }
+            var rest = block.dropFirst(4)
+
+            func next() -> String? {
+                guard let end = rest.firstIndex(of: 0) else { return nil }
+                defer { rest = rest[rest.index(after: end)...] }
+                return String(decoding: rest[..<end], as: UTF8.self)
+            }
+            guard let path = next() else { return nil }
+            rest = rest.drop { $0 == 0 }
+            var arguments: [String] = []
+            while count > 0 {
+                guard let argument = next() else { return nil }
+                arguments.append(argument)
+                count -= 1
+            }
+            self.init(executable: path, arguments: arguments)
+        }
+    }
+}
