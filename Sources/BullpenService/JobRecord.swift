@@ -1,4 +1,5 @@
 import BullpenCore
+import BullpenPrograms
 import BullpenProtocol
 import Foundation
 
@@ -26,6 +27,19 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         public var note: String?
     }
 
+    /// What Bullpen found out by running the job. It saves asking the program again.
+    public struct Findings: Hashable, Sendable, Codable {
+        /// The most memory the job has used.
+        public var memoryBytes: Int64?
+        /// From starting the program until it was ready for the first frame.
+        public var loadingSeconds: Double?
+        public var scene: SceneFacts?
+        /// Where the frames go: what the sender said, or else what the scene says.
+        public var folder: String?
+
+        public init() {}
+    }
+
     /// What a restart must not forget. Whether a program is open right now isn't part of it.
     public enum State: String, Hashable, Sendable, Codable {
         case waiting, rendering, paused
@@ -46,6 +60,7 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
     public var reason: String?
     /// Whether the test frames were approved.
     public var isApproved: Bool
+    public var findings = Findings()
 
     /// The state as it looks after the service or the Mac restarted. Nothing renders any more.
     public var afterRestart: JobRecord {
@@ -58,6 +73,8 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
 /// One frame of a job, once something has happened to it.
 public struct FrameRecord: Hashable, Sendable {
     public enum State: String, Hashable, Sendable, Codable {
+        /// Checked, and on its way into the output folder. After a crash, this says the file there is ours.
+        case placing
         /// Read back in full and moved into place.
         case done
         /// Every retry failed.

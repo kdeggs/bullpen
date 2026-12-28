@@ -48,7 +48,7 @@ public final class Store: @unchecked Sendable {
                     CREATE TABLE job (
                         id INTEGER PRIMARY KEY AUTOINCREMENT, state TEXT NOT NULL, request TEXT NOT NULL,
                         placement TEXT NOT NULL, placedAt REAL NOT NULL, addedAt REAL NOT NULL, startedAt REAL,
-                        endedAt REAL, reason TEXT, isApproved INTEGER NOT NULL)
+                        endedAt REAL, reason TEXT, isApproved INTEGER NOT NULL, findings TEXT NOT NULL)
                     """)
                 try database.run("CREATE INDEX jobState ON job (state)")
                 try database.run(
@@ -73,12 +73,13 @@ public final class Store: @unchecked Sendable {
         try locked { database in
             try database.run(
                 """
-                INSERT INTO job (state, request, placement, placedAt, addedAt, isApproved)
-                VALUES (?, ?, ?, ?, ?, 0)
+                INSERT INTO job (state, request, placement, placedAt, addedAt, isApproved, findings)
+                VALUES (?, ?, ?, ?, ?, 0, ?)
                 """,
                 [
                     .text(JobRecord.State.waiting.rawValue), .text(try Self.json(request)),
                     .text(placement.description), Self.value(now), Self.value(now),
+                    .text(try Self.json(JobRecord.Findings())),
                 ])
             return JobRecord(
                 id: JobID(database.lastID), request: request, state: .waiting, placement: placement,
@@ -97,14 +98,14 @@ public final class Store: @unchecked Sendable {
                 try database.run(
                     """
                     UPDATE job SET state = ?, request = ?, placement = ?, placedAt = ?, startedAt = ?,
-                    endedAt = ?, reason = ?, isApproved = ? WHERE id = ?
+                    endedAt = ?, reason = ?, isApproved = ?, findings = ? WHERE id = ?
                     """,
                     [
                         .text(record.state.rawValue), .text(try Self.json(record.request)),
                         .text(record.placement.description), Self.value(record.placedAt),
                         Self.value(record.startedAt), Self.value(record.endedAt),
                         record.reason.map { .text($0) } ?? .null, .integer(record.isApproved ? 1 : 0),
-                        Self.value(id),
+                        .text(try Self.json(record.findings)), Self.value(id),
                     ])
                 return record
             }
@@ -201,7 +202,8 @@ public final class Store: @unchecked Sendable {
             startedAt: row.isNull("startedAt") ? nil : date(try row.real("startedAt")),
             endedAt: row.isNull("endedAt") ? nil : date(try row.real("endedAt")),
             reason: row.isNull("reason") ? nil : try row.text("reason"),
-            isApproved: try row.integer("isApproved") != 0)
+            isApproved: try row.integer("isApproved") != 0,
+            findings: try value(try row.text("findings")))
     }
 
     private static func frame(_ row: Database.Row) throws -> FrameRecord {
