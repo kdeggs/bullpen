@@ -83,12 +83,10 @@ public struct BlenderCommand: Hashable, Sendable {
     private static func frames(_ text: String, addedTo earlier: FrameSet?) throws(Problem) -> FrameSet {
         if text.hasPrefix("+") || text.hasPrefix("-") { throw .relativeFrame(text) }
         // Blender writes a range as 1..10.
-        let plain = text.replacing("..", with: "-")
-        guard
-            let frames = try? FrameSet(
-                parsing: [earlier?.description, plain].compactMap(\.self).joined(separator: ","))
-        else { throw .badFrames(text) }
-        return frames
+        guard let frames = try? FrameSet(parsing: text.replacing("..", with: "-")) else {
+            throw .badFrames(text)
+        }
+        return earlier?.union(frames) ?? frames
     }
 
     /// Options whose next word is a value, so that a value such as `-a` isn't taken for an option.
