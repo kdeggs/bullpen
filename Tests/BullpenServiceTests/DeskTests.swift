@@ -47,7 +47,7 @@ struct DeskTests {
     private func close() async throws {
         for job in try store.queue() { try await engine.cancel(job.id) }
         listener.close()
-        try? FileManager.default.removeItem(at: home.folder)
+        try FileManager.default.removeItem(at: home.folder)
     }
 
     private func client() throws -> Client { try Client(path: home.socket) }
@@ -508,7 +508,11 @@ struct DeskTests {
         #expect(try store.job(job)?.state == .cancelled)
         try await close()
     }
+}
 
+/// These need no service.
+@Suite("What a command says about its job")
+struct CommandNameTests {
     @Test(
         "Jobs get a name that says what they are, and count as GPU jobs unless they are known not to",
         arguments: [

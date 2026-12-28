@@ -180,6 +180,7 @@ struct CommandWorkerTests {
 
     @Test("The frame number and the folder take their places in the command")
     func fill() {
+        defer { remove() }
         let filled = CommandWorker.fill(
             ["render", "{frame}", "--out={into}/{frame:4}.png", "{frame:2}"], frame: 7, into: "/a b")
         #expect(filled == ["render", "7", "--out=/a b/0007.png", "07"])
