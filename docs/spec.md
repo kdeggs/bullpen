@@ -213,6 +213,18 @@ Agents can't post issues themselves unless the owner turns that on, because issu
 - Each job records who submitted it. The owner approves changes to someone else's job.
 - Render programs and AI agents appear with their own icons, small and in their original colors. macOS supplies the icon of any installed app. A program without an app icon shows its logo if the owner's rules allow it, and its name if not.
 
+### Updates
+
+- Bullpen can look for a new version on GitHub once a day, if the owner said yes to that at the first run or in Settings. Until then it looks only when somebody asks it to.
+- A new version shows in Settings, in the menu bar item and with `bullpen update`, along with what changed.
+- Nothing is installed until the owner says so, in the app or with `bullpen update`. When an agent asks, the owner approves in the app or its notification.
+- The app, the command and the service are updated together.
+- **An update waits for a safe moment.** No new job starts. A render pauses after the frame it is on, and a command that runs as one piece runs to its end. Scripts started with `bullpen turn` keep running, and their checkpoints work with the new version. Bullpen says what it waits for, and the update can be cancelled until it begins. Afterwards the queue resumes by itself.
+- Only a release that is signed by Bullpen's developer and checked by Apple is installed.
+- If the new version doesn't answer within a minute, Bullpen goes back to the previous one and keeps the queue.
+- If this account can't change the folder Bullpen is in, Bullpen says so and installs nothing.
+- A copy that was built from source isn't replaced. Bullpen shows that there is a new version and how to build it.
+
 ## How it works
 
 ### Job states
@@ -285,6 +297,7 @@ A crash at any point leaves either a finished frame or none. After a restart, Bu
 | The Mac restarts | Jobs resume after the owner logs in |
 | A drive is unplugged or full | The job pauses and resumes when the drive is back or has room |
 | The scene changes | The job goes on, and Bullpen lists which frames came from which version |
+| A new version doesn't start | Goes back to the previous version and keeps the queue |
 
 ### How time left is worked out
 
@@ -303,12 +316,13 @@ A crash at any point leaves either a finished frame or none. After a restart, Bu
 | Frames being rendered, and replaced frames | A hidden `.bullpen` folder in the output folder |
 | Job settings kept with a project | `bullpen.json`, only if someone makes one |
 | Feedback drafts | `~/Library/Application Support/Bullpen/feedback` |
+| The previous version, and a copy of the queue | With the queue, until the new version has started |
 
 A job saves its command, its folder, `PATH` and the variables its sender names. It never saves the sender's whole environment, which often holds passwords and keys.
 
 ## The command line
 
-The `bullpen` command is an equal way in, for people, scripts and AI agents. It does everything the app does, except approve skipping the wait or changing someone else's job, works with the app closed, and shows up in the app's queue and history.
+The `bullpen` command is an equal way in, for people, scripts and AI agents. It works with the app closed and shows up in the app's queue and history. It does everything the app does, except approve what an agent asks for, such as skipping the wait, changing someone else's job or installing an update.
 
 | Command | What it does |
 | --- | --- |
@@ -331,6 +345,7 @@ The `bullpen` command is an equal way in, for people, scripts and AI agents. It 
 | `bullpen mac` | Live readings for this Mac |
 | `bullpen settings` | See or change limits |
 | `bullpen service` | Install, restart or remove the background service |
+| `bullpen update` | Look for a new version, see what changed and install it |
 | `bullpen guide` | How scripts and AI agents use Bullpen |
 | `bullpen checkpoint` | Called by a script between its frames, to allow a break there |
 | `bullpen feedback` | Save a draft about a missing feature, for the owner to review and post. Without options, it lists the drafts |
@@ -389,7 +404,8 @@ Leaving `bullpen run` while the job goes on returns 5, or 130 after Ctrl-C, so t
 
 **Privacy**
 
-- Bullpen sends nothing anywhere, except feedback the owner posts or lets agents post. It has no account, no usage tracking and no crash reporting service.
+- Bullpen sends nothing about the owner, this Mac or its jobs anywhere, except feedback the owner posts or lets agents post. It has no account, no usage tracking and no crash reporting service.
+- Looking for a new version and downloading it are requests to GitHub. GitHub sees this Mac's internet address, as it does when someone opens the releases page. Bullpen adds nothing about the owner or the jobs.
 - The service can be reached only by the owner's own user account on this Mac, not over the network.
 - Feedback drafts leave out file paths, project names and commands. The owner reads each draft before it goes to GitHub, unless they let agents post themselves.
 
@@ -479,6 +495,11 @@ Each line is done when its test passes. The step is the one in the build order t
 | A1 | A new agent session can pick up a job | Claude Code and Codex each finish a half-done job from the command alone | 1 |
 | A2 | Agents aren't forced | With a task Bullpen can't do, the agent finishes it another way and saves a feedback draft | 1 |
 | A3 | The switch leaves no trace | Turning it off restores the folder exactly, and a guide the owner edited isn't removed without asking | 3 |
+| R1 | An update costs no frame | Changing between two builds during a Blender render, a script with checkpoints and a command in one piece loses no finished frame. Bullpen says what it waits for, cancelling changes nothing, and the queue resumes by itself | 2 |
+| R2 | A failed update undoes itself | A new version that crashes, never answers or has changed the queue file each leave the previous one running with the same queue | 2 |
+| R3 | Only a genuine release is installed | A changed, an older and a differently signed download are each refused, and the installed version keeps running | 5 |
+| R4 | Updating is the owner's choice | By itself, Bullpen asks GitHub at most once a day, and not at all before the owner said yes. An agent's request to install waits for approval, and a copy built from source is left as it is | 5 |
+| R5 | A release can update itself | While a job renders, an installed release updates from GitHub to the next one, in the app and with the command. All parts report the same version, and a release that Apple hasn't checked is refused | 6 |
 | U1 | Everyone can use the app | Every screen works with VoiceOver and the keyboard alone, in both looks | 6 |
 | U2 | Bullpen stays out of the way | Every speed limit above is met during a real render | 6 |
 
@@ -487,15 +508,15 @@ Each line is done when its test passes. The step is the one in the build order t
 All six steps are part of version 1. The core comes first, so the extras can't hold it up.
 
 1. The background service and command line: taking turns, the queue, resume, storage and picking up a job. Proven on a short real Blender render of a free demo scene before the app starts.
-2. Priority and quick jobs, GPU reset handling, and the Live and Mac screens.
+2. Priority and quick jobs, GPU reset handling, updating the service while jobs run, and the Live and Mac screens.
 3. New render, Settings, approvals, the menu bar item, and the Claude Code and Codex support.
 4. The Frames screen, automatic checks and re-render.
-5. The extras: compare, histogram, contact sheet, playback with audio, EXR color, video presets and the plug-in format.
-6. Release: every requirement checked on the finished build, and the documentation completed.
+5. The extras: compare, histogram, contact sheet, playback with audio, EXR color, video presets and the plug-in format. Updates in the app and with the command come last, tested with releases made for the test.
+6. Release: signed releases on GitHub, an update from one to the next, every requirement checked on the finished build, and the documentation completed.
 
 ## What finished means
 
-- Every version 1 feature works in the app and from the command line, on a Mac with no earlier setup. The one exception is the owner's approval to skip the wait or change someone else's job, which is given only in the app or its notification.
+- Every version 1 feature works in the app and from the command line, on a Mac with no earlier setup. The one exception is the owner's approval of what an agent asks for, to skip the wait, change someone else's job or install an update, which is given only in the app or its notification.
 - The app and the command line use the same documented background service, with no private shortcuts.
 - Quitting the app, a crashed render, a restart and a full disk have each been tested, with no finished frame lost.
 - Every number on screen has been checked against its source.
@@ -505,6 +526,7 @@ All six steps are part of version 1. The core comes first, so the extras can't h
 - Two agents starting renders at the same moment never go over the GPU limit.
 - A quick job has gone in between the frames of a long render, and both came out complete.
 - A new session with no memory has picked up a half-finished job using only the command line.
+- An installed release has updated itself to the next one while a job was rendering, with no finished frame lost.
 
 ## Risks
 
@@ -516,3 +538,4 @@ All six steps are part of version 1. The core comes first, so the extras can't h
 | The Mac readings library falls behind a macOS update | Pin its version, test each reading and hide what fails |
 | GPU use can't be matched to a program | Show it for the whole Mac only |
 | Agents skip Bullpen because it is one more thing to learn | Keep the first step to one word in front of their command |
+| Updates need a paid Apple Developer membership and a public place for releases | Build and test them with releases made for the test, and have both before the release step begins |
