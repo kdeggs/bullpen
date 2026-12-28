@@ -31,6 +31,25 @@ public enum Scheduler {
     }
 
     public static func decide(_ snapshot: QueueSnapshot) -> Decision {
+        var current = snapshot
+        while true {
+            let decision = decideOnce(current)
+            // A render that isn't asked to stop for the same job as before gives that job no room, so decide again
+            // without counting on it. This ends, because there are fewer such renders each time.
+            var isSettled = true
+            for index in current.jobs.indices {
+                let job = current.jobs[index]
+                guard case .rendering(let other?) = job.phase, decision.breaks[job.id] != other else {
+                    continue
+                }
+                current.jobs[index].phase = .rendering(breakFor: nil)
+                isSettled = false
+            }
+            if isSettled { return decision }
+        }
+    }
+
+    private static func decideOnce(_ snapshot: QueueSnapshot) -> Decision {
         let round = Round.granted(snapshot)
         guard snapshot.order == .automatic else { return round.decision }
         let planner = BreakPlanner(snapshot: snapshot, round: round)
@@ -120,6 +139,11 @@ private struct Round {
                 decision.waiting[job.id] = reason
             } else if let other = decision.close[job.id] {
                 decision.waiting[job.id] = .onBreak(for: other)
+                // It is still next, and will need all its memory again.
+                var closed = job
+                closed.phase = .onBreak(loaded: false)
+                closed.memoryUsed = 0
+                keepRoom(for: closed)
             } else if !isAutomatic, let ahead = blockedAhead {
                 decision.waiting[job.id] = .turn(after: ahead)
             } else if let reason = roomReason(job) {
@@ -534,7 +558,8 @@ private struct BreakPlanner {
             // The others now wait for this job, not for the render it replaces.
             for (other, reason) in Self.settle(after).decision.waiting {
                 switch decision.waiting[other] {
-                case .turn?, .memory?: decision.waiting[other] = reason
+                case .turn(let host)? where pausing.contains(host): decision.waiting[other] = reason
+                case .memory?: decision.waiting[other] = reason
                 default: break
                 }
             }
