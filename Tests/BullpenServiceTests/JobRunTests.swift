@@ -207,6 +207,24 @@ struct JobRunTests {
         #expect(FileManager.default.fileExists(atPath: unfinished.path))
     }
 
+    @Test("After a restart, something that isn't a file in place of a frame is rendered again")
+    func linkInStagingAfterRestart() async throws {
+        defer { remove() }
+        let job = try add()
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let placer = FramePlacer(output: output)
+        for frame in [1, 2] {
+            let staging = try placer.makeStagingFolder(for: "\(store.id)-job\(job)-\(frame)")
+            try FileManager.default.createSymbolicLink(
+                atPath: staging.appending(path: "\(frame).png").path, withDestinationPath: "nowhere")
+            if frame == 2 { try Data().write(to: staging.appending(path: FramePlacer.finishedMark)) }
+        }
+        try store.record(FrameRecord(job: job, frame: 1, state: .placing, files: [], attempts: 1, at: Date()))
+        let worker = PretendWorker()
+        #expect(await run(job, worker) == .finished)
+        #expect(await worker.rendered == [1, 2, 3])
+    }
+
     @Test(
         "Something that isn't a file in place of a frame is a failed try, not a reason to render it for ever")
     func linkInStaging() async throws {
