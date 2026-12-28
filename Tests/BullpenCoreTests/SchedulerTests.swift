@@ -493,3 +493,66 @@ struct WaitReasonTests {
                 == "Waiting for disk space. 49.8 GB is free, at least 50 GB must stay free")
     }
 }
+
+@Suite("A graphics step inside a processor job")
+struct LendingTests {
+    /// - Parameter wishes: The jobs, with how long their steps have waited.
+    private func decide(_ wishes: [Int: Double], _ jobs: [JobFacts], hold: MacHold? = nil, most: Int = 1) -> (
+        lent: Set<JobID>, decision: Scheduler.Decision
+    ) {
+        var limits = Limits()
+        limits.graphicsJobs = most
+        let used = jobs.count { $0.isRendering && $0.workload == .gpu }
+        return Scheduler.decide(
+            lendingTo: wishes.map { .init(job: JobID($0), since: start.addingTimeInterval(-$1)) },
+            free: most - used
+        ) { lent in
+            var jobs = jobs
+            for index in jobs.indices where lent.contains(jobs[index].id) { jobs[index].workload = .gpu }
+            let snapshot = QueueSnapshot(
+                now: start, mac: MacState(totalMemory: 48 * gb, freeMemory: 40 * gb, hold: hold),
+                limits: limits, jobs: jobs)
+            return (snapshot, Scheduler.decide(snapshot))
+        }
+    }
+    private let outer = job(1, rendering, workload: .cpu)
+
+    @Test("Whoever has waited longer gets the graphics chip, a step or a job in line")
+    func inTurn() {
+        let step = decide([1: 60], [outer, job(2, waited: 30)])
+        #expect(step.lent == [JobID(1)] && step.decision.start.isEmpty)
+        let line = decide([1: 30], [outer, job(2, waited: 60)])
+        #expect(line.lent.isEmpty && line.decision.start == [JobID(2)])
+        let both = decide([1: 30], [outer, job(2, waited: 60)], most: 2)
+        #expect(both.lent == [JobID(1)] && both.decision.start == [JobID(2)])
+    }
+
+    @Test("It never goes over the limit, or against a hold")
+    func limit() {
+        #expect(decide([1: 60], [outer, job(2, rendering)]).lent.isEmpty)
+        #expect(decide([1: 60], [outer], hold: .queuePaused).lent.isEmpty)
+        let two = [outer, job(2, rendering, workload: .cpu)]
+        #expect(decide([1: 30, 2: 60], two).lent == [JobID(2)], "the one that has waited longer")
+        #expect(decide([1: 30, 2: 60], two, most: 2).lent == [JobID(1), JobID(2)])
+    }
+
+    @Test("A job that somebody chose, or one that is on a break, comes first if it can start")
+    func chosen() {
+        for other in [
+            job(2, .waiting, .first), job(2, .waiting, .byHand(.next)), job(2, .onBreak(loaded: true)),
+        ] {
+            let result = decide([1: 60], [outer, other])
+            #expect(result.lent.isEmpty && result.decision.start == [JobID(2)])
+        }
+    }
+
+    @Test("A job that can't start holds no step back, because it may be waiting for the job around that step")
+    func noDeadlock() {
+        let unmeasured = job(1, rendering, workload: .cpu, needs: nil)
+        #expect(decide([1: 60], [unmeasured, job(2, .waiting, .first)]).lent == [JobID(1)])
+        // The second one leaves room for the first, and that one needs the memory of the job around the step.
+        let big = job(1, rendering, workload: .cpu, needs: 20, uses: 0)
+        let jobs = [big, job(2, .waiting, .first, needs: 30), job(3, .waiting, .byHand(.next))]
+        #expect(decide([1: 60], jobs).lent == [JobID(1)])
+    }
+}

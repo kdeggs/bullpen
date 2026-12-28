@@ -688,7 +688,9 @@ struct ChangeOfMindTests {
         #expect(await engine.isBusy)
     }
 
-    @Test("A script that still runs after a restart keeps the GPU, although its turn is over")
+    @Test(
+        "A script that still runs after a restart keeps its turn, and the next one waits until it is really gone"
+    )
     func leftOverTurn() async throws {
         defer { remove() }
         let old = try leaveBehind {
@@ -697,16 +699,22 @@ struct ChangeOfMindTests {
         }
         let next = slow("next")
         let stopped = Shared(false)
+        let now = Shared(Date())
         let engine = try Engine(
-            store: store, mac: mac, stopLeftOver: { _ in stopped.withLock { $0 = true } },
+            store: store, mac: mac, clock: { now.withLock { $0 } },
+            stopLeftOver: { _ in stopped.withLock { $0 = true } },
             stage: { _ in next })
-        #expect(try state(old) == .cancelled)
+        #expect(try state(old) == .rendering)
         _ = try await engine.add(try request("next"))
         try await settle()
         #expect(await next.runs == 0)
         #expect(!stopped.withLock { $0 }, "the script isn't Bullpen's to stop")
         mac.state.withLock { $0.stillRunning = [] }
         await engine.decide()
+        #expect(try state(old) == .rendering, "its caller may still say how it ended")
+        now.withLock { $0 += 6 }
+        await engine.decide()
+        #expect(try state(old) == .failed)
         try await waitUntil("the next one runs") { await next.runs == 1 }
         await finish(next)
     }

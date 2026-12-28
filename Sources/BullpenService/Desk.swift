@@ -13,6 +13,8 @@ public actor Desk {
     private let caller: ProcessIdentity?
     /// Turns that this client holds or waits for. They end with it.
     private var turns: Set<JobID> = []
+    /// Scripts of this client that run inside another job.
+    private var steps: Set<UUID> = []
     /// The scripts of those turns, once they run.
     private var scripts: [JobID: ProcessIdentity] = [:]
     private var isClosed = false
@@ -76,7 +78,8 @@ public actor Desk {
     /// Questions that wait for something to happen. They must not hold up the others.
     private static func mayTakeHours(_ line: Data) -> Bool {
         let name = (try? Wire.envelope(of: line))?.ask
-        return [TurnWaitAsk.name, TurnCheckpointAsk.name, TurnCancelledAsk.name].contains(name)
+        return [TurnWaitAsk.name, TurnInsideAsk.name, TurnCheckpointAsk.name, TurnCancelledAsk.name].contains(
+            name)
     }
 
     /// Waits while the client hasn't taken its earlier answers.
@@ -105,6 +108,13 @@ public actor Desk {
             }
         }
         turns = []
+        for key in steps { await engine.leaveStep(key) }
+        guard !steps.isEmpty, let caller, let program = await engine.stepProgram(of: caller) else { return }
+        // Usually it is over as well. If not, the engine looks after it.
+        for _ in 0..<20 {
+            if ProcessTable.identity(of: program.pid) != program { return await engine.stepEnded(program) }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
     }
 
     // MARK: Questions
@@ -161,14 +171,15 @@ public actor Desk {
         case SettingsAsk.name: return try await reply(SettingsAsk.self) { try await settings($0) }
         case MacAsk.name: return try await reply(MacAsk.self) { _ in try await mac() }
         case TurnAsk.name: return try await reply(TurnAsk.self) { try await turn($0) }
+        case TurnInsideAsk.name: return try await reply(TurnInsideAsk.self) { try await turn(inside: $0) }
         case TurnWaitAsk.name:
             return try await reply(TurnWaitAsk.self) { ask in
-                try mustOwn(ask.job)
+                try await mustOwn(ask.job)
                 return .init(mayRun: try await run(of: ask.job)?.itsTurn() ?? false)
             }
         case TurnStartedAsk.name:
             return try await reply(TurnStartedAsk.self) { ask in
-                try mustOwn(ask.job)
+                try await mustOwn(ask.job)
                 if let script = ProcessTable.identity(of: ask.process) {
                     scripts[ask.job] = script
                     try await engine.scriptStarted(ask.job, script)
@@ -178,16 +189,18 @@ public actor Desk {
         case TurnCheckpointAsk.name:
             return try await reply(TurnCheckpointAsk.self) { ask in
                 guard try await run(of: ask.job) != nil else { return .init(mayRun: false) }
-                return .init(mayRun: try await engine.checkpoint(ask.job) ?? false)
+                let table = caller == nil ? nil : ProcessTable.now()
+                let ancestors = Set(caller.flatMap { table?.ancestors(of: $0.pid) } ?? [])
+                return .init(mayRun: try await engine.checkpoint(ask.job, from: ancestors) ?? false)
             }
         case TurnCancelledAsk.name:
             return try await reply(TurnCancelledAsk.self) { ask in
-                try mustOwn(ask.job)
+                try await mustOwn(ask.job)
                 return .init(mayRun: try await run(of: ask.job)?.cancelled() == false)
             }
         case TurnEndAsk.name:
             return try await reply(TurnEndAsk.self) { ask in
-                try mustOwn(ask.job)
+                try await mustOwn(ask.job)
                 turns.remove(ask.job)
                 await engine.endTurn(
                     ask.job,
@@ -409,6 +422,10 @@ public actor Desk {
     private func turn(_ ask: TurnAsk) async throws -> JobReport {
         try check(waitsFor: ask.waitsFor)
         try check(command: ask.command, name: ask.name, note: nil, ask.expectedSeconds, ask.memoryBytes)
+        if let need = ask.memoryBytes, let most = await engine.mostMemory(), need > most {
+            // The script would wait in its terminal for something that can't happen.
+            throw Problem(.notPossibleNow, WaitReason.tooBig(needs: need, most: most).sentence())
+        }
         let placement = ask.placement ?? .automatic
         try await mayStand(at: placement, nil, asking: ask.sender)
         let request = JobRecord.Request(
@@ -423,6 +440,32 @@ public actor Desk {
         return try await report(id)
     }
 
+    /// Only what the job's own program started may use its place. The variable that names the job can end up anywhere.
+    private func turn(inside ask: TurnInsideAsk) async throws -> TurnInsideAsk.Answer {
+        let needsTurn = TurnInsideAsk.Answer(mayRun: false, needsTurn: true)
+        guard let caller, let holder = await engine.holder(of: ask.job), let table = ProcessTable.now(),
+            table.isRunning(holder), table.members(of: holder.pid).contains(where: { $0.identity == caller })
+        else { return needsTurn }
+        let workload = ask.workload ?? Self.workload(of: ask.command)
+        if let process = ask.process {
+            let program = table.descendants(of: caller.pid).first { $0.pid == process }?.identity ?? caller
+            if workload == .gpu { await engine.stepRuns(of: ask.job, caller: caller, program: program) }
+            return .init(mayRun: true)
+        }
+        // It may have left while this looked.
+        if isClosed { return needsTurn }
+        let key = UUID()
+        steps.insert(key)
+        let answer = try await engine.step(
+            key, of: ask.job, caller: caller, ancestors: Set(table.ancestors(of: caller.pid)),
+            workload: workload)
+        switch answer {
+        case .mayRun: return .init(mayRun: true)
+        case .cancelled: return .init(mayRun: false)
+        case .needsOwnTurn: return needsTurn
+        }
+    }
+
     /// `nil` for a turn that was cancelled, so its script must not run or go on.
     private func run(of id: JobID) async throws -> TurnRun? {
         if let run = await engine.turnRun(id) { return run }
@@ -432,9 +475,11 @@ public actor Desk {
     }
 
     /// Only who runs a script can say that it may start, or that it has ended.
-    private func mustOwn(_ id: JobID) throws {
+    private func mustOwn(_ id: JobID) async throws {
         let job = try find(id)
-        guard turns.contains(id) else {
+        // After a restart of the service, the program that asked an earlier one still knows its script.
+        let isFromBefore = await engine.isTurnFromBefore(id)
+        guard turns.contains(id) || isFromBefore && caller != nil && job.findings.caller == caller else {
             throw Problem(
                 .notPossibleNow, "The turn of \(job.request.name) belongs to another terminal, or is over")
         }

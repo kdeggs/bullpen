@@ -1,0 +1,297 @@
+import BullpenCore
+import BullpenProtocol
+import Foundation
+import Testing
+
+@testable import BullpenCommand
+
+@Suite("What the command says")
+struct WordingTests {
+    private let plain = Style(isColored: false)
+    private let added = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func job(_ state: JobReport.State, _ change: (inout JobReport) -> Void = { _ in }) -> JobReport {
+        var job = JobReport(
+            job: JobID(12), name: "Opening shot", state: state, submittedBy: "Claude Code", addedAt: added,
+            command: ["blender", "-b", "opening shot.blend", "-a"])
+        change(&job)
+        return job
+    }
+
+    @Test("The queue, with every kind of job")
+    func queue() {
+        let status = StatusAsk.Answer(
+            rendering: [
+                job(.rendering) {
+                    $0.framesDone = 96
+                    $0.framesTotal = 240
+                    $0.timeLeft = TimeLeft(leastSeconds: 9900, mostSeconds: 10800, basedOn: .recentFrames)
+                }
+            ],
+            line: [
+                job(.waiting) {
+                    $0.framesDone = 0
+                    $0.framesTotal = 1
+                    $0.reason = "Runs after the current frame of Opening shot"
+                    $0.timeLeft = TimeLeft(leastSeconds: 40, mostSeconds: 40, basedOn: .submitter)
+                },
+                job(.needsApproval) { $0.reason = "The test frames are ready" },
+            ],
+            ended: [
+                job(.failed) { $0.reason = "Frame 4 failed on every retry" }, job(.cancelled),
+                job(.finished) {
+                    $0.startedAt = added
+                    $0.endedAt = added.addingTimeInterval(4860)
+                    $0.framesDone = 8
+                    $0.framesTotal = 8
+                },
+            ])
+        let lines = StatusCommand.text(status, plain).split(separator: "\n", omittingEmptySubsequences: false)
+            .map(String.init)
+        #expect(
+            lines == [
+                "Running",
+                "  12   Opening shot       ████████░░░░░░░░░░░░  96 of 240    2 h 45 min to 3 h left",
+                "",
+                "Waiting",
+                "  12   Opening shot       1 frame      Runs after the current frame of Opening shot, estimated 40 s",
+                "  12   Opening shot                    The test frames are ready",
+                "",
+                "Recent",
+                "  12   Opening shot                    Failed. Frame 4 failed on every retry",
+                "  12   Opening shot                    Cancelled",
+                "  12   Opening shot       8 of 8       Completed in 1 h 21 min",
+            ])
+        #expect(
+            StatusCommand.text(.init(rendering: [], line: [], ended: []), plain).hasPrefix("No renders yet"))
+    }
+
+    @Test("Everything a new session needs to pick up a job")
+    func show() {
+        let text = ShowCommand.text(
+            job(.rendering) {
+                $0.note = "Check frame 88"
+                $0.folder = NSHomeDirectory() + "/Renders/opening"
+                $0.framesDone = 96
+                $0.framesTotal = 240
+                $0.timeLeft = TimeLeft(leastSeconds: 9900, mostSeconds: 10800, basedOn: .recentFrames)
+                var details = JobReport.Details()
+                details.framesFailed = FrameSet([7])
+                details.pausesFor = JobID(15)
+                var scene = JobReport.Details.Scene()
+                scene.program = "Blender 5.2.3"
+                scene.width = 3840
+                scene.height = 2160
+                scene.olderFrames = try? FrameSet(parsing: "1-61")
+                scene.uncheckedFiles = 1
+                details.scene = scene
+                details.warnings = ["The output folder is temporary. macOS may delete the frames"]
+                $0.details = details
+            }, plain, now: added)
+        for line in [
+            "Opening shot   job 12, rendering", "  Note          Check frame 88",
+            "  Command       blender -b 'opening shot.blend' -a", "  Output        ~/Renders/opening",
+            "  Frames        96 of 240 rendered, failed: 7", "  Scene         Blender 5.2.3, 3840 × 2160",
+            "  Older scene   Frames 1-61 were rendered from an earlier version",
+            "  Linked files  1 file couldn't be read, so changes in it go unnoticed",
+            "  Time left     Estimated 2 h 45 min to 3 h, based on recent frames",
+            "  Next          Pauses after this frame for job 15", "Follow the log:   bullpen log 12 --follow",
+            "  Warning       The output folder is temporary. macOS may delete the frames",
+        ] { #expect(text.split(separator: "\n").contains(Substring(line)), "\(line)") }
+    }
+
+    @Test("What usually comes next is there to copy, for every state")
+    func next() {
+        func next(_ state: JobReport.State) -> [String] { ShowCommand.next(for: job(state)).map(\.1) }
+        #expect(next(.needsApproval) == ["bullpen approve 12"])
+        #expect(next(.paused).first == "bullpen resume 12")
+        #expect(
+            next(.failed) == ["bullpen log 12"], "a script in a terminal of its own can only be started there"
+        )
+        #expect(next(.finished).isEmpty)
+    }
+
+    @Test(
+        "A command can be typed again as it is shown",
+        arguments: [
+            (["a", "-b", "c/d.blend"], "a -b c/d.blend"), (["my file", ""], "'my file' ''"),
+            (["it's"], #"'it'\''s'"#),
+            (["{frame:4}", "$HOME"], "{frame:4} '$HOME'"),
+        ])
+    func quoting(_ command: [String], _ text: String) { #expect(ShowCommand.quoted(command) == text) }
+
+    @Test("Without color there are no codes, and with it every line ends clean")
+    func colors() {
+        #expect(!Banner.text(isColored: false).contains("\u{1B}"))
+        for line in Banner.text(progress: 0.5, isColored: true).split(separator: "\n") {
+            #expect(!line.contains("\u{1B}") || line.hasSuffix("\u{1B}[0m"))
+        }
+        #expect(Banner.text(isColored: false).split(separator: "\n").allSatisfy { $0.count <= Banner.width })
+        #expect(Style(isColored: true).bold("a") == "\u{1B}[1ma\u{1B}[0m" && plain.bold("a") == "a")
+    }
+
+    @Test("Why the service can't be reached, and what to change")
+    func unreachable() {
+        let home = BullpenHome(environment: ["BULLPEN_HOME": "/tmp/none"])
+        func explain(_ why: Client.Unreachable, _ environment: [String: String] = [:]) -> String {
+            Service.explain(why, home: home, environment: environment)
+        }
+        #expect(explain(.notRunning).hasSuffix("bullpen service install"))
+        let claude = explain(.notAllowed, ["CLAUDECODE": "1"])
+        #expect(
+            claude.contains("sandbox.network.allowUnixSockets") && claude.contains("/tmp/none/bullpend.sock"))
+        #expect(explain(.notAllowed, ["CODEX_SANDBOX": "seatbelt"]).contains("outside the sandbox"))
+    }
+}
+
+@Suite("Who runs the command")
+struct CallerTests {
+    private func sender(_ environment: [String: String], as name: String? = nil, isTerminal: Bool = false)
+        -> Sender
+    {
+        Caller.sender(as: name, environment: environment, folder: "/tmp/somewhere", isTerminal: isTerminal)
+    }
+
+    @Test("Agents are recognized, also in a terminal window, and nobody else counts as a person by accident")
+    func who() {
+        let claude = sender(["CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "s"], isTerminal: true)
+        #expect(claude == Sender(name: "Claude Code", project: "/tmp/somewhere", session: "s"))
+        #expect(sender(["CODEX_THREAD_ID": "t"]).name == "Codex")
+        #expect(sender([:], isTerminal: true).isPerson == true)
+        #expect(sender([:]) == Sender(name: "Script", project: "/tmp/somewhere"))
+        #expect(sender([:], as: "Other agent", isTerminal: true).isPerson == nil)
+        #expect(sender(["BULLPEN_AS": "Other agent"]).name == "Other agent")
+    }
+
+    @Test("Every folder of a repository is the same project")
+    func project() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "bullpen-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let inside = root.appending(path: "shots/one")
+        try FileManager.default.createDirectory(at: inside, withIntermediateDirectories: true)
+        #expect(Caller.project(of: inside.path) == inside.path)
+        try FileManager.default.createDirectory(
+            at: root.appending(path: ".git"), withIntermediateDirectories: true)
+        #expect(Caller.project(of: inside.path) == root.path)
+    }
+}
+
+@Suite("Adding a job")
+struct NewJobTests {
+    private func ask(_ arguments: String...) throws -> AddAsk {
+        try NewJob.parse(arguments).ask(
+            environment: ["PATH": "/bin", "SCENE": "night", "TOKEN": "secret"], directory: "/work")
+    }
+
+    @Test("Options and the command stay apart, and only what was named is passed on")
+    func options() throws {
+        let ask = try ask(
+            "--to", "frames/../out", "--frames", "1-10", "--estimate", "1m30s", "--memory", "18GB", "--after",
+            "3",
+            "--priority", "after:4", "--env", "SCENE", "--no-pauses", "--", "renderer", "--name", "x", "-a")
+        #expect(ask.command == ["renderer", "--name", "x", "-a"] && ask.name == nil)
+        #expect(ask.folder == "/work/out" && ask.directory == "/work")
+        #expect(ask.expectedSeconds == 90 && ask.memoryBytes == 18 << 30 && ask.waitsFor == [JobID(3)])
+        #expect(ask.placement == .byHand(.after(JobID(4))) && ask.allowPauses == false)
+        #expect(ask.environment == ["PATH": "/bin", "SCENE": "night"])
+        #expect(ask.frameCommand == nil && ask.workload == nil && ask.replaces == nil)
+    }
+
+    @Test("Blender is found in Applications, unless the PATH has one or the command names another program")
+    func blender() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "bullpen-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func make(_ path: String) throws {
+            let file = folder.appending(path: path)
+            try FileManager.default.createDirectory(
+                at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            #expect(
+                FileManager.default.createFile(
+                    atPath: file.path, contents: Data(), attributes: [.posixPermissions: 0o755]))
+        }
+        let (apps, bin) = (folder.appending(path: "Applications").path, folder.appending(path: "bin").path)
+        #expect(NewJob.found(["blender", "-a"], path: bin, applications: [apps]) == ["blender", "-a"])
+        try make("Applications/Blender.app/Contents/MacOS/Blender")
+        let app = apps + "/Blender.app/Contents/MacOS/Blender"
+        #expect(NewJob.found(["blender", "-a"], path: bin, applications: [apps]) == [app, "-a"])
+        #expect(NewJob.found(["ffmpeg"], path: bin, applications: [apps]) == ["ffmpeg"])
+        try make("bin/blender")
+        #expect(
+            NewJob.found(["blender", "-a"], path: "/x:" + bin, applications: [apps]) == ["blender", "-a"])
+    }
+
+    @Test("A command with a place for the frame runs once for each frame")
+    func frameCommand() throws {
+        let ask = try ask("--frames", "1", "--", "r", "{frame:4}", "{into}")
+        #expect(ask.frameCommand == ["r", "{frame:4}", "{into}"])
+    }
+
+    @Test(
+        "Mistakes are named",
+        arguments: [
+            ["blender", "-a"], [], ["--cpu", "--gpu", "--", "a"], ["--frames", "x", "--", "a"],
+            ["--estimate", "soon", "--", "a"],
+            ["--memory", "lots", "--", "a"], ["--priority", "now", "--", "a"], ["--env", "NOPE", "--", "a"],
+        ])
+    func mistakes(_ arguments: [String]) {
+        #expect(throws: (any Error).self) {
+            try NewJob.parse(arguments).ask(environment: [:], directory: "/")
+        }
+    }
+}
+
+@Suite("Watching a folder")
+struct WatchTests {
+    private func file(_ frame: Int, _ seconds: Double) -> WatchReport.File {
+        .init(name: "\(frame).png", frame: frame, saved: Date(timeIntervalSince1970: seconds))
+    }
+
+    @Test("Progress, pace and time left come from when files were saved")
+    func report() throws {
+        // Frame 3 has two files, and there was a long break before frame 6.
+        let files = [
+            file(1, 0), file(2, 60), file(3, 115), file(3, 120), file(4, 180), file(5, 240), file(6, 9000),
+        ]
+        let report = WatchReport(files, wanted: try FrameSet(parsing: "1-10"))
+        #expect(
+            report.framesDone == 6 && report.framesTotal == 10 && report.missing == FrameSet([7, 8, 9, 10]))
+        #expect(report.secondsPerFrame == 60)
+        #expect(report.timeLeft == TimeLeft(leastSeconds: 216, mostSeconds: 264, basedOn: .recentFrames))
+        #expect(report.newest == .init(frame: 6, saved: Date(timeIntervalSince1970: 9000)))
+        let little = WatchReport([file(1, 0), file(2, 60)], wanted: nil)
+        #expect(little.secondsPerFrame == nil && little.timeLeft == nil && little.framesTotal == nil)
+    }
+
+    @Test("A file that isn't whole doesn't count, until it is saved again")
+    func damaged() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "bullpen-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let pixel = Data(
+            base64Encoded:
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNoAAAAggCBd81ytgAAAABJRU5ErkJggg=="
+        )!
+        try pixel.write(to: folder.appending(path: "1.png"))
+        try pixel.dropLast(9).write(to: folder.appending(path: "2.png"))
+        var checks = WatchCommand.Checks()
+        var files = try #require(WatchCommand.files(in: folder.path))
+        #expect(checks.takeOut(&files, in: folder.path) == FrameSet([2]))
+        #expect(files.map(\.frame) == [1])
+        try pixel.write(to: folder.appending(path: "2.png"))
+        files = try #require(WatchCommand.files(in: folder.path))
+        #expect(checks.takeOut(&files, in: folder.path) == nil && files.count == 2)
+    }
+
+    @Test("Only finished images with a number count")
+    func files() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "bullpen-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for name in ["shot_0007.png", "0008.EXR", "notes.txt", "logo.png", ".0009.png", "take2_0010.jpeg"] {
+            try Data("x".utf8).write(to: folder.appending(path: name))
+        }
+        try Data().write(to: folder.appending(path: "0011.png"))
+        #expect(WatchCommand.files(in: folder.path)?.map(\.frame).sorted() == [7, 8, 10])
+        #expect(WatchCommand.files(in: "/no/such/folder") == nil)
+    }
+}

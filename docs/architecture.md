@@ -30,3 +30,4 @@ flowchart LR
 | `BullpenFrames` | Reading and checking frames | In progress |
 | `BullpenSetup` | Installing the service with launchd | In progress |
 | `bullpend` | The service itself: a socket in front of `BullpenService` | In progress |
+| `BullpenCommand` | The `bullpen` command. It uses only the socket | In progress |

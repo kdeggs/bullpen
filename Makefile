@@ -6,7 +6,7 @@ JOBS ?= 4
 NICE ?= nice -n 15
 SWIFT_FILES = Package.swift Sources Tests
 
-.PHONY: help build test format lint names check clean macmon
+.PHONY: help build test format lint names check clean macmon install uninstall
 
 help: ## Show this list
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
@@ -31,6 +31,15 @@ check: names lint build test ## Everything a pull request must pass
 
 macmon: ## Download the reader for temperatures, fans and power
 	./scripts/fetch-macmon.sh
+
+install: macmon ## Install the command for you, in ~/.local or PREFIX
+	$(NICE) xcrun swift build -c release -j $(JOBS)
+	./scripts/install.sh
+
+uninstall: ## Remove the service and the command. The queue, its history and all frames stay
+	-"$${PREFIX:-$$HOME/.local}/bin/bullpen" service remove
+	rm -f "$${PREFIX:-$$HOME/.local}/bin/bullpen"
+	rm -rf "$${PREFIX:-$$HOME/.local}/libexec/bullpen"
 
 clean: ## Remove build products
 	rm -rf .build

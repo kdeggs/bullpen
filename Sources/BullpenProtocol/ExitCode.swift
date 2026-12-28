@@ -7,6 +7,8 @@ public enum ExitCode: Int32, Sendable, CaseIterable {
     case needsApproval = 4
     case stillRunning = 5
     case cancelled = 6
+    /// It goes on only when somebody does something, such as resuming it.
+    case needsSomeone = 7
     /// Only from `bullpen turn`, which otherwise returns whatever the caller's own command returned.
     case turnFailed = 125
 
@@ -17,7 +19,10 @@ public enum ExitCode: Int32, Sendable, CaseIterable {
         case .failed: self = .failed
         case .cancelled: self = .cancelled
         case .needsApproval: self = .needsApproval
-        case .held, .waiting, .rendering, .pausedForJob, .paused: return nil
+        case .held, .paused, .waiting:
+            guard job.needsAnswer == true else { return nil }
+            self = .needsSomeone
+        case .rendering, .pausedForJob: return nil
         default:
             // A state from a newer service. If the job has ended, don't call it a success without knowing.
             guard job.hasEnded else { return nil }

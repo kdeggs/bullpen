@@ -8,6 +8,7 @@ Instructions for AI agents and people changing this repository. To *use* Bullpen
 - `make test` runs the fast tests. They never start a real renderer.
 - `make format` formats Swift code.
 - `BULLPEN_NIGHTS=4000 make test` tries far more simulated nights. Run it after changing the scheduler.
+- `BULLPEN_TRY_INSTALL=$PWD/.build/debug/bullpend make test` also installs a second, separate service with launchd for a minute. Run it after changing how the service is installed.
 
 The Makefile finds Xcode by itself. Don't run `xcode-select`.
 
@@ -21,6 +22,9 @@ The Makefile finds Xcode by itself. Don't run `xcode-select`.
 
 - `BullpenCore`: jobs, scheduling and forecasts. Pure code: no files, processes, clocks or randomness. Pass them in.
 - `BullpenProtocol`: messages between the service and its clients. Changes must stay readable by older clients.
+- `BullpenService`: the queue at work. `BullpenPrograms`, `BullpenFrames` and `BullpenMac` do its work with programs, files and readings.
+- `BullpenCommand`: the `bullpen` command. It talks to the service only through the socket.
+- `skills/bullpen/SKILL.md`: the guide for agents. `bullpen guide` prints the same file.
 
 ## Rules
 

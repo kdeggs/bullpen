@@ -17,7 +17,7 @@ public actor Engine {
     public typealias Stage = @Sendable (JobRecord) async throws -> any Performance
 
     /// A job that has a task, and may have a program.
-    private struct Active {
+    struct Active {
         var performance: (any Performance)?
         let program = LastProgram()
         let began: Date
@@ -48,18 +48,20 @@ public actor Engine {
     }
 
     /// A program that an earlier service started. It belongs to nobody now, and still uses the Mac.
-    private struct LeftOver {
+    struct LeftOver {
         var program: ProcessIdentity
         var workload: Workload
         var isTurn: Bool
         /// A whole command was running. Nobody can say any more whether it did all of its work.
         var isUncertain: Bool
+        /// Since when it is gone, for a script whose caller may still say how it ended.
+        var goneSince: Date?
     }
 
-    private let store: Store
+    let store: Store
     private let mac: any MacReader
     private let stage: Stage
-    private let clock: @Sendable () -> Date
+    let clock: @Sendable () -> Date
     private let stopLeftOver: @Sendable (ProcessIdentity) async -> Void
     public private(set) var settings: Settings
     private var limits: Limits { settings.limits }
@@ -71,12 +73,14 @@ public actor Engine {
     /// Renders started outside Bullpen, as of the last look at the Mac.
     private var outside: [String] = []
 
-    private var active: [JobID: Active] = [:]
+    private(set) var active: [JobID: Active] = [:]
+    /// Scripts that run inside a job, in the place it holds.
+    var steps = Steps()
     /// Tasks of jobs that stand still, until there is something to do.
     private var asleep: [JobID: CheckedContinuation<Void, Never>] = [:]
     /// How jobs ended that couldn't be written down yet.
     private var ended: [JobID: JobRun.Outcome] = [:]
-    private var leftOver: [JobID: LeftOver] = [:]
+    private(set) var leftOver: [JobID: LeftOver] = [:]
     /// Scripts that asked for a turn, until they end.
     private var turns: [JobID: (run: TurnRun, caller: ProcessIdentity?)] = [:]
     /// Jobs that wait for something outside Bullpen, why, and when to look again.
@@ -109,6 +113,7 @@ public actor Engine {
         self.stopLeftOver = stopLeftOver
         self.stage = stage
         for job in try store.withPrograms() {
+            steps.restore(job.findings.steps ?? [], of: job.id)
             guard let program = job.findings.program else { continue }
             leftOver[job.id] = LeftOver(
                 program: program, workload: job.request.workload, isTurn: job.request.isTurn,
@@ -118,6 +123,8 @@ public actor Engine {
         }
         for job in try store.queue() {
             try store.change(job.id) {
+                // The script of a turn isn't the service's own, and goes on without it.
+                if $0.request.isTurn, $0.state == .rendering, $0.findings.program != nil { return }
                 $0 = $0.afterRestart
                 if $0.state.hasEnded, $0.endedAt == nil { $0.endedAt = clock() }
                 // Its caller was connected to the earlier service, and is gone with it.
@@ -143,7 +150,7 @@ public actor Engine {
         while mustDecideAgain {
             mustDecideAgain = false
             let programs = Set(active.values.compactMap(\.program.identity))
-            let before = Set(leftOver.values.map(\.program))
+            let before = Set(leftOver.values.map(\.program)).union(steps.programs)
             let changesBefore = changes
             guard let reading = await mac.read(ours: programs, leftOver: before) else { return }
             if changes != changesBefore, rereads < 5 {
@@ -173,25 +180,17 @@ public actor Engine {
         for job in jobs { active[job.id]?.folder = job.request.folder ?? job.findings.folder }
         hold = settings.hold(reading)
         outside = reading.outsideGPUJobs
-        var facts = jobs.compactMap { facts(for: $0, now: now) }
-        var limits = limits
         isOneAtATime = settings.isOneAtATime(reading)
-        if isOneAtATime {
-            // One job at a time is what one GPU job at a time does, when every job counts as one.
-            limits.graphicsJobs = 1
-            for index in facts.indices { facts[index].workload = .gpu }
-        }
-        let stray = leftOver.values.count { $0.workload == .gpu || isOneAtATime }
-        let decision = Scheduler.decide(
-            QueueSnapshot(
-                now: now,
-                mac: MacState(
-                    totalMemory: reading.totalMemory, freeMemory: reading.freeMemory,
-                    outsideGraphicsJobs: reading.outsideGPUJobs.count + stray, hold: hold),
-                limits: limits, order: settings.order, jobs: facts,
-                standingStill: queued.subtracting(facts.map(\.id))))
-
+        let decision = decide(
+            jobs.compactMap { facts(for: $0, now: now) }, reading, queued: queued, isOneAtATime: isOneAtATime,
+            now: now)
         reasons = decision.waiting
+        if reading.outsideGPUJobs.isEmpty,
+            let own = leftOver.keys.filter(hasGPU).min() ?? steps.running.keys.min()
+        {
+            // A program of ours that outlasted its job, or the service that started it, is nothing from outside.
+            for (id, reason) in reasons where reason == .outsideRender { reasons[id] = .turn(after: own) }
+        }
         line = decision.line
         frontSince = decision.front.map { [$0: frontSince[$0] ?? now] } ?? [:]
         given = given.filter { queued.contains($0.key) }
@@ -207,14 +206,86 @@ public actor Engine {
         awake.set(active.values.contains { $0.mustRender })
     }
 
+    /// Asks the scheduler, and lets steps inside jobs run if they have the graphics chip.
+    private func decide(
+        _ facts: [JobFacts], _ reading: MacReading, queued: Set<JobID>, isOneAtATime: Bool, now: Date
+    ) -> Scheduler.Decision {
+        for id in steps.waiting.keys where holder(of: id) == nil {
+            steps.answerWaiting(of: id, .needsOwnTurn)
+        }
+        var facts = facts
+        var limits = limits
+        // One job at a time is what one GPU job at a time does, when every job counts as one.
+        if isOneAtATime { limits.graphicsJobs = 1 }
+        // Steps that run count with the job around them. If that one stands still or is over, they count themselves.
+        var stray = 0
+        for id in steps.running.keys where leftOver[id]?.workload != .gpu {
+            let isResting = steps.resting.contains(id)
+            if let index = facts.firstIndex(where: { $0.id == id }), facts[index].isRendering || isResting {
+                // One that stands still at a checkpoint goes on with the GPU.
+                facts[index].workload = .gpu
+            } else if isResting {
+                continue
+            } else if leftOver[id] == nil || !isOneAtATime {
+                stray += 1
+            }
+        }
+        let outside = reading.outsideGPUJobs.count + stray
+        let (real, onRecord) = (facts, leftOver)
+        func snapshot(lentTo lent: Set<JobID>) -> QueueSnapshot {
+            var facts = real
+            for index in facts.indices where isOneAtATime || lent.contains(facts[index].id) {
+                facts[index].workload = .gpu
+            }
+            let left = onRecord.count { $1.workload == .gpu || lent.contains($0) || isOneAtATime }
+            return QueueSnapshot(
+                now: now,
+                mac: MacState(
+                    totalMemory: reading.totalMemory, freeMemory: reading.freeMemory,
+                    outsideGraphicsJobs: outside + left, hold: hold),
+                limits: limits, order: settings.order, jobs: facts,
+                standingStill: queued.subtracting(facts.map(\.id)))
+        }
+        let wishes = steps.waiting.keys.compactMap { id -> GraphicsWish? in
+            guard hasPlace(id), steps.running[id] == nil, !hasGPU(id) else { return nil }
+            return steps.wish(of: id).map { GraphicsWish(job: id, since: $0) }
+        }
+        let used =
+            outside + leftOver.values.count { $0.workload == .gpu }
+            + real.count { $0.isRendering && $0.workload == .gpu }
+        let (lent, decision) = Scheduler.decide(lendingTo: wishes, free: limits.graphicsJobs - used) { lent in
+            let snapshot = snapshot(lentTo: lent)
+            return (snapshot, Scheduler.decide(snapshot))
+        }
+        for id in steps.waiting.keys where hasPlace(id) {
+            if lent.contains(id) || steps.running[id] != nil || hasGPU(id) { startSteps(of: id) }
+        }
+        return decision
+    }
+
+    /// Whether the place of a job is one on the GPU.
+    private func hasGPU(_ id: JobID) -> Bool { (try? store.job(id))?.request.workload == .gpu }
+
     /// Forgets the left-over programs that are gone.
     private func letGo(_ reading: MacReading, askedAbout before: Set<ProcessIdentity>) {
+        let gone = before.subtracting(reading.stillRunning)
+        for id in steps.end({ gone.contains($0.program) }) { record(id) }
         for (id, left) in leftOver
         where before.contains(left.program) && !reading.stillRunning.contains(left.program) {
             let isFromBefore = left.program.session != ProcessIdentity.thisSession
+            if left.isTurn, !isFromBefore {
+                let since = left.goneSince ?? clock()
+                leftOver[id]?.goneSince = since
+                guard clock().timeIntervalSince(since) >= 5 else { continue }
+            }
             do {
                 try store.change(id) {
                     if $0.findings.program == left.program { $0.findings.program = nil }
+                    if left.isTurn, $0.state == .rendering {
+                        $0.state = .failed
+                        $0.endedAt = clock()
+                        $0.reason = "Bullpen restarted while it ran, so nobody knows how it ended"
+                    }
                     // Running it again could write over what it made. After a restart of the Mac it was surely cut off.
                     guard left.isUncertain, !isFromBefore, $0.state == .waiting else { return }
                     $0.state = .paused
@@ -332,7 +403,10 @@ public actor Engine {
             $0.state = .rendering
             $0.startedAt = $0.startedAt ?? now
             $0.reason = nil
-            if $0.request.isTurn { $0.findings.program = turns[id]?.caller }
+            if $0.request.isTurn {
+                $0.findings.program = turns[id]?.caller
+                $0.findings.caller = turns[id]?.caller
+            }
         }
         guard let started, started.state == .rendering else { return }
         if blocked[id] == nil {
@@ -624,6 +698,9 @@ public actor Engine {
         }
     }
 
+    /// Whether an earlier service handed this turn out, and its script may still run.
+    func isTurnFromBefore(_ id: JobID) -> Bool { leftOver[id]?.isTurn == true }
+
     /// Puts a script's turn in line. The caller waits for `itsTurn`, and calls `endTurn` once the script has ended.
     ///
     /// - Parameter caller: The program that asked. The script is one of its children.
@@ -634,12 +711,21 @@ public actor Engine {
         try store.change(job.id) { $0.findings.isPlacedByOwner = request.sender.isPerson }
         let turn = TurnRun()
         turns[job.id] = (turn, caller)
+        store.note(.added, "Added by \(request.sender.name)", for: job.id, at: clock())
         await decide()
         return (job.id, turn)
     }
 
     public func endTurn(_ id: JobID, _ outcome: JobRun.Outcome) async {
-        guard let turn = turns[id] else { return }
+        guard let turn = turns[id] else {
+            // Handed out by an earlier service.
+            if leftOver[id]?.isTurn == true {
+                leftOver[id] = nil
+                ended[id] = outcome
+                await decide()
+            }
+            return
+        }
         active[id]?.isOver = true
         await turn.run.end(outcome)
         if active[id] == nil {
@@ -658,6 +744,12 @@ public actor Engine {
         if let running = active[id], running.mustRender, let job = try store.job(id), let why = job.whyNoPause
         {
             throw Refusal(description: "\(job.request.name) can't pause, because \(why). It can be cancelled")
+        }
+        if leftOver[id]?.isTurn == true, let job = try store.job(id) {
+            throw Refusal(
+                description:
+                    "\(job.request.name) can't pause, because Bullpen restarted while it ran. It can be cancelled"
+            )
         }
         try store.change(id) { if !$0.state.hasEnded { $0.state = .paused } }
         active[id]?.mustLeave = true
@@ -694,6 +786,8 @@ public actor Engine {
             $0.endedAt = now
         }
         guard job?.state == .cancelled else { return }
+        // The ones that run count until they are gone.
+        steps.answerWaiting(of: id, .cancelled)
         store.note(.cancelled, "Cancelled", for: id, at: now)
         active[id]?.mustLeave = true
         if let turn = turns[id] {
@@ -764,7 +858,8 @@ public actor Engine {
 
     /// Whether anything needs the Mac to be looked at now and then.
     public var isBusy: Bool {
-        !active.isEmpty || !ended.isEmpty || !leftOver.isEmpty || !((try? store.queue()) ?? []).isEmpty
+        !active.isEmpty || !ended.isEmpty || !leftOver.isEmpty || !steps.isEmpty
+            || !((try? store.queue()) ?? []).isEmpty
     }
 
     public func state(of job: JobRecord) -> (state: JobReport.State, reason: String?) {
@@ -787,6 +882,7 @@ public actor Engine {
         }
         if let wait = blocked[job.id] { return (.paused, wait.reason) }
         if let left = leftOver[job.id] {
+            if left.isTurn { return (.rendering, nil) }
             return (
                 .waiting,
                 left.isUncertain
@@ -797,34 +893,86 @@ public actor Engine {
         return (job.placement == .byHand(.hold) ? .held : .waiting, sentence(job.id))
     }
 
+    /// Whether what it waits for goes away only when somebody does something.
+    private func needsSomeone(_ id: JobID, _ seen: Set<JobID> = []) -> Bool {
+        guard active[id] == nil, leftOver[id] == nil, blocked[id] == nil, !seen.contains(id) else {
+            return false
+        }
+        func isStuck(_ other: JobID) -> Bool {
+            guard active[other] == nil, let job = try? store.job(other), !job.state.hasEnded else {
+                return false
+            }
+            return job.state == .paused || job.state == .needsApproval
+                || needsSomeone(other, seen.union([id]))
+        }
+        switch reasons[id] {
+        case .tooBig, .onHold: return true
+        case .jobs(let others): return others.contains(where: isStuck)
+        case .turn(let other):
+            return (try? store.job(id))?.placement == .byHand(.after(other)) && isStuck(other)
+        default: return false
+        }
+    }
+
+    /// The jobs that have to end or take a break before this one can start, also through others in between.
+    private func ahead(of id: JobID) -> Set<JobID> {
+        var found: Set<JobID> = []
+        var next = [id]
+        while let one = next.popLast() {
+            let others: [JobID] =
+                switch reasons[one] {
+                case .jobs(let ids): ids
+                case .turn(let other), .mustRunAlone(let other), .beingMeasured(let other),
+                    .roomKeptFor(let other),
+                    .nextBreak(let other), .closing(let other), .onBreak(let other):
+                    [other]
+                // The memory can only come from the one that runs.
+                case .memory where active.count == 1, .lowMemory where active.count == 1: Array(active.keys)
+                default: []
+                }
+            next += others.filter { found.insert($0).inserted }
+        }
+        return found.subtracting([id])
+    }
+
     private func sentence(_ id: JobID) -> String? {
         reasons[id]?.sentence { other in
             (try? store.job(other))?.request.name ?? "job \(other)"
         }
     }
 
-    /// Between two frames of a script. Returns whether it may go on.
-    public func checkpoint(_ id: JobID) async throws -> Bool? {
-        guard let turn = turns[id]?.run else { return nil }
-        if try store.job(id)?.findings.offersPauses != true {
-            try store.change(id) { $0.findings.offersPauses = true }
-            await decide()
-        }
-        return await turn.checkpoint()
+    /// The most memory a job can ever get on this Mac with the current settings.
+    func mostMemory() async -> Int64? {
+        await mac.read(ours: [], leftOver: []).map { $0.totalMemory - limits.memoryToKeepFree }
     }
 
     /// The turn a script holds or waits for, until it has ended.
     public func turnRun(_ id: JobID) -> TurnRun? { turns[id]?.run }
+    func turnCaller(_ id: JobID) -> ProcessIdentity? { turns[id]?.caller }
 
     /// Who uses the GPU now, and what keeps everything else from starting.
     public func usingTheGPU() -> ([MacReport.Render], hold: String?) {
         let own = active.keys.sorted().compactMap { id -> MacReport.Render? in
-            guard active[id]!.mustRender, let job = try? store.job(id), job.request.workload == .gpu else {
+            guard active[id]!.mustRender, let job = try? store.job(id),
+                job.request.workload == .gpu || steps.running[id] != nil
+            else { return nil }
+            return .init(name: job.request.name, job: id)
+        }
+        let before = leftOver.keys.sorted().compactMap { id -> MacReport.Render? in
+            guard leftOver[id]!.workload == .gpu || steps.running[id] != nil, let job = try? store.job(id)
+            else { return nil }
+            return .init(name: job.request.name, job: id)
+        }
+        // A step can outlast the job around it.
+        let steps = steps.running.keys.sorted().compactMap { id -> MacReport.Render? in
+            guard active[id]?.mustRender != true, leftOver[id] == nil, let job = try? store.job(id) else {
                 return nil
             }
             return .init(name: job.request.name, job: id)
         }
-        return (own + outside.map { .init(name: $0) }, hold.map { WaitReason.mac($0).sentence() })
+        return (
+            own + before + steps + outside.map { .init(name: $0) }, hold.map { WaitReason.mac($0).sentence() }
+        )
     }
 
     /// A job as clients see it.
@@ -847,7 +995,13 @@ public actor Engine {
         }
         if !job.state.hasEnded { report.timeLeft = timeLeft(job, known) }
         if job.placement != .automatic { report.placement = job.placement }
+        let isStanding = job.state == .paused && active[job.id] == nil
+        if isStanding || job.state == .needsApproval || state == .held || needsSomeone(job.id) {
+            report.needsAnswer = true
+        }
         guard isDetailed else { return report }
+        let ahead = ahead(of: job.id)
+        if !ahead.isEmpty, !job.state.hasEnded { report.behind = ahead.sorted() }
 
         var details = JobReport.Details()
         let current = active[job.id]?.performance?.current
@@ -978,7 +1132,7 @@ public actor Engine {
 }
 
 /// The program a job started last. The job writes it down from wherever it is, and the queue reads it.
-private final class LastProgram: Sendable {
+final class LastProgram: Sendable {
     private let last = Mutex<ProcessIdentity?>(nil)
     var identity: ProcessIdentity? {
         get { last.withLock { $0 } }

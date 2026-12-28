@@ -57,11 +57,15 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         public var pastSeconds: Double?
         /// A script that offers pauses between its frames. Nobody knows before it does it for the first time.
         public var offersPauses: Bool?
+        /// Who asked for a turn. After a restart of the service, the same program may still say how its script ends.
+        public var caller: ProcessIdentity?
         /// Whether the owner of the Mac chose its place in line, and not an agent.
         public var isPlacedByOwner: Bool?
         /// The program that was started last, from before it ran until it was surely gone. After the service restarts, it
         /// may still be running.
         public var program: ProcessIdentity?
+        /// Graphics steps inside its program that may still run.
+        var steps: [Steps.Running]?
         /// One frame was given this many seconds and didn't finish.
         public var frameTakesMoreThan: Double?
 

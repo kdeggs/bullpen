@@ -1,0 +1,7 @@
+{
+  "name": "bullpen",
+  "version": "0.1.0",
+  "description": "Teaches agents to share a Mac between renders with the bullpen command.",
+  "homepage": "https://github.com/kdeggs/bullpen",
+  "license": "MIT"
+}

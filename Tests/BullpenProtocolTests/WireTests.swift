@@ -256,7 +256,7 @@ struct WireTests {
 
     @Test("Exit codes stay the same")
     func exitCodes() {
-        #expect(ExitCode.allCases.map(\.rawValue) == [0, 1, 2, 3, 4, 5, 6, 125])
+        #expect(ExitCode.allCases.map(\.rawValue) == [0, 1, 2, 3, 4, 5, 6, 7, 125])
         #expect(ExitCode(for: job(.finished)) == .done)
         #expect(ExitCode(for: job(.failed)) == .failed)
         #expect(ExitCode(for: job(.cancelled)) == .cancelled)

@@ -1,0 +1,531 @@
+import BullpenCore
+import BullpenMac
+import BullpenProtocol
+import Darwin
+import Foundation
+import Testing
+
+@testable import BullpenCommand
+
+/// The programs as they are built, beside the tests.
+private let products = URL(filePath: #filePath).appending(path: "../../../.build/debug").standardized
+
+/// The real service and the real command, with small shell scripts as renderers. Everything is in a folder of its own.
+@Suite(
+    "From the command to the frame", .serialized, .timeLimit(.minutes(2)),
+    .enabled(if: FileManager.default.isExecutableFile(atPath: products.appending(path: "bullpen").path)))
+final class EndToEndTests: Sendable {
+    private let folder = URL(filePath: "/tmp/bullpen-\(UInt32.random(in: 0 ... .max))")
+    private var home: String { folder.appending(path: "home").path }
+    private let service: Process
+
+    struct Result: Sendable {
+        var code: Int32
+        var output: String
+        var aside: String
+        func json<Value: Decodable>(_: Value.Type) throws -> Value {
+            try Wire.decoder.decode(Value.self, from: Data(output.utf8))
+        }
+    }
+
+    init() async throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let pixel =
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNoAAAAggCBd81ytgAAAABJRU5ErkJggg=="
+        try Data(base64Encoded: pixel)!.write(to: folder.appending(path: "one.png"))
+        try Data("#!/bin/sh\nsleep ${3:-0}\n[ \"$1\" = 13 ] && exit 9\ncp one.png \"$2/$1.png\"\n".utf8)
+            .write(to: folder.appending(path: "render.sh"))
+        chmod(folder.appending(path: "render.sh").path, 0o755)
+        service = Process()
+        try start(service)
+        try await settings()
+    }
+    deinit {
+        if service.isRunning { service.terminate() }
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    private func environment(_ more: [String: String] = [:]) -> [String: String] {
+        ["BULLPEN_HOME": home, "PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory()].merging(more) { $1 }
+    }
+    private func start(_ process: Process) throws {
+        process.executableURL = products.appending(path: "bullpend")
+        process.environment = environment()
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+    }
+    /// So that nothing on this Mac holds up the tests.
+    private func settings() async throws {
+        for (name, value) in [
+            ("in-use", "no-limits"), ("memory-free", "0GB"), ("disk-free", "0GB"), ("battery", "off"),
+            ("retries", "0"),
+        ] {
+            for _ in 0..<50 {
+                if try await bullpen("settings", name, value).code == 0 { break }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+        }
+    }
+
+    /// Runs the command the way a shell would.
+    private func bullpen(
+        _ arguments: String..., input: String = "", variables: [String: String] = [:]
+    ) async throws -> Result {
+        try await bullpen(all: arguments, input: input, variables: variables)
+    }
+
+    private func bullpen(
+        all arguments: [String], input: String = "", variables: [String: String] = [:]
+    ) async throws -> Result {
+        let (environment, folder) = (environment(variables), folder)
+        // Waiting for a program blocks, so each one gets a thread of its own.
+        return try await withCheckedThrowingContinuation { continuation in
+            Thread.detachNewThread {
+                continuation.resume(
+                    with: Swift.Result {
+                        let files = folder.appending(path: "io-\(UUID().uuidString)")
+                        let names = ["in", "out", "aside"].map { files.path + $0 }
+                        try Data(input.utf8).write(to: URL(filePath: names[0]))
+                        for name in names[1...] {
+                            FileManager.default.createFile(atPath: name, contents: nil)
+                        }
+                        let process = Process()
+                        process.executableURL = products.appending(path: "bullpen")
+                        process.arguments = arguments
+                        process.environment = environment
+                        process.currentDirectoryURL = folder
+                        process.standardInput = FileHandle(forReadingAtPath: names[0])
+                        process.standardOutput = FileHandle(forWritingAtPath: names[1])
+                        process.standardError = FileHandle(forWritingAtPath: names[2])
+                        let isOver = DispatchSemaphore(value: 0)
+                        process.terminationHandler = { _ in isOver.signal() }
+                        try process.run()
+                        isOver.wait()
+                        let isExit = process.terminationReason == .exit
+                        return Result(
+                            code: isExit ? process.terminationStatus : -process.terminationStatus,
+                            output: try String(contentsOfFile: names[1], encoding: .utf8),
+                            aside: try String(contentsOfFile: names[2], encoding: .utf8))
+                    })
+            }
+        }
+    }
+
+    @Test("A job goes from the command to finished frames, and every step can be read as JSON")
+    func wholeJob() async throws {
+        let added = try await bullpen(
+            "add", "--cpu", "--memory", "1MB", "--frames", "1-3", "--to", "out", "--note", "Night", "--json",
+            "--",
+            "./render.sh", "{frame}", "{into}")
+        #expect(added.code == 0)
+        let job = try added.json(JobReport.self)
+        #expect(job.name == "render.sh" && job.submittedBy == "Script" && job.note == "Night")
+        let end = try await bullpen("wait", "\(job.job)", "--timeout", "30s", "--json")
+        #expect(end.code == 0)
+        #expect(try end.json(JobReport.self).framesDone == 3)
+        let files = try FileManager.default.contentsOfDirectory(atPath: folder.appending(path: "out").path)
+        #expect(files.filter { !$0.hasPrefix(".") }.sorted() == ["1.png", "2.png", "3.png"])
+        #expect(
+            try await bullpen("status", "--json").json(StatusAsk.Answer.self).ended.map(\.job) == [job.job])
+        #expect(
+            try await bullpen("log", "\(job.job)", "--json").json(LogAsk.Answer.self).lines.last?.kind
+                == "finished")
+        #expect(try await bullpen("settings", "--json").json(SettingsAsk.Answer.self).settings.count == 10)
+        #expect(try await bullpen("mac", "--json").json(MacReport.self).memoryTotalBytes > 0)
+        let watched = try await bullpen("watch", "out", "--frames", "1-4", "--once")
+        #expect(watched.output.contains("3 of 4") && watched.output.contains("Missing       4"))
+    }
+
+    @Test("Each way a job can end has its own exit code")
+    func exitCodes() async throws {
+        func add(_ frames: String, _ more: String...) async throws -> String {
+            let process =
+                ["add", "--cpu", "--memory", "1MB", "--frames", frames, "--to", "out\(frames)", "--json"]
+                + more
+            let result = try await bullpen(all: process + ["--", "./render.sh", "{frame}", "{into}", "0.3"])
+            return "\(try result.json(JobReport.self).job)"
+        }
+        let failing = try await add("13")
+        #expect(try await bullpen("wait", failing).code == 1)
+        let testing = try await add("1-3", "--test-frames", "2")
+        let approval = try await bullpen("wait", testing)
+        #expect(approval.code == 4 && approval.output.contains("bullpen approve \(testing)"))
+        #expect(try await bullpen("approve", testing).code == 0)
+        #expect(try await bullpen("wait", testing).code == 0)
+        let long = try await add("1-200")
+        let running = try await bullpen("wait", long, "--timeout", "1s")
+        #expect(running.code == 5 && running.output.contains("bullpen wait \(long) --timeout 1s"))
+        #expect(try await bullpen("cancel", long, "--as", "Somebody else").code == 4)
+        #expect(try await bullpen("cancel", long).code == 0)
+        #expect(try await bullpen("wait", long).code == 6)
+        #expect(try await bullpen("show", "999").code == 2)
+        // A frame that is there already pauses the job until somebody decides.
+        let again = try await add("1-3")
+        let paused = try await bullpen("wait", again)
+        #expect(paused.code == 7 && paused.output.contains("--replace"))
+        #expect(try await bullpen("resume", again, "--replace").code == 0)
+        #expect(try await bullpen("wait", again).code == 0)
+        #expect(try await bullpen("add", "render").code == 2)
+        #expect(try await bullpen("settings", "gpu-jobs", "many").code == 2)
+        #expect(try await bullpen("status", variables: ["BULLPEN_HOME": "/tmp/bullpen-none"]).code == 3)
+    }
+
+    @Test("A turn leaves the script its input, output, variables, folder and exit code")
+    func turn() async throws {
+        let script = "read line; echo \"$line $COLOR $(basename \"$PWD\")\"; echo oops >&2; exit 42"
+        let result = try await bullpen(
+            "turn", "--cpu", "--", "/bin/sh", "-c", script, input: "hello\n", variables: ["COLOR": "red"])
+        #expect(result.code == 42)
+        #expect(
+            result.output == "hello red \(folder.lastPathComponent)\n",
+            "nothing of Bullpen's own may be in there")
+        #expect(result.aside.contains("oops\n"))
+        #expect(try await bullpen("turn", "--cpu", "--", "/bin/sh", "-c", "kill -TERM $$").code == -SIGTERM)
+        #expect(try await bullpen("turn", "--cpu", "--", "/no/such/script").code == 127)
+        let without = try await bullpen(
+            "turn", "--", "/usr/bin/touch", "ran", variables: ["BULLPEN_HOME": "/tmp/bullpen-none"])
+        #expect(without.code == 125)
+        #expect(!FileManager.default.fileExists(atPath: folder.appending(path: "ran").path))
+    }
+
+    @Test("A script inherits the signals of its caller, and nothing that Bullpen changed for itself")
+    func inheritedSignals() async throws {
+        let script = """
+            import signal
+            print(sorted(int(s) for s in signal.pthread_sigmask(signal.SIG_BLOCK, [])))
+            print([int(s) for s in signal.valid_signals() if signal.getsignal(s) == signal.SIG_IGN])
+            """
+        let plain = Process()
+        plain.executableURL = URL(filePath: "/usr/bin/python3")
+        plain.arguments = ["-c", script]
+        let pipe = Pipe()
+        plain.standardOutput = pipe
+        try plain.run()
+        let expected = String(decoding: try pipe.fileHandleForReading.readToEnd() ?? Data(), as: UTF8.self)
+        let result = try await bullpen("turn", "--cpu", "--", "/usr/bin/python3", "-c", script)
+        #expect(result.output == expected && result.code == 0)
+    }
+
+    @Test("What the caller wanted ignored stays ignored, as with nohup")
+    func ignoredSignals() async throws {
+        // The shell ignores the signal, and so does everything it starts.
+        let bullpen = products.appending(path: "bullpen").path
+        let script =
+            "trap '' HUP; '\(bullpen)' turn --cpu -- /bin/sh -c 'kill -HUP $$; kill -HUP $PPID; sleep 0.3; echo alive'"
+        let result = try await self.bullpen("turn", "--cpu", "--", "/bin/sh", "-c", script)
+        #expect(result.output == "alive\n" && result.code == 0)
+    }
+
+    @Test("A stale job number doesn't let anything run, with or without the service")
+    func staleJob() async throws {
+        #expect(try await bullpen("settings", "in-use", "no-limits").code == 0)
+        let stale = try await bullpen(
+            "turn", "--cpu", "--", "/bin/echo", "ran", variables: ["BULLPEN_JOB": "77777"])
+        #expect(stale.code == 0 && stale.aside.contains("Starting"), "it got a turn of its own")
+        #expect(try await bullpen("status", "1", "--json").json(JobReport.self).state == .finished)
+        let without = try await bullpen(
+            "turn", "--", "/usr/bin/touch", "ran",
+            variables: ["BULLPEN_JOB": "77777", "BULLPEN_HOME": "/tmp/bullpen-none"])
+        #expect(without.code == 125)
+        #expect(!FileManager.default.fileExists(atPath: folder.appending(path: "ran").path))
+    }
+
+    @Test("Another program with the number of a running job doesn't get to use its place")
+    func foreignJob() async throws {
+        async let outer = bullpen("turn", "--cpu", "--", "/bin/sleep", "4")
+        for _ in 0..<100 {
+            if let job = try? await bullpen("status", "1", "--json").json(JobReport.self),
+                job.state == .rendering
+            {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        _ = try await bullpen("turn", "--cpu", "--", "/bin/echo", variables: ["BULLPEN_JOB": "1"])
+        #expect(try await bullpen("status", "2").code == 0, "it is a job of its own")
+        #expect(try await outer.code == 0)
+    }
+
+    @Test("A script that takes turns inside a job goes on after the service restarted")
+    func restartAroundInnerTurns() async throws {
+        let bullpen = products.appending(path: "bullpen").path
+        let script =
+            "for i in 1 2 3; do '\(bullpen)' turn --cpu -- /bin/sh -c \"sleep 1; echo $i >> steps\"; done"
+        #expect(try await self.bullpen("add", "--cpu", "--", "/bin/sh", "-c", script).code == 0)
+        try await Task.sleep(for: .milliseconds(1300))
+        kill(service.processIdentifier, SIGKILL)
+        // Long enough for the next step to find nobody.
+        try await Task.sleep(for: .seconds(2))
+        let next = Process()
+        try start(next)
+        defer { next.terminate() }
+        let steps = folder.appending(path: "steps")
+        for _ in 0..<100 where (try? String(contentsOf: steps, encoding: .utf8)) != "1\n2\n3\n" {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(try String(contentsOf: steps, encoding: .utf8) == "1\n2\n3\n")
+        #expect(
+            try await self.bullpen("status", "2").code == 2, "they ran in the place of the job around them")
+    }
+
+    @Test(
+        "A GPU step keeps the GPU while its script runs, through a restart and without its bullpen",
+        arguments: [true, false])
+    func stepOutlives(_ isRestart: Bool) async throws {
+        // More places than other renders on this Mac could take, so the steps wait only for each other.
+        #expect(try await bullpen("settings", "gpu-jobs", "8").code == 0)
+        let bullpen = products.appending(path: "bullpen").path
+        let step =
+            "'\(bullpen)' turn --gpu -- /bin/sh -c 'echo start $0 >> steps; sleep 4; echo end $0 >> steps'"
+        let script = "\(step) & sleep 1; '\(bullpen)' turn --gpu -- /bin/sh -c 'echo next >> steps' & wait"
+        #expect(
+            try await self.bullpen("add", "--cpu", "--memory", "1GB", "--", "/bin/sh", "-c", script).code == 0
+        )
+        let steps = folder.appending(path: "steps")
+        func text() -> String { (try? String(contentsOf: steps, encoding: .utf8)) ?? "" }
+        for _ in 0..<100 where text().isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        try await Task.sleep(for: .milliseconds(1500))
+        let next = Process()
+        defer { if next.isRunning { next.terminate() } }
+        if isRestart {
+            kill(service.processIdentifier, SIGKILL)
+            try start(next)
+        } else {
+            let clients = ProcessTable.now()?.processes.filter {
+                $0.arguments?.dropFirst().first == "turn" && $0.arguments?.last?.contains("start $0") == true
+                    && $0.workingDirectory?.hasSuffix(folder.lastPathComponent) == true
+            }
+            kill(try #require(clients?.first).pid, SIGKILL)
+        }
+        for _ in 0..<150 where !text().contains("next") { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(text().split(separator: "\n").last == "next" && text().contains("end"), "\(text())")
+    }
+
+    @Test("A script that waits for a job behind its own is told so, and doesn't wait forever")
+    func circle() async throws {
+        let bullpen = products.appending(path: "bullpen").path
+        #expect(try await self.bullpen("settings", "gpu-jobs", "8").code == 0)
+        let result = try await self.bullpen(
+            "turn", "--gpu", "--memory", "1GB", "--", "/bin/sh", "-c",
+            "'\(bullpen)' run --cpu --memory 1GB -- /bin/echo beside && '\(bullpen)' run --after $BULLPEN_JOB -- /bin/echo never; echo $?"
+        )
+        #expect(
+            result.output.hasSuffix("7\n") && result.aside.contains("this script is part of job 1"),
+            "\(result)")
+    }
+
+    @Test("A job that can never run on this Mac says so, and nobody waits for it")
+    func tooBig() async throws {
+        let added = try await bullpen("add", "--cpu", "--memory", "9000GB", "--", "/bin/echo")
+        #expect(added.code == 0)
+        let result = try await bullpen("wait", "1", "--timeout", "10s")
+        #expect(result.code == 7 && result.output.contains("9,000 GB"), "\(result)")
+        let turn = try await bullpen("turn", "--cpu", "--memory", "9000GB", "--", "/bin/echo", "ran")
+        #expect(turn.code == 125 && turn.output.isEmpty && turn.aside.contains("9,000 GB"))
+        #expect(try await bullpen("add", "--cpu", "--after", "1", "--", "/bin/echo").code == 0)
+        #expect(try await bullpen("wait", "2", "--timeout", "10s").code == 7)
+    }
+
+    @Test("A turn inside a turn runs at once, in the place it has")
+    func nested() async throws {
+        let bullpen = products.appending(path: "bullpen").path
+        let inner = try await self.bullpen(
+            "turn", "--cpu", "--", "/bin/sh", "-c",
+            "'\(bullpen)' turn --cpu -- echo rendered; echo $BULLPEN_JOB")
+        let lines = inner.output.split(separator: "\n")
+        #expect(lines.first == "rendered" && lines.count == 2)
+        #expect(try await self.bullpen("status", "--json").json(StatusAsk.Answer.self).ended.count == 1)
+    }
+
+    @Test("Cancelling a turn ends what the script started too, and only then its place is free")
+    func cancelledRenderer() async throws {
+        let marker = "\(Int.random(in: 100_000...999_999))"
+        async let turn = bullpen("turn", "--cpu", "--", "/bin/sh", "-c", "/bin/sleep \(marker); echo never")
+        func renderer() -> Bool {
+            ProcessTable.now()?.processes.contains { $0.arguments == ["/bin/sleep", marker] } ?? false
+        }
+        for _ in 0..<100 where !renderer() { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(renderer())
+        #expect(try await bullpen("cancel", "1", "--as", "Script").code == 0)
+        let result = try await turn
+        #expect(result.code != 0 && result.output.isEmpty)
+        #expect(!renderer())
+        #expect(try await bullpen("status", "1", "--json").json(JobReport.self).state == .cancelled)
+    }
+
+    @Test("A script goes on while the service restarts, and its end is still on record")
+    func restartDuringTurn() async throws {
+        async let turn = bullpen("turn", "--cpu", "--", "/bin/sh", "-c", "sleep 5; exit 3")
+        for _ in 0..<100 {
+            if let job = try? await bullpen("status", "1", "--json").json(JobReport.self),
+                job.state == .rendering
+            {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try await Task.sleep(for: .milliseconds(500))
+        kill(service.processIdentifier, SIGKILL)
+        try await Task.sleep(for: .milliseconds(200))
+        let next = Process()
+        try start(next)
+        defer { next.terminate() }
+        try await Task.sleep(for: .seconds(1))
+        #expect(try await bullpen("status", "1", "--json").json(JobReport.self).state == .rendering)
+        #expect(try await turn.code == 3)
+        try await Task.sleep(for: .milliseconds(500))
+        let end = try await bullpen("status", "1", "--json").json(JobReport.self)
+        #expect(end.state == .failed && end.reason == "The script ended with code 3")
+    }
+
+    @Test("A script that ends while nobody looks gives its place back, and isn't taken for finished")
+    func lostTurn() async throws {
+        let turn = Process()
+        turn.executableURL = products.appending(path: "bullpen")
+        turn.arguments = ["turn", "--cpu", "--", "/bin/sleep", "60"]
+        turn.environment = environment()
+        turn.standardError = FileHandle.nullDevice
+        try turn.run()
+        var script: Int32?
+        for _ in 0..<100 where script == nil {
+            try await Task.sleep(for: .milliseconds(100))
+            script = ProcessTable.now()?.descendants(of: turn.processIdentifier).map(\.identity.pid)
+                .first { $0 != turn.processIdentifier }
+        }
+        try await Task.sleep(for: .milliseconds(500))
+        kill(service.processIdentifier, SIGKILL)
+        kill(turn.processIdentifier, SIGKILL)
+        kill(try #require(script), SIGKILL)
+        let next = Process()
+        try start(next)
+        defer { next.terminate() }
+        try await Task.sleep(for: .seconds(1))
+        let result = try await bullpen("wait", "1", "--timeout", "30s")
+        #expect(result.code == 1 && result.output.contains("nobody knows how it ended"), "\(result)")
+    }
+
+    @Test("Frames from an earlier render aren't taken for the one that runs now")
+    func watchOldFrames() async throws {
+        let shot = folder.appending(path: "shot").path
+        try FileManager.default.createDirectory(atPath: shot, withIntermediateDirectories: true)
+        for frame in 1...2 {
+            try FileManager.default.copyItem(
+                atPath: folder.appending(path: "one.png").path, toPath: "\(shot)/\(frame).png")
+        }
+        let old = try await bullpen("watch", "shot", "--frames", "1-2")
+        #expect(
+            old.code == 1 && old.output.contains("were there before") && !old.output.contains("Completed"))
+        #expect(old.output.contains("bullpen watch shot --frames 1-2 --since 2h"))
+        // The render has replaced its first frame already, and the other one is from long ago.
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date() - 86_400], ofItemAtPath: "\(shot)/2.png")
+        async let new = bullpen("watch", "shot", "--frames", "1-2", "--since", "1h")
+        try await Task.sleep(for: .seconds(1))
+        for frame in 2...2 {
+            #expect(try await bullpen("turn", "--cpu", "--", "./render.sh", "\(frame)", shot).code == 0)
+        }
+        let end = try await new
+        #expect(end.code == 0 && end.output.contains("Completed."))
+    }
+
+    @Test("A command whose reader has left ends like any other, and says nothing about it")
+    func closedPipe() async throws {
+        let bullpen = products.appending(path: "bullpen").path
+        #expect(
+            try await self.bullpen(
+                "run", "--cpu", "--name", "loud", "--", "/bin/sh", "-c", "yes | head -200000"
+            ).code == 0)
+        for command in ["log 1 --output", "log 1 --follow", "status"] {
+            let result = try await self.bullpen(
+                "turn", "--cpu", "--", "/bin/bash", "-c",
+                "'\(bullpen)' \(command) | true; exit ${PIPESTATUS[0]}")
+            #expect([0, 128 + SIGPIPE].contains(result.code), "\(command)")
+            #expect(!result.aside.contains("rror"), "\(result.aside)")
+        }
+    }
+
+    @Test("A saved draft holds nothing private in the text that goes into the issue")
+    func draft() async throws {
+        let saved = try await bullpen(
+            "feedback", "--title", "Opened /Volumes/Big Disk/one shot/a 3.blend", "--tried",
+            "Ran blender -b a.blend -a",
+            "--missing", "API_KEY=abc for each job", "--as", "Somebody at a studio")
+        #expect(saved.code == 0 && saved.output.contains("3 private details"))
+        let draft = try await bullpen("feedback", "1").output
+        for word in ["Volumes", "Disk", "shot", "blend", "abc", "studio"] {
+            #expect(!draft.contains(word), "\(word) in \(draft)")
+        }
+        #expect(draft.contains("Another agent"))
+    }
+
+    @Test("Every JSON answer names the version of its format")
+    func versions() async throws {
+        struct Version: Decodable { let v: ProtocolVersion }
+        for command in [
+            ["status"], ["settings"], ["settings", "retries"], ["mac"], ["feedback"],
+            ["watch", ".", "--once"], ["service"],
+        ] {
+            let result = try await bullpen(all: command + ["--json"])
+            #expect(try result.json(Version.self).v == .current, "\(command)")
+        }
+    }
+
+    @Test("Mistakes come with help that works as it is typed")
+    func help() async throws {
+        for (command, name) in [
+            (["add"], "add"), (["turn"], "turn"), (["add", "--estimate", "soon", "--", "a"], "add"),
+            (["wait", "1", "--timeout", "x"], "wait"),
+        ] {
+            let result = try await bullpen(all: command)
+            #expect(result.code == 2 && result.aside.hasSuffix("bullpen \(name) --help\n"), "\(result.aside)")
+            #expect(try await bullpen(name, "--help").code == 0)
+        }
+        let lost = try await bullpen("feedback", "--tried", "a", "--missing", "b")
+        #expect(lost.code == 2, "nothing may get lost without a word")
+    }
+
+    @Test("A checkpoint outside of a turn does nothing, so the same script runs anywhere")
+    func checkpointAlone() async throws {
+        #expect(try await bullpen("checkpoint").code == 0)
+        #expect(try await bullpen("checkpoint", "--job", "999").code == 0)
+        let nowhere = ["BULLPEN_JOB": "5", "BULLPEN_HOME": "/tmp/bullpen-none"]
+        #expect(try await bullpen("checkpoint", variables: nowhere).code == 0)
+    }
+
+    @Test("Closing the window that follows a job doesn't stop it, and neither does a killed service")
+    func outlives() async throws {
+        let window = Process()
+        window.executableURL = products.appending(path: "bullpen")
+        window.arguments = [
+            "run", "--cpu", "--memory", "1MB", "--frames", "1-8", "--to", "out", "--", "./render.sh",
+            "{frame}", "{into}",
+            "0.4",
+        ]
+        window.environment = environment()
+        window.currentDirectoryURL = folder
+        window.standardOutput = FileHandle.nullDevice
+        try window.run()
+        func done() async throws -> Int {
+            try await bullpen("status", "1", "--json").json(JobReport.self).framesDone ?? 0
+        }
+        for _ in 0..<100 {
+            if (try? await done()) ?? 0 >= 2 { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        kill(window.processIdentifier, SIGKILL)
+        kill(service.processIdentifier, SIGKILL)
+        try await Task.sleep(for: .milliseconds(200))
+        let next = Process()
+        try start(next)
+        defer { next.terminate() }
+        try await Task.sleep(for: .milliseconds(500))
+        let end = try await bullpen("wait", "1", "--timeout", "60s")
+        #expect(end.code == 0, "\(end.output) \(end.aside)")
+        let log = try await bullpen("log", "1").output
+        for frame in 1...8 {
+            // The one that rendered while nobody was there can come twice, because a command can't say that it is whole.
+            #expect(
+                log.components(separatedBy: "Frame \(frame) finished").count == 2, "frame \(frame)\n\(log)")
+        }
+    }
+}

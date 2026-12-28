@@ -7,7 +7,11 @@ let package = Package(
     products: [
         .library(name: "BullpenCore", targets: ["BullpenCore"]),
         .library(name: "BullpenProtocol", targets: ["BullpenProtocol"]),
+        .executable(name: "bullpen", targets: ["bullpen"]),
         .executable(name: "bullpend", targets: ["bullpend"]),
+    ],
+    dependencies: [
+        .package(url: "https://github.com/apple/swift-argument-parser", exact: "1.8.2")
     ],
     targets: [
         .target(name: "BullpenCore"),
@@ -23,6 +27,15 @@ let package = Package(
             // The driver lives with the other render programs. The service carries it in itself.
             resources: [.embedInCode("Resources/driver.py")]),
         .target(name: "BullpenSetup", dependencies: ["BullpenProtocol"]),
+        .target(
+            name: "BullpenCommand",
+            dependencies: [
+                "BullpenCore", "BullpenFrames", "BullpenMac", "BullpenProtocol", "BullpenSetup",
+                .product(name: "ArgumentParser", package: "swift-argument-parser"),
+            ],
+            // The skill for agents and the guide are the same text.
+            resources: [.embedInCode("Resources/SKILL.md")]),
+        .executableTarget(name: "bullpen", dependencies: ["BullpenCommand"]),
         .executableTarget(
             name: "bullpend", dependencies: ["BullpenService", "BullpenProtocol", "BullpenMac"]),
         .testTarget(name: "BullpenCoreTests", dependencies: ["BullpenCore"]),
@@ -30,6 +43,8 @@ let package = Package(
         .testTarget(name: "BullpenProgramsTests", dependencies: ["BullpenPrograms"]),
         .testTarget(name: "BullpenMacTests", dependencies: ["BullpenMac"]),
         .testTarget(name: "BullpenFramesTests", dependencies: ["BullpenFrames"]),
+        .testTarget(
+            name: "BullpenCommandTests", dependencies: ["BullpenCommand", "BullpenMac", "BullpenService"]),
         .testTarget(name: "BullpenSetupTests", dependencies: ["BullpenSetup", "BullpenMac"]),
         .testTarget(name: "BullpenServiceTests", dependencies: ["BullpenService"]),
     ],

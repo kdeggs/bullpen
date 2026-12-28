@@ -229,9 +229,9 @@ public actor JobRun {
                 let before = try store.job(id)?.findings.version
                 let version = await version(of: files)
                 try goOn()
-                note(
-                    .loaded, "\(facts.program ?? "The render program") is ready after \(Words.clock(loading))"
-                )
+                if let program = facts.program {
+                    note(.loaded, "\(program) is ready after \(Words.clock(loading))")
+                }
                 if let before, let now = version?.id, now != before {
                     note(.changed, "The scene has changed since it was loaded last")
                 }

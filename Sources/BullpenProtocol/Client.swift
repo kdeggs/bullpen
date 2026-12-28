@@ -27,7 +27,7 @@ public final class Client: Sendable {
         guard file >= 0 else { throw .other(String(cString: strerror(errno))) }
         guard address.use({ connect(file, $0, $1) }) == 0 else {
             let code = errno
-            close(file)
+            Darwin.close(file)
             switch code {
             case ENOENT, ECONNREFUSED: throw .notRunning
             case EPERM, EACCES: throw .notAllowed
@@ -43,6 +43,9 @@ public final class Client: Sendable {
     }
 
     deinit { connection.close() }
+
+    /// Leaves. Open questions end with `Unreachable.notRunning`.
+    public func close() { connection.close() }
 
     /// Several questions can be open at the same time. Throws a `Problem` if the service refuses, and
     /// `Unreachable.notRunning` if it goes away before it answers.

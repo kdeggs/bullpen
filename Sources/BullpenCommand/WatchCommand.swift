@@ -1,0 +1,205 @@
+import ArgumentParser
+import BullpenCore
+import BullpenFrames
+import BullpenProtocol
+import Foundation
+
+struct WatchCommand: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "watch", abstract: "Follow a render that is already running.",
+        discussion: """
+            It only looks at the files in the output folder, so nothing about your render changes and the service isn't
+            needed.
+
+              bullpen watch ~/Renders/opening --frames 1-240
+
+            If the folder still has frames from an earlier render, say how long ago this one started:
+
+              bullpen watch ~/Renders/opening --frames 1-240 --since 2h
+            """)
+
+    @Argument(help: "The output folder.") var folder: String
+    @Option(name: .long, help: "All frames of the render, such as 1-240. Adds progress and time left.")
+    var frames: String?
+    @Option(name: .long, help: "How long ago the render started, such as 2h. Older frames don't count.")
+    var since: String?
+    @Flag(name: .long, help: "Look once, and return.") var once = false
+    @OptionGroup var common: Common
+
+    func run() async throws {
+        let path = NewJob.whole(folder, in: FileManager.default.currentDirectoryPath)
+        let wanted = try frames.map { try NewJob.frames($0, "--frames") }
+        let style = Style.usual()
+        let began = Date()
+        let start = try since.map { began - (try seconds($0)) }
+        var checks = Checks()
+        var said: [Int: Date]?
+        while true {
+            guard var files = Self.files(in: path) else {
+                throw Problem(.notPossibleNow, "\(path.tilde) can't be opened, or isn't a folder")
+            }
+            if let start { files.removeAll { $0.saved < start } }
+            let damaged = checks.takeOut(&files, in: path)
+            let report = WatchReport(files, wanted: wanted, damaged: damaged)
+            if once || common.json {
+                if common.json { try printJSON(report) } else { Out.line(Self.text(report, path, style)) }
+                return
+            }
+            let isFirstLook = said == nil
+            if isFirstLook { Out.line(Self.text(report, path, style)) }
+            for frame in report.times where said.map({ $0[frame.frame] != frame.saved }) ?? false {
+                let time = frame.seconds.map { "  \(Words.clock($0))" } ?? ""
+                let left =
+                    report.timeLeft.map {
+                        style.dim("   \(Describe.timeLeft($0)) left, \(Describe.basis($0.basedOn))")
+                    } ?? ""
+                Out.line("Frame \(frame.frame)\(time)\(left)")
+            }
+            said = Dictionary(uniqueKeysWithValues: report.times.map { ($0.frame, $0.saved) })
+            if report.framesTotal != nil, report.missing == nil {
+                if start == nil, isFirstLook {
+                    // They can be from yesterday, so neither a person nor a script should take them for the render that
+                    // runs now.
+                    let newest = report.newest.map { " The newest is from \(Clock.day($0.saved))." } ?? ""
+                    Out.line(
+                        "All \(report.framesDone) frames were there before this started watching.\(newest)")
+                    Out.line(
+                        "If a render is replacing them, say how long ago it started:  "
+                            + "bullpen watch \(ShowCommand.quoted([folder])) --frames \(frames ?? "") --since 2h"
+                    )
+                    throw Ended(.failed)
+                }
+                Out.line(
+                    style.good("Completed.")
+                        + style.dim(" All \(report.framesDone) frames are there and whole."))
+                if start == nil, let oldest = report.times.min(by: { $0.saved < $1.saved }),
+                    oldest.saved < began - 12 * 3600
+                {
+                    Out.line(
+                        style.warn("Frame \(oldest.frame) is from \(Clock.day(oldest.saved)).")
+                            + " If that was an earlier render, say how long ago this one started, such as --since 2h."
+                    )
+                }
+                return
+            }
+            try await Task.sleep(for: .seconds(2))
+        }
+    }
+
+    /// Reads each file once in full, and again when it was saved again.
+    struct Checks {
+        private var whole: Set<WatchReport.File> = []
+
+        /// Takes out files that aren't whole, and returns their frames.
+        mutating func takeOut(_ files: inout [WatchReport.File], in folder: String) -> FrameSet? {
+            var damaged: [Int] = []
+            files.removeAll { file in
+                if whole.contains(file) { return false }
+                let url = URL(filePath: folder).appending(path: file.name)
+                if (try? FrameFile.read(url)) != nil {
+                    whole.insert(file)
+                    return false
+                }
+                damaged.append(file.frame)
+                return true
+            }
+            return damaged.isEmpty ? nil : FrameSet(damaged)
+        }
+    }
+
+    /// Images with a frame number, and when each was saved.
+    static func files(in folder: String) -> [WatchReport.File]? {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder) else { return nil }
+        return names.compactMap { name in
+            guard !name.hasPrefix("."),
+                let match = name.firstMatch(
+                    of: /(\d+)\.(?:png|jpe?g|tiff?|exr|webp|bmp|tga|dpx|hdr|cin|jp2)$/.ignoresCase()),
+                let frame = Int(match.1)
+            else { return nil }
+            var info = stat()
+            guard stat(folder + "/" + name, &info) == 0, info.st_size > 0 else { return nil }
+            let saved = Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1e9
+            return .init(name: name, frame: frame, saved: Date(timeIntervalSince1970: saved))
+        }
+    }
+
+    static func text(_ report: WatchReport, _ folder: String, _ style: Style) -> String {
+        var lines = [style.bold(folder.tilde)]
+        func field(_ name: String, _ text: String?) {
+            if let text { lines.append("  \(style.dim(name.padded(14)))\(text)") }
+        }
+        field("Frames", report.framesTotal.map { "\(report.framesDone) of \($0)" } ?? "\(report.framesDone)")
+        field("Newest", report.newest.map { "frame \($0.frame), \(Clock.day($0.saved))" })
+        field(
+            "Time",
+            report.secondsPerFrame.map {
+                "about \(Words.clock($0)) per frame, from when files were saved"
+            })
+        field(
+            "Time left",
+            report.timeLeft.map { "Estimated \(Describe.timeLeft($0)), \(Describe.basis($0.basedOn))" })
+        field("Not whole", report.damaged.map { "\($0), still being saved or cut short" })
+        if report.framesDone > 0 { field("Missing", report.missing.map { "\($0)" }) }
+        return lines.joined(separator: "\n")
+    }
+}
+
+/// What the files in a folder say about a render.
+struct WatchReport: Encodable, Hashable {
+    struct File: Hashable {
+        var name: String
+        var frame: Int
+        var saved: Date
+    }
+    struct Newest: Encodable, Hashable {
+        var frame: Int
+        var saved: Date
+    }
+    struct FrameTime: Encodable, Hashable {
+        var frame: Int
+        var saved: Date
+        /// From the frame before it being saved to this one. Missing when nobody can say.
+        var seconds: Double?
+    }
+
+    var framesDone: Int
+    var framesTotal: Int?
+    var newest: Newest?
+    /// The middle one of the last frames, so a break in the render doesn't count.
+    var secondsPerFrame: Double?
+    var timeLeft: TimeLeft?
+    /// Frames whose files are there and not whole.
+    var damaged: FrameSet?
+    /// Everything that isn't there in full.
+    var missing: FrameSet?
+    var times: [FrameTime]
+
+    init(_ files: [File], wanted: FrameSet?, damaged: FrameSet? = nil) {
+        self.damaged = damaged
+        // A frame can have several files. It is done with the last of them.
+        var saved: [Int: Date] = [:]
+        for file in files where wanted?.contains(file.frame) ?? true {
+            saved[file.frame] = max(saved[file.frame] ?? .distantPast, file.saved)
+        }
+        let ordered = saved.sorted { ($0.value, $0.key) < ($1.value, $1.key) }
+        times = ordered.enumerated().map { index, one in
+            FrameTime(
+                frame: one.key, saved: one.value,
+                seconds: index > 0 ? one.value.timeIntervalSince(ordered[index - 1].value) : nil)
+        }
+        framesDone = saved.count
+        framesTotal = wanted?.count
+        newest = ordered.last.map { Newest(frame: $0.key, saved: $0.value) }
+        let recent = times.suffix(15).compactMap(\.seconds).filter { $0 > 0 }.sorted()
+        if recent.count >= 3 { secondsPerFrame = recent[recent.count / 2] }
+        guard let wanted else { return }
+        let left = wanted.subtracting(FrameSet(saved.keys))
+        missing = left.isEmpty ? nil : left
+        if let secondsPerFrame, !left.isEmpty {
+            let time = secondsPerFrame * Double(left.count)
+            timeLeft = TimeLeft(
+                leastSeconds: (time * 0.9).rounded(), mostSeconds: (time * 1.1).rounded(),
+                basedOn: .recentFrames)
+        }
+    }
+}
