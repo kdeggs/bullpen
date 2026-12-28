@@ -24,6 +24,7 @@ The Makefile finds Xcode by itself. Don't run `xcode-select`.
 
 ## Rules
 
+- Words a person sees follow [docs/voice.md](docs/voice.md).
 - Every number shown to a person has a real source. If it can't be read, leave it out. Label estimates.
 - Only the scheduler decides that a job may start.
 - A finished frame is never lost or overwritten without being asked.
