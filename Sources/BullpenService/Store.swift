@@ -1,14 +1,23 @@
 import BullpenCore
 import BullpenProtocol
 import Foundation
-import GRDB
 
 /// The queue, its history and the settings, in one SQLite file that only the owner can open.
 ///
 /// Every change is on disk before the call returns, so a service that is killed at any moment comes back with the same
 /// queue.
-public final class Store: Sendable {
-    private let database: DatabaseQueue
+public final class Store: @unchecked Sendable {
+    private let database: Database
+    /// The reason this class may be shared: every use of `database` goes through `locked`.
+    private let lock = NSLock()
+
+    @discardableResult
+    private func locked<Result>(_ work: (Database) throws -> Result) rethrows -> Result {
+        try lock.withLock { try work(database) }
+    }
+
+    /// The version of the tables. A newer Bullpen adds steps to `prepare`, and never changes an old one.
+    private static let version = 1
 
     public init(folder: URL) throws {
         let files = FileManager.default
@@ -16,51 +25,43 @@ public final class Store: Sendable {
             at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         // The folder may be older than this version of Bullpen.
         try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
-        var configuration = Configuration()
-        configuration.prepareDatabase { database in
-            try database.execute(sql: "PRAGMA journal_mode = WAL")
-            // The Mac may lose power right after a frame is recorded.
-            try database.execute(sql: "PRAGMA synchronous = FULL")
-            try database.execute(sql: "PRAGMA fullfsync = ON")
-        }
-        database = try DatabaseQueue(
-            path: folder.appending(path: "bullpen.sqlite").path, configuration: configuration)
-        try Self.migrations.migrate(database)
+        let opened = try Database(path: folder.appending(path: "bullpen.sqlite").path)
+        try Self.prepare(opened)
+        database = opened
     }
 
-    private static var migrations: DatabaseMigrator {
-        var migrator = DatabaseMigrator()
-        migrator.registerMigration("1.0") { database in
-            try database.create(table: "job") { table in
+    private static func prepare(_ database: Database) throws {
+        try database.run("PRAGMA journal_mode = WAL")
+        // The Mac may lose power right after a frame is recorded.
+        try database.run("PRAGMA synchronous = FULL")
+        try database.run("PRAGMA fullfsync = ON")
+        try database.run("PRAGMA foreign_keys = ON")
+        try database.together {
+            let current = try database.run("PRAGMA user_version")[0].integer("user_version")
+            guard current <= version else {
+                throw Database.Failure(message: "The queue file comes from a newer version of Bullpen")
+            }
+            if current < 1 {
                 // Numbers are never used twice, because people and logs refer to them.
-                table.autoIncrementedPrimaryKey("id")
-                table.column("state", .text).notNull().indexed()
-                table.column("request", .text).notNull()
-                table.column("placement", .text).notNull()
-                table.column("placedAt", .double).notNull()
-                table.column("addedAt", .double).notNull()
-                table.column("startedAt", .double)
-                table.column("endedAt", .double)
-                table.column("reason", .text)
-                table.column("isApproved", .boolean).notNull()
+                try database.run(
+                    """
+                    CREATE TABLE job (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT, state TEXT NOT NULL, request TEXT NOT NULL,
+                        placement TEXT NOT NULL, placedAt REAL NOT NULL, addedAt REAL NOT NULL, startedAt REAL,
+                        endedAt REAL, reason TEXT, isApproved INTEGER NOT NULL)
+                    """)
+                try database.run("CREATE INDEX jobState ON job (state)")
+                try database.run(
+                    """
+                    CREATE TABLE frame (
+                        job INTEGER NOT NULL REFERENCES job (id) ON DELETE CASCADE, frame INTEGER NOT NULL,
+                        state TEXT NOT NULL, files TEXT NOT NULL, seconds REAL, attempts INTEGER NOT NULL,
+                        scene TEXT, at REAL NOT NULL, PRIMARY KEY (job, frame)) WITHOUT ROWID
+                    """)
+                try database.run("CREATE TABLE setting (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
             }
-            try database.create(table: "frame") { table in
-                table.belongsTo("job", onDelete: .cascade).notNull()
-                table.column("frame", .integer).notNull()
-                table.column("state", .text).notNull()
-                table.column("files", .text).notNull()
-                table.column("seconds", .double)
-                table.column("attempts", .integer).notNull()
-                table.column("scene", .text)
-                table.column("at", .double).notNull()
-                table.primaryKey(["jobId", "frame"])
-            }
-            try database.create(table: "setting") { table in
-                table.primaryKey("name", .text)
-                table.column("value", .text).notNull()
-            }
+            try database.run("PRAGMA user_version = \(version)")
         }
-        return migrator
     }
 
     // MARK: Jobs
@@ -69,160 +70,164 @@ public final class Store: Sendable {
     public func add(
         _ request: JobRecord.Request, placement: Placement = .automatic, at now: Date
     ) throws -> JobRecord {
-        try database.write { database in
-            try database.execute(
-                sql: """
-                    INSERT INTO job (state, request, placement, placedAt, addedAt, isApproved)
-                    VALUES (?, ?, ?, ?, ?, ?)
-                    """,
-                arguments: [
-                    JobRecord.State.waiting.rawValue, try Self.text(request), try Self.text(placement),
-                    now.timeIntervalSince1970, now.timeIntervalSince1970, false,
+        try locked { database in
+            try database.run(
+                """
+                INSERT INTO job (state, request, placement, placedAt, addedAt, isApproved)
+                VALUES (?, ?, ?, ?, ?, 0)
+                """,
+                [
+                    .text(JobRecord.State.waiting.rawValue), .text(try Self.json(request)),
+                    .text(placement.description), Self.value(now), Self.value(now),
                 ])
             return JobRecord(
-                id: JobID(Int(database.lastInsertedRowID)), request: request, state: .waiting,
-                placement: placement, placedAt: now, addedAt: now, isApproved: false)
+                id: JobID(database.lastID), request: request, state: .waiting, placement: placement,
+                placedAt: now, addedAt: now, isApproved: false)
         }
     }
 
     /// Changes a job in one step, so two changes at the same moment can't undo each other.
     @discardableResult
     public func change(_ id: JobID, _ change: (inout JobRecord) throws -> Void) throws -> JobRecord? {
-        try database.write { database in
-            guard
-                var record = try Row.fetchOne(
-                    database, sql: "SELECT * FROM job WHERE id = ?", arguments: [id.number]
-                ).map(Self.job)
-            else { return nil }
-            try change(&record)
-            try database.execute(
-                sql: """
+        try locked { database in
+            try database.together {
+                let rows = try database.run("SELECT * FROM job WHERE id = ?", [Self.value(id)])
+                guard var record = try rows.first.map(Self.job) else { return nil }
+                try change(&record)
+                try database.run(
+                    """
                     UPDATE job SET state = ?, request = ?, placement = ?, placedAt = ?, startedAt = ?,
                     endedAt = ?, reason = ?, isApproved = ? WHERE id = ?
                     """,
-                arguments: [
-                    record.state.rawValue, try Self.text(record.request), try Self.text(record.placement),
-                    record.placedAt.timeIntervalSince1970, record.startedAt?.timeIntervalSince1970,
-                    record.endedAt?.timeIntervalSince1970, record.reason, record.isApproved, id.number,
-                ])
-            return record
+                    [
+                        .text(record.state.rawValue), .text(try Self.json(record.request)),
+                        .text(record.placement.description), Self.value(record.placedAt),
+                        Self.value(record.startedAt), Self.value(record.endedAt),
+                        record.reason.map { .text($0) } ?? .null, .integer(record.isApproved ? 1 : 0),
+                        Self.value(id),
+                    ])
+                return record
+            }
         }
     }
 
     public func job(_ id: JobID) throws -> JobRecord? {
-        try database.read { database in
-            try Row.fetchOne(database, sql: "SELECT * FROM job WHERE id = ?", arguments: [id.number])
-                .map(Self.job)
-        }
+        try jobs("WHERE id = ?", [Self.value(id)]).first
     }
 
     /// Every job that hasn't ended, oldest first.
     public func queue() throws -> [JobRecord] {
-        try database.read { database in
-            try Row.fetchAll(
-                database,
-                sql: "SELECT * FROM job WHERE state NOT IN ('finished', 'failed', 'cancelled') ORDER BY id"
-            ).map(Self.job)
-        }
+        try jobs("WHERE state NOT IN ('finished', 'failed', 'cancelled') ORDER BY id")
     }
 
     /// The jobs that ended last, newest first.
     public func history(limit: Int) throws -> [JobRecord] {
-        try database.read { database in
-            try Row.fetchAll(
-                database,
-                sql: """
-                    SELECT * FROM job WHERE state IN ('finished', 'failed', 'cancelled')
-                    ORDER BY endedAt DESC, id DESC LIMIT ?
-                    """, arguments: [limit]
-            ).map(Self.job)
-        }
+        try jobs(
+            "WHERE state IN ('finished', 'failed', 'cancelled') ORDER BY endedAt DESC, id DESC LIMIT ?",
+            [.integer(Int64(limit))])
+    }
+
+    private func jobs(_ which: String, _ values: [Database.Value] = []) throws -> [JobRecord] {
+        try locked { try $0.run("SELECT * FROM job \(which)", values).map(Self.job) }
     }
 
     // MARK: Frames
 
     public func record(_ frame: FrameRecord) throws {
-        try database.write { database in
-            try database.execute(
-                sql: """
-                    INSERT OR REPLACE INTO frame (jobId, frame, state, files, seconds, attempts, scene, at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                arguments: [
-                    frame.job.number, frame.frame, frame.state.rawValue, try Self.text(frame.files),
-                    frame.seconds, frame.attempts, frame.scene, frame.at.timeIntervalSince1970,
+        try locked { database in
+            _ = try database.run(
+                """
+                INSERT OR REPLACE INTO frame (job, frame, state, files, seconds, attempts, scene, at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    Self.value(frame.job), .integer(Int64(frame.frame)), .text(frame.state.rawValue),
+                    .text(try Self.json(frame.files)), frame.seconds.map { .real($0) } ?? .null,
+                    .integer(Int64(frame.attempts)), frame.scene.map { .text($0) } ?? .null,
+                    Self.value(frame.at),
                 ])
         }
     }
 
-    /// Forgets a frame, because its file is gone or it should render again.
+    /// Forgets frames, because their files are gone or they should render again.
     public func forget(_ frames: [Int], of job: JobID) throws {
-        try database.write { database in
-            for frame in frames {
-                try database.execute(
-                    sql: "DELETE FROM frame WHERE jobId = ? AND frame = ?", arguments: [job.number, frame])
+        try locked { database in
+            try database.together {
+                for frame in frames {
+                    try database.run(
+                        "DELETE FROM frame WHERE job = ? AND frame = ?",
+                        [Self.value(job), .integer(Int64(frame))])
+                }
             }
         }
     }
 
     public func frames(of job: JobID) throws -> [FrameRecord] {
-        try database.read { database in
-            try Row.fetchAll(
-                database, sql: "SELECT * FROM frame WHERE jobId = ? ORDER BY frame", arguments: [job.number]
-            ).map(Self.frame)
+        try locked { database in
+            try database.run("SELECT * FROM frame WHERE job = ? ORDER BY frame", [Self.value(job)])
+                .map(Self.frame)
         }
     }
 
     // MARK: Settings
 
     public func setting(_ name: String) throws -> String? {
-        try database.read { database in
-            try String.fetchOne(
-                database, sql: "SELECT value FROM setting WHERE name = ?", arguments: [name])
+        try locked { database in
+            try database.run("SELECT value FROM setting WHERE name = ?", [.text(name)]).first?.text("value")
         }
     }
 
     /// Sets a value, or goes back to the usual one with `nil`.
     public func set(_ name: String, to value: String?) throws {
-        try database.write { database in
+        try locked { database in
             if let value {
-                try database.execute(
-                    sql: "INSERT OR REPLACE INTO setting (name, value) VALUES (?, ?)",
-                    arguments: [name, value])
+                try database.run(
+                    "INSERT OR REPLACE INTO setting (name, value) VALUES (?, ?)", [.text(name), .text(value)])
             } else {
-                try database.execute(sql: "DELETE FROM setting WHERE name = ?", arguments: [name])
+                try database.run("DELETE FROM setting WHERE name = ?", [.text(name)])
             }
         }
     }
 
     // MARK: Rows
 
-    private static func job(_ row: Row) throws -> JobRecord {
-        JobRecord(
-            id: JobID(row["id"]), request: try value(row["request"]),
-            state: try state(row["state"]), placement: try value(row["placement"]),
-            placedAt: date(row["placedAt"]), addedAt: date(row["addedAt"]),
-            startedAt: (row["startedAt"] as Double?).map(date),
-            endedAt: (row["endedAt"] as Double?).map(date),
-            reason: row["reason"], isApproved: row["isApproved"])
+    private static func job(_ row: Database.Row) throws -> JobRecord {
+        let placement = try row.text("placement")
+        guard let place = Placement(placement) else { throw newer(placement) }
+        return JobRecord(
+            id: JobID(try row.integer("id")), request: try value(try row.text("request")),
+            state: try state(try row.text("state")), placement: place,
+            placedAt: date(try row.real("placedAt")), addedAt: date(try row.real("addedAt")),
+            startedAt: row.isNull("startedAt") ? nil : date(try row.real("startedAt")),
+            endedAt: row.isNull("endedAt") ? nil : date(try row.real("endedAt")),
+            reason: row.isNull("reason") ? nil : try row.text("reason"),
+            isApproved: try row.integer("isApproved") != 0)
     }
 
-    private static func frame(_ row: Row) throws -> FrameRecord {
+    private static func frame(_ row: Database.Row) throws -> FrameRecord {
         FrameRecord(
-            job: JobID(row["jobId"]), frame: row["frame"], state: try state(row["state"]),
-            files: try value(row["files"]), seconds: row["seconds"], attempts: row["attempts"],
-            scene: row["scene"], at: date(row["at"]))
+            job: JobID(try row.integer("job")), frame: try row.integer("frame"),
+            state: try state(try row.text("state")), files: try value(try row.text("files")),
+            seconds: row.isNull("seconds") ? nil : try row.real("seconds"),
+            attempts: try row.integer("attempts"),
+            scene: row.isNull("scene") ? nil : try row.text("scene"), at: date(try row.real("at")))
     }
 
     private static func state<S: RawRepresentable<String>>(_ text: String) throws -> S {
-        guard let state = S(rawValue: text) else {
-            throw DatabaseError(message: "\"\(text)\" comes from a newer version of Bullpen")
-        }
+        guard let state = S(rawValue: text) else { throw newer(text) }
         return state
     }
 
+    private static func newer(_ text: String) -> Database.Failure {
+        Database.Failure(message: "\"\(text)\" in the queue file comes from a newer version of Bullpen")
+    }
+
     private static func date(_ seconds: Double) -> Date { Date(timeIntervalSince1970: seconds) }
-    private static func text(_ value: some Encodable) throws -> String {
+    private static func value(_ id: JobID) -> Database.Value { .integer(Int64(id.number)) }
+    private static func value(_ date: Date?) -> Database.Value {
+        date.map { .real($0.timeIntervalSince1970) } ?? .null
+    }
+    private static func json(_ value: some Encodable) throws -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         return String(decoding: try encoder.encode(value), as: UTF8.self)
