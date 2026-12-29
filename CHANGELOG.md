@@ -16,8 +16,9 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 - Settings: GPU jobs at once, memory and disk space to keep free, what happens while somebody uses the Mac, hours for long renders, battery, retries, queue order and quick jobs.
 - Storage: replaces existing frames only when asked and keeps the old ones, notices another drive with the same name, warns about temporary and synced folders, and lists frames from an older version of the scene.
 - Live readings of this Mac, with temperatures, fans and power from macmon.
-- The `bullpen` command: `add`, `run`, `turn`, `checkpoint`, `watch`, `status`, `show`, `log`, `wait`, `priority`, `note`, `pause`, `resume`, `stop`, `cancel`, `approve`, `requests`, `find`, `mac`, `settings`, `guide`, `agents`, `feedback`, `service` and `uninstall`.
+- The `bullpen` command: `add`, `run`, `turn`, `checkpoint`, `watch`, `status`, `show`, `log`, `wait`, `priority`, `note`, `pause`, `resume`, `stop`, `cancel`, `approve`, `requests`, `presets`, `find`, `mac`, `settings`, `guide`, `agents`, `feedback`, `service` and `uninstall`.
 - Order of frames: every nth frame first for an early look at the whole shot, and the rest in the background if you like.
+- Presets and job files: options for jobs under a name, or in a small JSON file that stays with the project. `bullpen add --preset` and `--file` use them, and so does New render.
 - Time left: a range from how much the frames of a render differ, tested on recorded renders, with finish times for each job and the whole queue, and the reason when frames take longer.
 - GPU resets: waits 2 minutes, then runs one GPU job at a time, and lists the frames that were rendering.
 - Updates of the service: `bullpen service install` waits until nothing would be cut off, and goes back to the version before, with the same queue, if the new one doesn't start.

@@ -508,6 +508,31 @@ struct DeskTests {
         try await close()
     }
 
+    @Test("Presets are saved, replaced and deleted by name, whatever its capitals")
+    func presets() async throws {
+        let client = try client()
+        var options = JobOptions()
+        options.frames = "1-240"
+        #expect(try await client.ask(PresetsAsk()).presets.isEmpty)
+        _ = try await client.ask(PresetsAsk(preset: " Final ", options: options))
+        options.every = 10
+        let saved = try await client.ask(PresetsAsk(preset: "final", options: options)).presets
+        #expect(saved == [Preset(name: "final", options: options)])
+        for name in ["", String(repeating: "x", count: 101), "a\nb"] {
+            await #expect(throws: Problem.self) {
+                _ = try await client.ask(PresetsAsk(preset: name, options: options))
+            }
+        }
+        await #expect(throws: Problem.self) {
+            _ = try await client.ask(PresetsAsk(preset: "empty", options: JobOptions()))
+        }
+        await #expect(throws: Problem(.badRequest, "There is no preset \"other\"")) {
+            _ = try await client.ask(PresetsAsk(preset: "other"))
+        }
+        #expect(try await client.ask(PresetsAsk(preset: "FINAL")).presets.isEmpty)
+        try await close()
+    }
+
     @Test("Jobs are found by every word, and a frame by its number, also long after they ended")
     func find() async throws {
         let client = try client()

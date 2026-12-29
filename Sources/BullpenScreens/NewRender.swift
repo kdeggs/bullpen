@@ -57,6 +57,8 @@ struct NewRender: Equatable {
     var place = Placement.byHand(.next)
     var waitsFor: JobID?
     var allowsPauses = true
+    /// From a preset or a job file, for options that have no field here.
+    var further = JobOptions()
 
     /// Something is missing or wrong. The sentence says what to do.
     struct Incomplete: Error, Equatable { var sentence: String }
@@ -76,73 +78,121 @@ struct NewRender: Equatable {
         let found = CommandLineText.found(words, path: path)
         var ask = AddAsk(command: found, directory: directory, environment: ["PATH": path], sender: sender)
         if source == .command, hasFrames { ask.frameCommand = found }
-        let options = try options()
-        ask.folder = options.folder
-        ask.frames = options.frames
-        ask.testFrames = options.testFrames
-        ask.firstFrames = options.firstFrames
-        ask.everyNth = options.everyNth
-        ask.restInBackground = options.restInBackground ? true : nil
-        ask.placement = placement
+        do { try options(in: directory).apply(to: &ask, in: directory) } catch let problem as Problem {
+            throw Incomplete(sentence: problem.message)
+        }
         ask.waitsFor = waitsFor.map { [$0] }
-        ask.allowPauses = hasFrames && !allowsPauses ? false : nil
         return ask
     }
 
-    /// The same job as a command. Nil until everything is filled in.
+    /// The same job as a command. It fails until everything is filled in.
     func typed() throws -> String {
         let (words, directory) = try program()
-        let options = try options()
-        var line = ["bullpen", "add"]
-        if let frames = options.frames { line += ["--frames", "\(frames)"] }
-        if let frames = options.testFrames { line += ["--test-frames", "\(frames)"] }
-        if let frames = options.firstFrames { line += ["--first-frames", "\(frames)"] }
-        if let every = options.everyNth { line += ["--every", "\(every)"] }
-        if options.restInBackground { line.append("--rest-in-background") }
-        if let folder = options.folder { line += ["--to", folder] }
-        if let placement { line += ["--priority", placement.description] }
-        if let waitsFor { line += ["--after", "\(waitsFor)"] }
-        if hasFrames, !allowsPauses { line.append("--no-pauses") }
+        let options = try options(in: directory)
+        let line =
+            ["bullpen", "add"] + (options.name.map { ["--name", $0] } ?? []) + options.typed
+            + (waitsFor.map { ["--after", "\($0)"] } ?? [])
         let text = (line + ["--"] + words).map(Self.shown).joined(separator: " ")
         // Only a command of your own depends on where it runs.
         return source == .command ? "cd \(Self.shown(directory)) && \(text)" : text
     }
 
-    private var placement: Placement? {
-        switch priority {
-        case .automatic: nil
-        case .first: .first
-        case .background: .background
-        case .manual: place
+    /// Everything but the program, with what came from a preset or a job file and has no field here.
+    private func options(in directory: String) throws -> JobOptions {
+        var options = try fields()
+        guard hasFrames else { return options }
+        options.to = folder.allSatisfy(\.isWhitespace) ? nil : Self.whole(folder, in: directory)
+        if source == .command {
+            guard options.frames != nil else { throw Incomplete(sentence: "Say which frames to render") }
+            guard options.to != nil else { throw Incomplete(sentence: "Choose an output folder") }
         }
+        return options
     }
 
-    private struct Options {
-        var folder: String?
-        var frames, testFrames, firstFrames: FrameSet?
-        var everyNth: Int?
-        var restInBackground = false
-    }
-
-    private func options() throws -> Options {
-        guard hasFrames else { return Options() }
-        func set(_ text: String, _ field: String) throws -> FrameSet? {
+    private func fields() throws -> JobOptions {
+        func set(_ text: String, _ field: String) throws -> String? {
             guard !text.allSatisfy(\.isWhitespace) else { return nil }
             guard let frames = try? FrameSet(parsing: text), !frames.isEmpty else {
                 throw Incomplete(sentence: "\(field) takes numbers such as 1-240, 1, 60, 120 or 1-100x10")
             }
-            return frames
+            return "\(frames)"
         }
-        var options = Options(
-            folder: folder.isEmpty ? nil : Self.whole(folder), frames: try set(frames, "Frames"),
-            testFrames: try set(testFrames, "Test frames first"),
-            firstFrames: try set(firstFrames, "Render these frames first"))
-        options.everyNth = everyNth > 1 ? everyNth : nil
-        options.restInBackground = restInBackground && hasEarlyFrames
-        if source == .command {
-            guard options.frames != nil else { throw Incomplete(sentence: "Say which frames to render") }
-            guard options.folder != nil else { throw Incomplete(sentence: "Choose an output folder") }
+        var options = further
+        options.priority =
+            switch priority {
+            case .automatic: nil
+            case .first: Placement.first.description
+            case .background: Placement.background.description
+            case .manual: place.description
+            }
+        guard hasFrames else { return options }
+        options.frames = try set(frames, "Frames")
+        options.testFrames = try set(testFrames, "Test frames first")
+        options.firstFrames = try set(firstFrames, "Render these frames first")
+        options.every = everyNth > 1 ? everyNth : nil
+        options.restInBackground = restInBackground && hasEarlyFrames ? true : nil
+        options.noPauses = allowsPauses ? nil : true
+        return options
+    }
+
+    // MARK: Presets and job files
+
+    /// What is filled in, for many jobs. The scene and the output folder are different for each.
+    func preset() throws -> JobOptions {
+        var options = try fields()
+        options.name = nil
+        return options
+    }
+
+    /// Fills in everything that a preset or a job file says, and empties the rest. The program stays.
+    mutating func apply(_ options: JobOptions) {
+        (frames, testFrames) = (options.frames ?? "", options.testFrames ?? "")
+        (firstFrames, everyNth) = (options.firstFrames ?? "", options.every ?? 1)
+        (restInBackground, allowsPauses) = (options.restInBackground == true, options.noPauses != true)
+        if let to = options.to { folder = to }
+        switch options.priority.flatMap({ Placement($0) }) {
+        case .first?: priority = .first
+        case .background?: priority = .background
+        case .byHand(let place)?: (priority, self.place) = (.manual, .byHand(place))
+        case .automatic?, nil: priority = .automatic
         }
+        further = options
+        (further.command, further.to, further.frames, further.testFrames) = (nil, nil, nil, nil)
+        (further.firstFrames, further.every, further.restInBackground) = (nil, nil, nil)
+        (further.priority, further.noPauses) = (nil, nil)
+    }
+
+    /// Fills in the whole form from a job file, which starts everything from its own folder.
+    mutating func open(_ options: JobOptions, in directory: String) throws {
+        var options = options
+        options.to = options.to.map { JobOptions.whole($0, in: directory) }
+        if let line = options.command {
+            let words: [String]
+            do throws(CommandLineText.Problem) { words = try CommandLineText.words(line) } catch {
+                throw Incomplete(sentence: error.sentence)
+            }
+            if words.count == 4, words[0] == "blender", words[1] == "-b", words[3] == "-a" {
+                (source, scene) = (.blender, JobOptions.whole(words[2], in: directory))
+            } else {
+                (source, command, self.directory) = (.command, line, directory)
+            }
+        }
+        apply(options)
+    }
+
+    /// The whole job for a file in this folder. Whatever is in the folder too is named from there, so that the folder can
+    /// move.
+    func jobFile(in directory: String) throws -> JobOptions {
+        let (words, runsIn) = try program()
+        guard source != .command || runsIn == directory else {
+            throw Incomplete(sentence: "Save it in the folder that the command runs in")
+        }
+        func near(_ path: String) -> String {
+            path.hasPrefix(directory + "/") ? String(path.dropFirst(directory.count + 1)) : path
+        }
+        var options = try options(in: runsIn)
+        options.command = CommandLineText.quoted(source == .command ? words : words.map(near))
+        options.to = options.to.map(near)
         return options
     }
 
@@ -204,10 +254,8 @@ struct NewRender: Equatable {
         return (plain(folder) + "/" + pattern, "\(number)")
     }
 
-    static func whole(_ path: String) -> String {
-        let path = (path.trimmingCharacters(in: .whitespaces) as NSString).expandingTildeInPath
-        let clean = URL(filePath: path).standardized.path(percentEncoded: false)
-        return clean.count > 1 && clean.hasSuffix("/") ? String(clean.dropLast()) : clean
+    static func whole(_ path: String, in directory: String = "/") -> String {
+        JobOptions.whole(path.trimmingCharacters(in: .whitespaces), in: directory)
     }
 
     /// Quoted for a shell, with `~` for the home folder where a shell reads it.

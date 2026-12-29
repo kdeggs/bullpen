@@ -25,7 +25,7 @@ public final class Store: @unchecked Sendable {
     }
 
     /// The version of the tables. A newer Bullpen adds steps to `prepare`, and never changes an old one.
-    private static let version = 3
+    private static let version = 4
 
     /// - Parameter patience: How long an earlier service may take to let go of the queue.
     public init(folder: URL, patience: Duration = .seconds(5)) throws {
@@ -102,6 +102,10 @@ public final class Store: @unchecked Sendable {
                         ahead INTEGER, sender TEXT NOT NULL, why TEXT, at REAL NOT NULL, answeredAt REAL)
                     """)
                 try database.run("CREATE INDEX requestState ON request (state, id)")
+            }
+            if current < 4 {
+                try database.run(
+                    "CREATE TABLE preset (name TEXT PRIMARY KEY COLLATE NOCASE, options TEXT NOT NULL)")
             }
             // Only makes a question faster, so older versions don't have to know.
             try database.run("CREATE INDEX IF NOT EXISTS eventKind ON event (kind, number)")
@@ -517,6 +521,26 @@ public final class Store: @unchecked Sendable {
     /// Oldest first.
     public func gpuResets() throws -> [Date] {
         try locked { try $0.run("SELECT at FROM gpuReset ORDER BY at").map { Self.date(try $0.real("at")) } }
+    }
+
+    // MARK: Presets
+
+    func presets() throws -> [Preset] {
+        try locked { database in
+            try database.run("SELECT * FROM preset ORDER BY name COLLATE NOCASE").map {
+                Preset(name: try $0.text("name"), options: try Self.value(try $0.text("options")))
+            }
+        }
+    }
+    func save(_ preset: Preset) throws {
+        _ = try locked {
+            try $0.run(
+                "INSERT OR REPLACE INTO preset (name, options) VALUES (?, ?)",
+                [.text(preset.name), .text(try Self.json(preset.options))])
+        }
+    }
+    func deletePreset(_ name: String) throws {
+        _ = try locked { try $0.run("DELETE FROM preset WHERE name = ?", [.text(name)]) }
     }
 
     // MARK: Settings

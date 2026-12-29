@@ -519,11 +519,29 @@ final class EndToEndTests: Sendable {
         struct Version: Decodable { let v: ProtocolVersion }
         for command in [
             ["status"], ["settings"], ["settings", "retries"], ["mac"], ["feedback"],
-            ["watch", ".", "--once"], ["service"], ["agents"],
+            ["watch", ".", "--once"], ["service"], ["agents"], ["presets"], ["find", "x"], ["requests"],
         ] {
             let result = try await bullpen(all: command + ["--json"])
             #expect(try result.json(Version.self).v == .current, "\(command)")
         }
+    }
+
+    @Test("A preset is saved once and used by name")
+    func presets() async throws {
+        #expect(try await bullpen("presets").output.hasPrefix("No presets yet."))
+        #expect(
+            try await bullpen("presets", "save", "Two each", "--frames", "1-2", "--to", "out", "--cpu").code
+                == 0)
+        #expect(
+            try await bullpen("presets").output == "Two each\n  --frames 1-2 --to out --cpu\n")
+        let add = try await bullpen(
+            "add", "--preset", "two EACH", "--priority", "hold", "--json", "--", "./render.sh", "{frame}",
+            "{into}")
+        #expect(try add.json(JobReport.self).framesTotal == 2, "\(add.aside)")
+        let wrong = try await bullpen("add", "--preset", "none", "--", "/bin/echo")
+        #expect(wrong.code == 2 && wrong.aside.contains("There is Two each"), "\(wrong.aside)")
+        #expect(try await bullpen("presets", "delete", "two each").code == 0)
+        #expect(try await bullpen("presets", "delete", "two each").code == 2)
     }
 
     @Test("An agent learns the guide only after somebody agreed, and forgets it without a trace")

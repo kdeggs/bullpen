@@ -38,6 +38,7 @@ public final class Queue {
     }
     /// What somebody has filled in for a new job. It stays while they look at another screen.
     var draft = NewRender()
+    private(set) var presets: [Preset] = []
     /// By name, as the service has them.
     private(set) var settings: [String: SettingsAsk.Setting] = [:]
     /// What waits for the owner, with what it would change.
@@ -242,6 +243,7 @@ public final class Queue {
                 mac = try await service.ask(MacAsk(programs: isInFull, history: isInFull))
                 macReadAt = .now
             }
+            if screen == .new, isDue { presets = try await service.ask(PresetsAsk()).presets }
             if screen == .settings, isDue || settings.isEmpty { keep(try await service.ask(SettingsAsk())) }
             if screen == .mac, issuesReadAt.map({ ContinuousClock.now - $0 > .seconds(20) }) ?? true {
                 issues = try await service.ask(IssuesAsk())
@@ -307,6 +309,11 @@ public final class Queue {
     /// Everything that hasn't ended, what renders first.
     var unfinished: [JobReport] { rendering + inLine }
     var inLine: [JobReport] { status?.line ?? [] }
+
+    /// Saves what is filled in, or deletes a preset if there are no options.
+    func save(preset name: String, _ options: JobOptions?) async {
+        await tell { presets = try await $0.ask(PresetsAsk(preset: name, options: options)).presets }
+    }
 
     /// Where the job that is filled in would stand.
     func preview() async throws -> PreviewAsk.Answer {

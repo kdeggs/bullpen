@@ -126,7 +126,9 @@ struct ServiceCommand: AsyncParsableCommand {
 
         func run() async throws {
             guard
-                let program = program.map({ NewJob.whole($0, in: FileManager.default.currentDirectoryPath) })
+                let program = program.map({
+                    JobOptions.whole($0, in: FileManager.default.currentDirectoryPath)
+                })
                     ?? ServiceCommand.besideThis()
             else {
                 throw ServiceAgent.Failure(

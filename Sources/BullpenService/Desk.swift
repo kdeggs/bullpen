@@ -174,6 +174,7 @@ public actor Desk {
             }
         case LogAsk.name: return try await reply(LogAsk.self) { try log($0) }
         case AddAsk.name: return try await reply(AddAsk.self) { try await add($0) }
+        case PresetsAsk.name: return try await reply(PresetsAsk.self) { try presets($0) }
         case FindAsk.name: return try await reply(FindAsk.self) { try await find($0.text) }
         case PreviewAsk.name:
             return try await reply(PreviewAsk.self) { ask in
@@ -631,6 +632,24 @@ public actor Desk {
             settings: keys.map {
                 .init(name: $0.name, title: $0.title, value: $0.typed(settings), text: $0.shown(settings))
             })
+    }
+
+    private func presets(_ ask: PresetsAsk) throws -> PresetsAsk.Answer {
+        if let name = ask.preset?.trimmingCharacters(in: .whitespacesAndNewlines) {
+            guard 1...100 ~= name.count, !name.contains(where: \.isNewline) else {
+                throw Problem(.badRequest, "The name of a preset has 1 to 100 characters, on one line")
+            }
+            if let options = ask.options {
+                try options.checkPreset()
+                try check(note: options.note)
+                try store.save(Preset(name: name, options: options))
+            } else {
+                let known = try store.presets().contains { $0.name.lowercased() == name.lowercased() }
+                guard known else { throw Problem(.badRequest, "There is no preset \"\(name)\"") }
+                try store.deletePreset(name)
+            }
+        }
+        return .init(presets: try store.presets())
     }
 
     private static let mostFound = 30
