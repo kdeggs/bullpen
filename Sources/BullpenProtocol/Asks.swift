@@ -92,6 +92,10 @@ public struct AddAsk: Ask {
     public var frameCommand: [String]?
     public var testFrames: FrameSet?
     public var firstFrames: FrameSet?
+    /// Renders every nth frame before the ones in between, for an early look at the whole shot.
+    public var everyNth: Int?
+    /// Moves the job to the background once the test frames, the first frames and every nth frame are there.
+    public var restInBackground: Bool?
     public var workload: Workload?
     public var memoryBytes: Int64?
     public var expectedSeconds: Double?

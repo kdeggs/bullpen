@@ -31,6 +31,9 @@ struct FrameOrderTests {
     @Test("Test frames come first, and the rest waits for approval")
     func testFrames() {
         let order = FrameOrder(frames: set("1-5"), testFrames: set("3,5"), firstFrames: set("4"))
+        #expect(order.early == set("3-5"))
+        #expect(FrameOrder(frames: set("3-30"), everyNth: 10).early == set("3,13,23"))
+        #expect(FrameOrder(frames: set("1-400x20"), everyNth: 10).early == set("1,201"))
         let (tests, waiting) = run(order, isApproved: false)
         #expect(tests == [3, 5])
         #expect(waiting == .needsApproval)

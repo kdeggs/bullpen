@@ -151,6 +151,22 @@ struct NewRenderScreen: View {
                     Field(title: "Render these frames first", text: $queue.draft.firstFrames, hint: "None")
                         .frame(width: 220)
                 }
+                if draft.hasFrames {
+                    if draft.hasEarlyFrames {
+                        menu(
+                            "Remaining frames", draft.restInBackground ? "In the background" : "Same priority"
+                        ) {
+                            Button("Same priority") { queue.draft.restInBackground = false }
+                            Button("In the background") { queue.draft.restInBackground = true }
+                        }
+                    }
+                    menu(
+                        "Frame order", draft.everyNth == 1 ? "In sequence" : "Every \(draft.everyNth)th first"
+                    ) {
+                        Button("In sequence") { queue.draft.everyNth = 1 }
+                        Button("Every 10th first") { queue.draft.everyNth = 10 }
+                    }
+                }
                 menu("Wait for", queue.unfinished.first { $0.job == draft.waitsFor }?.name ?? "None") {
                     Button("None") { queue.draft.waitsFor = nil }
                     ForEach(queue.unfinished, id: \.job) { job in
@@ -301,6 +317,9 @@ struct NewRenderScreen: View {
         }
         if draft.hasFrames, !draft.testFrames.isEmpty {
             words.append("Test frames first, then your approval, then the rest")
+        }
+        if draft.restInBackground, draft.hasFrames, draft.hasEarlyFrames {
+            words.append("The rest runs in the background")
         }
         if let finish = preview.finish {
             var left = TimeLeft(leastSeconds: 0, mostSeconds: 0, basedOn: .recentFrames)

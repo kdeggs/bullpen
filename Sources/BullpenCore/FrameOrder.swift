@@ -40,11 +40,16 @@ public struct FrameOrder: Hashable, Sendable {
         guard let lowest = left.first else {
             return .ended(setAside: setAside.intersection(frames.union(firstFrames).union(testFrames)))
         }
-        if everyNth > 1, let start = frames.first,
-            let frame = left.frames.first(where: { ($0 - start) % everyNth == 0 })
-        {
-            return .render(frame)
-        }
+        if let frame = left.intersection(everyNthFrame).first { return .render(frame) }
         return .render(lowest)
     }
+
+    /// The ones that show the whole shot early. Empty if the frames come in sequence.
+    private var everyNthFrame: FrameSet {
+        guard everyNth > 1 else { return FrameSet() }
+        return FrameSet(frames.frames.enumerated().filter { $0.offset % everyNth == 0 }.map(\.element))
+    }
+
+    /// Everything that somebody wants to see before the rest. Empty if they didn't say.
+    public var early: FrameSet { testFrames.union(firstFrames).union(everyNthFrame) }
 }

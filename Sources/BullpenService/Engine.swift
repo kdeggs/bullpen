@@ -241,7 +241,10 @@ public actor Engine {
         letGo(reading, askedAbout: before)
         measure(reading)
         let now = clock()
-        if let jobs = try? store.queue() { giveUpPlaces(jobs) }
+        if let jobs = try? store.queue() {
+            giveUpPlaces(jobs)
+            moveRests(jobs, now)
+        }
         guard var jobs = try? store.queue() else { return }
         let queued = Set(jobs.map(\.id))
         // A cancelled job isn't in the queue any more. It still counts until its program is gone.
@@ -1170,10 +1173,38 @@ public actor Engine {
         await decide()
     }
 
+    /// Whether the frames that somebody wants to see before the rest are over.
+    private func isAtRest(_ job: JobRecord) -> Bool {
+        guard job.request.restInBackground == true, let frames = job.frames,
+            job.request.testFrames == nil || job.isApproved, let progress = try? progress(of: job)
+        else { return false }
+        let early = job.order(of: frames).early
+        guard early.subtracting(progress.over).isEmpty, let known = try? store.frames(of: job.id) else {
+            return false
+        }
+        // One can be rendered and not in its place yet, such as when a file is in the way.
+        return early.subtracting(FrameSet(known.filter { $0.state != .placing }.map(\.frame))).isEmpty
+    }
+
+    /// From then on, the rest runs only when nothing else can. A place that somebody chose before is for the early frames.
+    private func moveRests(_ jobs: [JobRecord], _ now: Date) {
+        // Somebody holds it on purpose, and in the background it would go on by itself. It moves once they resume it.
+        for job in jobs where job.placement != .byHand(.hold) && isAtRest(job) {
+            _ = try? store.change(job.id) {
+                $0.request.restInBackground = nil
+                ($0.placement, $0.placedAt) = (.background, now)
+            }
+            store.note(.changed, "The rest runs in the background from here on", for: job.id, at: now)
+        }
+    }
+
     public func place(_ id: JobID, _ placement: Placement, byOwner: Bool = true) async throws {
         let now = clock()
+        // This place can only be for the rest.
+        let isForRest = try placement != .byHand(.hold) && store.job(id).map(isAtRest) == true
         try store.change(id) {
             $0.findings.isPlacedByOwner = byOwner
+            if isForRest { $0.request.restInBackground = nil }
             $0.placement = placement
             $0.placedAt = now
         }
@@ -1744,6 +1775,17 @@ public actor Engine {
         return answer
     }
 
+    /// How much of what is left waits for the background.
+    private func laterPart(_ job: JobRecord, over: FrameSet) -> Double? {
+        guard job.request.restInBackground == true, job.placement != .byHand(.hold), let frames = job.frames
+        else {
+            return nil
+        }
+        let left = frames.subtracting(over)
+        guard left.count > 0 else { return nil }
+        return Double(left.subtracting(job.order(of: frames).early).count) / Double(left.count)
+    }
+
     /// All that the plan is made from. Working it out takes a moment, and needs nothing else.
     private struct Planned: Sendable {
         var snapshot: QueueSnapshot
@@ -1805,7 +1847,8 @@ public actor Engine {
                 rest: needsSomebody ? nil : rest, frame: frame,
                 untilFrameEnd: untilFrameEnd(job, usual: frame),
                 began: active[job.id]?.began,
-                leaves: job.state == .paused ? .pauses : job.state == .stopping ? .ends : nil)
+                leaves: job.state == .paused ? .pauses : job.state == .stopping ? .ends : nil,
+                laterPart: laterPart(job, over: progress?.over ?? FrameSet()))
         }
         let snapshot = QueueSnapshot(
             now: start,

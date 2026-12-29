@@ -40,6 +40,9 @@ struct NewRender: Equatable {
     var frames = ""
     var testFrames = ""
     var firstFrames = ""
+    /// Every nth frame before the ones in between. 1 is in sequence.
+    var everyNth = 1
+    var restInBackground = false
     /// The first picture of an image sequence. Its name says how the others are called.
     var firstPicture = ""
     var frameRate = "24"
@@ -61,6 +64,11 @@ struct NewRender: Equatable {
     /// Whether the job renders frame by frame, so that it can be split, resumed and paused.
     var hasFrames: Bool { source == .blender || source == .command && command.contains("{frame") }
 
+    /// Without any, there is no rest that could run later.
+    var hasEarlyFrames: Bool {
+        everyNth > 1 || ![testFrames, firstFrames].allSatisfy { $0.allSatisfy(\.isWhitespace) }
+    }
+
     // MARK: The job
 
     func ask(_ sender: Sender, path: String) throws -> AddAsk {
@@ -73,6 +81,8 @@ struct NewRender: Equatable {
         ask.frames = options.frames
         ask.testFrames = options.testFrames
         ask.firstFrames = options.firstFrames
+        ask.everyNth = options.everyNth
+        ask.restInBackground = options.restInBackground ? true : nil
         ask.placement = placement
         ask.waitsFor = waitsFor.map { [$0] }
         ask.allowPauses = hasFrames && !allowsPauses ? false : nil
@@ -87,6 +97,8 @@ struct NewRender: Equatable {
         if let frames = options.frames { line += ["--frames", "\(frames)"] }
         if let frames = options.testFrames { line += ["--test-frames", "\(frames)"] }
         if let frames = options.firstFrames { line += ["--first-frames", "\(frames)"] }
+        if let every = options.everyNth { line += ["--every", "\(every)"] }
+        if options.restInBackground { line.append("--rest-in-background") }
         if let folder = options.folder { line += ["--to", folder] }
         if let placement { line += ["--priority", placement.description] }
         if let waitsFor { line += ["--after", "\(waitsFor)"] }
@@ -108,6 +120,8 @@ struct NewRender: Equatable {
     private struct Options {
         var folder: String?
         var frames, testFrames, firstFrames: FrameSet?
+        var everyNth: Int?
+        var restInBackground = false
     }
 
     private func options() throws -> Options {
@@ -119,10 +133,12 @@ struct NewRender: Equatable {
             }
             return frames
         }
-        let options = Options(
+        var options = Options(
             folder: folder.isEmpty ? nil : Self.whole(folder), frames: try set(frames, "Frames"),
             testFrames: try set(testFrames, "Test frames first"),
             firstFrames: try set(firstFrames, "Render these frames first"))
+        options.everyNth = everyNth > 1 ? everyNth : nil
+        options.restInBackground = restInBackground && hasEarlyFrames
         if source == .command {
             guard options.frames != nil else { throw Incomplete(sentence: "Say which frames to render") }
             guard options.folder != nil else { throw Incomplete(sentence: "Choose an output folder") }

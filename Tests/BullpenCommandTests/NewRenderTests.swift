@@ -32,7 +32,12 @@ struct NewRenderTests {
         var full = blender
         (full.frames, full.testFrames, full.firstFrames) = ("1-240", "1, 120, 240", "1-240x60")
         (full.folder, full.waitsFor, full.allowsPauses) = ("~/Movies/shot07/frames/", JobID(12), false)
-        var drafts = [blender, full]
+        var early = blender
+        (early.everyNth, early.restInBackground) = (10, true)
+        var idle = blender
+        // Nothing comes first, so there is no rest.
+        idle.restInBackground = true
+        var drafts = [blender, full, early, idle]
         for (priority, place) in [
             (NewRender.Priority.first, Placement.byHand(.next)), (.background, .byHand(.next)),
             (.manual, .byHand(.next)), (.manual, .byHand(.after(JobID(3)))), (.manual, .byHand(.hold)),

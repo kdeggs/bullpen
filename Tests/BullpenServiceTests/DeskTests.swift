@@ -419,6 +419,35 @@ struct DeskTests {
         try await close()
     }
 
+    @Test("An allowed place is for the early frames, and a request for it ends with them")
+    func requestForEarlyFrames() async throws {
+        let client = try client()
+        for name in ["rendering", "closing"] { _ = try await client.ask(add(name)) }
+        func title(_ name: String) async throws -> (JobID, Int) {
+            let job = try await client.ask(
+                add(name, from: codex) {
+                    ($0.frames, $0.firstFrames, $0.restInBackground) = (FrameSet(1...20), FrameSet([1]), true)
+                    $0.placement = .byHand(.next)
+                })
+            return (job.job, try #require(job.request))
+        }
+        let (one, first) = try await title("one")
+        let (two, second) = try await title("two")
+        // In the background already, only the option changes.
+        let (three, third) = try await title("three")
+        _ = try await client.ask(PriorityAsk(job: three, placement: .background, sender: codex))
+        _ = try await client.ask(AnswerRequestAsk(request: first, allows: true, sender: person))
+        #expect(try store.job(one)?.placement == .byHand(.next))
+        for job in [one, two, three] {
+            try store.record(
+                FrameRecord(job: job, frame: 1, state: .done, files: [], seconds: 5, attempts: 1, at: Date()))
+        }
+        await engine.decide()
+        #expect(try store.job(one)?.placement == .background && store.job(two)?.placement == .background)
+        #expect(try store.request(second)?.state == .expired && store.request(third)?.state == .expired)
+        try await close()
+    }
+
     @Test("Behind a job that has ended is the top of the queue, and the question says so")
     func behindTheEnded() async throws {
         let client = try client()

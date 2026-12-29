@@ -417,7 +417,8 @@ public final class Store: @unchecked Sendable {
     /// A request is about a job as it was when somebody asked. Once that is over, or the change is there already, nobody has
     /// to decide any more, and an answer must not reach what came after.
     private static func endRequests(about job: JobRecord, was old: JobRecord, in database: Database) throws {
-        guard old.state != job.state || old.placement != job.placement else { return }
+        let isAtRest = old.request.restInBackground == true && job.request.restInBackground != true
+        guard old.state != job.state || old.placement != job.placement || isAtRest else { return }
         func end(_ which: String, _ values: Database.Value...) throws {
             try database.run(
                 "UPDATE request SET state = 'expired', answeredAt = ? WHERE state = 'open' AND \(which)",
@@ -437,6 +438,12 @@ public final class Store: @unchecked Sendable {
         if couldResume, !canResume { try end(.resume, .resumeReplacing) }
         if job.state == .paused { try end(.pause) }
         if old.state == .needsApproval, job.state != .needsApproval { try end(.approve) }
+        // The place was for its early frames.
+        if isAtRest {
+            try end(
+                "job = ? AND kind = ? AND placement != ?", value(job.id),
+                .text(ChangeRequest.Kind.move.rawValue), .text(Placement.byHand(.hold).description))
+        }
         if old.placement != job.placement {
             try end(
                 "job = ? AND kind = ? AND placement = ?", value(job.id),
