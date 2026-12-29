@@ -38,7 +38,7 @@ app: ## Build the Mac app into dist/
 macmon: ## Download the reader for temperatures, fans and power
 	./scripts/fetch-macmon.sh
 
-install: macmon ## Install the command for you, in ~/.local or PREFIX
+install: macmon app ## Install the command in ~/.local, and the app in ~/Applications
 	$(NICE) xcrun swift build -c release -j $(JOBS)
 	./scripts/install.sh
 
