@@ -28,6 +28,8 @@ final class PretendService: Answering {
         var presets: [Preset] = []
         var frames: [FramesAsk.Frame] = []
         var space = SpaceAsk.Answer(jobs: [])
+        /// Of every frame with an odd number.
+        var versions: [VersionsAsk.Version] = []
         var unreachable: Client.Unreachable?
         /// What the next change is answered with, instead of being done.
         var refusal: Problem?
@@ -91,6 +93,8 @@ final class PretendService: Answering {
                 state.space.jobs.removeAll { $0.job == ask.job }
                 state.changes.append("trash \(ask.job)")
                 answer = TrashAsk.Answer(frames: 8, bytes: 1, framesKept: 0)
+            case let ask as VersionsAsk:
+                answer = VersionsAsk.Answer(versions: state.versions.filter { _ in ask.frame % 2 == 1 })
             case let ask as FramesAsk:
                 let version = "\(state.frames.hashValue)"
                 answer = FramesAsk.Answer(

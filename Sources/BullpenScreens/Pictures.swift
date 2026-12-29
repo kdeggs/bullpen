@@ -181,6 +181,12 @@ final class Pictures: Sendable {
     }
     private let last = Mutex<(path: String, at: Date, image: Task<CGImage?, Never>)?>(nil)
 
+    /// When a file was saved, which tells one version of it from the next.
+    static func saved(_ path: String) -> Date {
+        let facts = try? FileManager.default.attributesOfItem(atPath: path)
+        return facts?[.modificationDate] as? Date ?? .distantPast
+    }
+
     static func open(_ path: String) -> CGImage? {
         let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
         return CGImageSourceCreateWithURL(URL(filePath: path) as CFURL, nil)

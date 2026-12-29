@@ -60,6 +60,18 @@ public struct FrameFlag: Codable, Hashable, Sendable {
         self.detail = detail
     }
 
+    /// In one word where that is enough, for a label on a small picture.
+    public var short: String {
+        switch kind {
+        case .damaged: "Damaged"
+        case .oneColor: "Solid"
+        case .jump: "Jump"
+        case .gpuReset: "GPU reset"
+        case .olderScene: "Older scene"
+        default: title
+        }
+    }
+
     /// In a few words, for a list.
     public var title: String {
         switch kind {

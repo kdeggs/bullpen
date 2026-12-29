@@ -82,6 +82,23 @@ struct ScreenshotTests {
         await queue.look()
         queue.frames.pick(91)
         try await draw("frames-\(look)", queue, isDark: isDark)
+        // Only for this run. Nothing is saved.
+        UserDefaults.standard.register(defaults: ["contactSheet": true])
+        try await draw("sheet-\(look)", queue, isDark: isDark)
+        UserDefaults.standard.register(defaults: ["contactSheet": false])
+        let two = queue.frames.all.suffix(2).compactMap(\.file)
+        if two.count == 2 {
+            func side(_ file: String, _ title: String) -> (key: Pictures.Key, title: String) {
+                (.init(path: file, at: Pictures.saved(file), side: 2400), title)
+            }
+            try await draw(
+                "compare-\(look)",
+                CompareView(
+                    one: side(two[0], "Replaced today at 4:40 AM"),
+                    other: side(two[1], "This one, today at 11:36 AM"),
+                    wipe: .constant(0.46)
+                ).modifier(Looks()), isDark: isDark, size: CGSize(width: 1000, height: 563))
+        }
         queue.screen = .new
         (queue.draft.scene, queue.draft.frames) = ("~/Movies/shot07.blend", "1-240")
         (queue.draft.testFrames, queue.draft.folder) = ("1, 120, 240", "~/Movies/shot07/frames")
