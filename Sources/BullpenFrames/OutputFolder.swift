@@ -27,6 +27,11 @@ public struct OutputFolder: Hashable, Sendable {
         public var isNetwork: Bool
         /// An external drive, a memory card or a disk image.
         public var isRemovable: Bool
+
+        public init(id: String, name: String, isNetwork: Bool, isRemovable: Bool) {
+            (self.id, self.name) = (id, name)
+            (self.isNetwork, self.isRemovable) = (isNetwork, isRemovable)
+        }
     }
 
     /// Checks a folder before a job writes to it, by creating a small file there and deleting it again.

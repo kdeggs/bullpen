@@ -39,7 +39,11 @@ final class SpaceTests {
             name: "shot", command: ["x"], directory: "/", environment: [:], sender: Sender(name: "You"),
             folder: frames.path, frames: FrameSet(1...30), workload: .gpu, waitsFor: [], allowPauses: true)
         let job = try store.add(request, at: Date())
-        try store.change(job.id) { ($0.state, $0.endedAt) = (state, state.hasEnded ? Date() : nil) }
+        let volume = try OutputFolder.check(frames).volume
+        try store.change(job.id) {
+            ($0.state, $0.endedAt) = (state, state.hasEnded ? Date() : nil)
+            ($0.findings.folder, $0.findings.volume) = (self.frames.path, volume)
+        }
         return try #require(try store.job(job.id))
     }
     private func finish(_ frame: Int, of job: JobRecord, _ text: String? = nil, files: [String]? = nil) throws
@@ -106,6 +110,19 @@ final class SpaceTests {
         // Once more finds nothing new, and what past frames took still says what new ones will.
         #expect(try await space().trash(job, onlyReplaced: false).frames == 0)
         #expect(try store.frameSummary(of: job.id).averageBytes == 7)
+    }
+
+    @Test("Jobs without a folder keep no other job out of the list")
+    func withoutFolder() async throws {
+        let job = try job(2)
+        for _ in 1...2 {
+            try store.add(
+                .init(
+                    name: "turn", command: ["x"], directory: "/", environment: [:],
+                    sender: Sender(name: "You"),
+                    workload: .cpu, waitsFor: [], allowPauses: true), at: Date())
+        }
+        #expect(try await space().list(keep: 0).jobs.map(\.job) == [job.id])
     }
 
     @Test("A job that goes on keeps its frames, and so do one with copies to come and one on another drive")
@@ -380,5 +397,52 @@ final class SpaceTests {
         await engine.clearReplaced(space())
         #expect(try inTrash().count == 1)
         await #expect(throws: (any Error).self) { try await engine.set("keep-replaced", to: "0d") }
+    }
+
+    @Test(
+        "A move that was cut off is finished first, so nothing comes back after the frames went to the Trash")
+    func cutOff() async throws {
+        let engine = try Engine(store: store, mac: PretendMac()) { [store] job in
+            JobRun(job.id, store: store, worker: PretendWorker(frames: "1-3"))
+        }
+        for goes in [true, false] {
+            let job = try job(3)
+            try store.change(job.id) { $0.request.frames = FrameSet(1...3) }
+            let file = frames.appending(path: "3.png").path
+            chflags(file, UInt32(UF_IMMUTABLE))
+            defer { chflags(file, 0) }
+            try await engine.rerender(job.id, FrameSet([3]))
+            try await waitUntil("the move doesn't work") {
+                try store.job(job.id)?.findings.again?.earlier != nil
+                    && [.waiting, .paused].contains(store.job(job.id)?.state)
+            }
+            try await engine.cancel(job.id)
+            chflags(file, 0)
+            // Another job in the same folder finishes the move, or nobody has yet.
+            if !goes { _ = try FramePlacer(output: frames).recover { _ in false } }
+            let now = try #require(try store.job(job.id))
+            // Nobody has seen the version before in the list yet.
+            let before = try names(trash).count
+            let few = try await space().trash(now, onlyReplaced: true)
+            #expect(try few.bytes == 0 && names(trash).count == before)
+            _ = try await space().trash(now, onlyReplaced: false)
+            _ = try FramePlacer(output: frames).recover()
+            #expect(try names().isEmpty)
+            #expect(try ReplacedFrames.all(in: frames).isEmpty, "the version before went to the Trash, too")
+            #expect(try store.replaced().isEmpty)
+        }
+    }
+
+    @Test("Two drives at the same path have frames of their own")
+    func twoDrives() async throws {
+        for (drive, count) in [("one", 3), ("two", 2)] {
+            let job = try job(count)
+            try store.change(job.id) {
+                $0.findings.folder = self.frames.path
+                $0.findings.volume = .init(id: drive, name: "Renders", isNetwork: false, isRemovable: true)
+            }
+        }
+        #expect(try store.space().map(\.frames).sorted() == [2, 3])
+        #expect(try store.owner(of: ["1.png"], beside: JobID(2)) == nil)
     }
 }

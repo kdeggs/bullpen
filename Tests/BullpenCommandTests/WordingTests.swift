@@ -125,6 +125,19 @@ struct WordingTests {
             RequestsCommand.text(.init(open: [], answered: []), plain) == "Nothing waits for approval.")
     }
 
+    @Test("Every setting stands apart from its value, however long its name is")
+    func settings() {
+        let long = "Keep replaced versions of frames"
+        let text = SettingsCommand.text(
+            .init(settings: [
+                .init(name: "a", title: long, value: "14d", text: "14 days"),
+                .init(name: "b", title: "Retries", value: "3", text: "3"),
+            ]), plain)
+        #expect(text.contains("\(long)   14 days"))
+        let lines = text.split(separator: "\n").map(String.init)
+        #expect(lines[1].hasPrefix("Retries") && lines[1].firstIndex(of: "3") == lines[0].firstIndex(of: "1"))
+    }
+
     @Test("Space by job, and what went to the Trash")
     func space() {
         let answer = SpaceAsk.Answer(

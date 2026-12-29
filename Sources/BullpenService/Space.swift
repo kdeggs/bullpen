@@ -83,9 +83,19 @@ struct Space: Sendable {
                 .notPossibleNow,
                 "\(Words.count(left, "frame")) of \(job.request.name) aren't copied yet, so they stay")
         }
+        var versions = try store.replaced().filter { $0.job == job.id && $0.at < date }
         let place = URL(filePath: folder, directoryHint: .isDirectory)
         let volume = job.findings.folder == folder ? job.findings.volume : nil
-        let home = try await work(in: place) { _ in try Home(place, on: volume) }.get()
+        let home = try await work(in: place) { [store] _ in
+            let home = try Home(place, on: volume)
+            // A move that was cut off would bring a frame back later, when nobody expects it any more. If only replaced
+            // versions go, everything else stays as it is.
+            if !onlyReplaced, job.findings.unfinished?.isEmpty == false {
+                _ = try? FramePlacer(output: place).recover { _ in false }
+                try JobRun.settle(job.id, in: store, FramePlacer(output: place))
+            }
+            return home
+        }.get()
         /// Before anything is forgotten. A drive that went away looks as if every file were gone.
         @Sendable func checkFolder() throws {
             guard (try? Home(place)) == home else {
@@ -143,7 +153,7 @@ struct Space: Sendable {
                 (answer.framesKept, answer.reason) = (answer.framesKept + 1, try why(error))
             }
         }
-        let versions = try store.replaced().filter { $0.job == job.id && $0.at < date }
+        if !onlyReplaced { versions = try store.replaced().filter { $0.job == job.id && $0.at < date } }
         guard !versions.isEmpty else { return answer }
         func list() async throws -> [String: [ReplacedFrames]] {
             let all = try await work(in: place) { _ in

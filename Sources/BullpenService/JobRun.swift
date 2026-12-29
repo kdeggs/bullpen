@@ -430,14 +430,12 @@ public actor JobRun {
         let known = Set(try store.frames(of: id).map(\.frame))
         let settled = Set(try store.frames(of: id).filter { $0.state != .placing }.map(\.frame))
         let again = try store.job(id)?.findings.again
-        let unfinished = try store.job(id)?.findings.unfinished ?? [:]
         let names = Dictionary(uniqueKeysWithValues: records.map { ($0.frame, stagingName($0.frame)) })
         let alone: [Int]
         let found: [(FrameRecord, Found)]
         let stays: Set<Int>
-        let arrived: [FrameRecord]
         do {
-            (alone, found, stays, arrived) = try await onDrive(placer.output) {
+            (alone, found, stays) = try await onDrive(placer.output) {
                 // The check cleans up after itself, so the folder may not exist yet.
                 try FileManager.default.createDirectory(at: placer.output, withIntermediateDirectories: true)
                 let folder = try placer.folderNumber()
@@ -470,10 +468,8 @@ public actor JobRun {
                     throw PlacementProblem.system(file: placer.output.lastPathComponent, code: ENODEV)
                 }
                 let stays = (again?.earlier ?? [:]).filter { (try? placer.arePlaced($0.value.files)) == true }
-                let arrived = unfinished.values.filter { new in
-                    (try? FrameDigest.of(new.files, in: placer.output)) == new.digest
-                }
-                return (alone, found, Set(stays.keys), arrived)
+                try Self.settle(id, in: store, placer)
+                return (alone, found, Set(stays.keys))
             }
         } catch let stop as Stop {
             throw stop
@@ -481,17 +477,6 @@ public actor JobRun {
             throw Stop(outcome: .blocked(problem.description))
         } catch let problem as CocoaError {
             throw Stop(outcome: .blocked(problem.localizedDescription))
-        }
-        if !arrived.isEmpty {
-            let records = arrived.map { one in
-                var new = one
-                (new.state, new.isAgain) = (.done, true)
-                return new
-            }
-            // The others may still be on their way, such as past a file that is locked.
-            try store.change(id, with: records) { job in
-                for new in records { job.findings.unfinished?[new.frame] = nil }
-            }
         }
         guard let job = try store.job(id) else { throw Stop(outcome: .failed("The job is gone")) }
         for (record, place) in found {
@@ -523,6 +508,39 @@ public actor JobRun {
                 job: id, frame: frame, state: .placing, files: [], attempts: 1, scene: job.findings.version,
                 at: clock())
             try await placeAgain(record, with: placer, job: job)
+        }
+    }
+
+    /// Writes down which new versions of a cancelled job got into their place after all, and what they replaced. The moves
+    /// themselves are finished before. May wait for a drive.
+    static func settle(_ id: JobID, in store: Store, _ placer: FramePlacer) throws {
+        // The others may still be on their way, such as past a file that is locked.
+        let arrived = (try store.job(id)?.findings.unfinished ?? [:]).values.filter {
+            (try? FrameDigest.of($0.files, in: placer.output)) == $0.digest
+        }
+        guard !arrived.isEmpty else { return }
+        let (kept, known) = (try ReplacedFrames.all(in: placer.output), try store.replaced())
+        for new in arrived {
+            guard let old = try store.finished(FrameSet([new.frame]), of: id, limit: 1).first,
+                let digest = old.digest
+            else { continue }
+            let name = stagingName(store, id, new.frame)
+            for one in kept where one.id == name && !known.contains(where: { $0.isAbout(one) }) {
+                let folder = ReplacedFrames.folder(of: one, in: placer.output)
+                guard (try? FrameDigest.of(one.files, in: folder)) == digest else { continue }
+                try store.record(
+                    .init(
+                        job: id, frame: new.frame, at: one.date, digest: digest, bytes: one.byteCount,
+                        name: name))
+            }
+        }
+        let records = arrived.map { one in
+            var new = one
+            (new.state, new.isAgain) = (.done, true)
+            return new
+        }
+        try store.change(id, with: records) { job in
+            for new in records { job.findings.unfinished?[new.frame] = nil }
         }
     }
 

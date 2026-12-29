@@ -94,13 +94,18 @@ struct SettingsCommand: AsyncParsableCommand {
         let answer = try await Service.ask(SettingsAsk(name: name, value: value))
         if common.json { return try printJSON(answer) }
         let style = Style.usual()
-        let width = (answer.settings.map(\.text.count).max() ?? 0) + 3
-        for setting in answer.settings {
-            Out.line(
-                "\(setting.title.padded(28))\(style.bold(setting.text.padded(max(18, width))))\(style.dim(setting.name))"
-            )
-        }
+        Out.line(Self.text(answer, style))
         if name == nil { Out.line("\n\(style.dim("To change one:  "))bullpen settings memory-free 12GB") }
+    }
+
+    static func text(_ answer: SettingsAsk.Answer, _ style: Style) -> String {
+        func width(_ least: Int, _ text: (SettingsAsk.Setting) -> String) -> Int {
+            max(least, (answer.settings.map { text($0).count }.max() ?? 0) + 3)
+        }
+        let (titles, values) = (width(28, \.title), width(18, \.text))
+        return answer.settings.map {
+            "\($0.title.padded(titles))\(style.bold($0.text.padded(values)))\(style.dim($0.name))"
+        }.joined(separator: "\n")
     }
 }
 

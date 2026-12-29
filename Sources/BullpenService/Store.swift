@@ -415,7 +415,8 @@ public final class Store: @unchecked Sendable {
     func space() throws -> [(job: JobID, frames: Int, framesWithSize: Int, bytes: Int64)] {
         let home = """
             WITH home AS MATERIALIZED (SELECT id, \(Self.place) AS place FROM job),
-            shared AS MATERIALIZED (SELECT place FROM home GROUP BY place HAVING count(*) > 1)
+            shared AS MATERIALIZED (
+                SELECT place FROM home WHERE place IS NOT NULL GROUP BY place HAVING count(*) > 1)
             """
         let sums =
             "SELECT job, count(*) AS frames, count(bytes) AS known, sum(ifnull(bytes, 0)) AS bytes FROM"
@@ -440,8 +441,10 @@ public final class Store: @unchecked Sendable {
             }
         }
     }
+    /// The folder on its drive. Two drives can stand at the same path, one after the other.
     private static let place = """
         rtrim(ifnull(json_extract(findings, '$.folder'), json_extract(request, '$.folder')), '/')
+        || char(10) || ifnull(json_extract(findings, '$.volume.id'), '')
         """
 
     /// The finished frame of another job whose files a job is about to replace, the last one if there were several.
@@ -464,9 +467,7 @@ public final class Store: @unchecked Sendable {
             let rows = try database.run(
                 """
                 SELECT job, frame FROM frame WHERE state = 'done' AND files = ? AND job IN (
-                    SELECT id FROM job, (
-                        SELECT \(Self.place) AS its, json_extract(findings, '$.volume.id') AS drive FROM job WHERE id = ?)
-                    WHERE \(Self.place) = its AND json_extract(findings, '$.volume.id') IS drive)
+                    SELECT id FROM job WHERE \(Self.place) = (SELECT \(Self.place) FROM job WHERE id = ?))
                 """, [.text(try Self.json(frame.files)), Self.value(frame.job)])
             try database.together {
                 for row in rows {
