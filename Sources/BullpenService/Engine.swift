@@ -904,6 +904,7 @@ public actor Engine {
                     blocked[id] = (reason, now.addingTimeInterval(30))
                 }
                 if job?.state.hasEnded ?? true { turns[id] = nil }
+                if job?.state == .cancelled { stayAsBefore(id) }
             } catch { continue }
         }
     }
@@ -1235,7 +1236,10 @@ public actor Engine {
             else { continue }
             sentBackAt[job.id] = changes
             let flagged = FrameSet(
-                (answer.frames ?? []).filter { $0.flags?.contains { wrong.contains($0.kind) } == true }.map(
+                // Once, and also not after somebody has rendered it again by hand.
+                (answer.frames ?? []).filter { frame in
+                    frame.isAgain != true && frame.flags?.contains { wrong.contains($0.kind) } == true
+                }.map(
                     \.frame)
             ).subtracting(job.findings.sentBack ?? FrameSet())
             guard !flagged.isEmpty else { continue }
@@ -1244,6 +1248,14 @@ public actor Engine {
             }
             try? await rerender(job.id, flagged)
         }
+    }
+
+    /// New versions that a cancelled job didn't get into their place, such as on a full drive, aren't coming any more.
+    private func stayAsBefore(_ id: JobID) {
+        guard let earlier = try? store.job(id)?.findings.again?.earlier else { return }
+        let placing = (try? store.frames(of: id).filter { $0.state == .placing }.map(\.frame)) ?? []
+        for frame in placing { if let record = earlier[frame] { try? store.record(record) } }
+        _ = try? store.change(id) { $0.findings.again?.earlier = nil }
     }
 
     /// - Parameter why: For whoever submitted the job.
@@ -1272,6 +1284,7 @@ public actor Engine {
             if active[id] == nil { turns[id] = nil }
         }
         leaveNow(id)
+        if active[id] == nil { stayAsBefore(id) }
         if let left = leftOver[id], !left.isTurn {
             Task {
                 await stopLeftOver(left.program)
@@ -1553,7 +1566,9 @@ public actor Engine {
                 ? try store.frames(of: id, .duringReset) ?? FrameSet() : FrameSet()
             let folder = job.findings.folder ?? job.request.folder
             var size: (Int, Int)?
-            if let one = job.findings.sizeOfOthers ?? job.findings.scene?.size {
+            // Chosen frames can come from a scene with another size since. Then the frames themselves say what is usual.
+            let isMixed = known.contains { $0.frame.isAgain }
+            if !isMixed, let one = job.findings.scene?.size {
                 size = (one.width, one.height)
             }
             let loading = job.findings.loadingSeconds ?? 0

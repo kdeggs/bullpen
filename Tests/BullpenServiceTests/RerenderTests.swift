@@ -203,21 +203,42 @@ struct RerenderTests {
         #expect(try await ended(new.id, .finished).findings.sendsBack == true)
     }
 
-    @Test("From a scene with another size, only the new frame has the wrong size")
-    func otherSize() async throws {
+    @Test("What an earlier run left in the way doesn't hold up a chosen frame")
+    func inTheWay() async throws {
         defer { remove() }
         let engine = try engine()
-        func facts(_ width: Int) -> SceneFacts {
-            var facts = SceneFacts(files: [])
-            (facts.width, facts.height, facts.isSizeOfEveryFile) = (width, 1, true)
-            facts.frames = FrameSet(1...6)
-            return facts
-        }
+        let job = try await job(engine, done: 1...2, .cancelled)
+        try Data("from somebody else".utf8).write(to: output.appending(path: "3.png"))
+        let placer = FramePlacer(output: output)
+        let name = JobRun.stagingName(store, job, 3)
+        try tinyPNG.write(to: try placer.makeStagingFolder(for: name).appending(path: "3.png"))
+        try store.record(
+            FrameRecord(
+                job: job, frame: 3, state: .placing, files: ["3.png"], attempts: 1,
+                digest: try placer.digest(name),
+                at: Date()))
+        try await engine.rerender(job, FrameSet([1]))
+        _ = try await ended(job, .cancelled)
+        #expect(await rendered() == [1] && text(3) == "from somebody else")
+    }
+
+    @Test("Cancelled while a new version waits for its place, the job still has every frame")
+    func cancelledInBetween() async throws {
+        defer { remove() }
+        let engine = try engine()
         let job = try await job(engine, done: 1...6, .finished)
-        try store.change(job) { $0.findings.scene = facts(9) }
-        next.withLock { $0 = PretendWorker(frames: "1-6", facts: facts(1)) }
-        try await engine.rerender(job, FrameSet([2]))
-        #expect(try await ended(job, .finished).findings.sizeOfOthers == .init(width: 9, height: 1))
+        let old = try #require(try store.finished(FrameSet([3]), of: job, limit: 1).first)
+        try store.change(job) {
+            $0.findings.again = .init(
+                frames: FrameSet([3]), earlier: [3: old], before: .init(state: .finished))
+            ($0.state, $0.placement) = (.waiting, .byHand(.hold))
+        }
+        var placing = old
+        (placing.state, placing.digest) = (.placing, "the new one")
+        try store.record(placing)
+        try await engine.cancel(job)
+        #expect(try done(job) == [1, 2, 3, 4, 5, 6])
+        #expect(try store.finished(FrameSet([3]), of: job, limit: 1) == [old])
     }
 
     @Test("Chosen frames of a job whose rest runs in the background don't wait for a free Mac")

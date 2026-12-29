@@ -1,5 +1,6 @@
 import BullpenCore
 import BullpenFrames
+import BullpenPrograms
 import BullpenProtocol
 import CoreGraphics
 import Foundation
@@ -117,6 +118,33 @@ final class LooksTests {
         let seen = try store.framesWithLooks(of: job)
         #expect(seen.allSatisfy(\.isSeen) && seen.filter { $0.look == nil }.map(\.frame.frame) == [2])
         #expect(try await engine.frames(of: job, since: nil).framesLeft == 0)
+    }
+
+    @Test(
+        "After chosen frames came from a scene with another size, only what differs from the others has the wrong size"
+    )
+    func otherSize() async throws {
+        let (job, engine) = (try job(), try engine())
+        for frame in 1...5 { try finish(frame, of: job, gray: 0.4) }
+        try store.change(job) {
+            $0.findings.scene = SceneFacts(files: [])
+            ($0.findings.scene!.width, $0.findings.scene!.height, $0.findings.scene!.isSizeOfEveryFile) = (
+                128, 72, true
+            )
+        }
+        let looks = looks()
+        while await looks.lookAtDue() {}
+        func wrong() async throws -> [Int] {
+            (try await engine.frames(of: job, since: nil).frames ?? []).filter {
+                $0.flags?.contains { $0.kind == .wrongSize } == true
+            }.map(\.frame)
+        }
+        #expect(try await wrong() == [1, 2, 3, 4, 5])
+        for var frame in try store.frames(of: job) {
+            frame.isAgain = true
+            try store.record(frame)
+        }
+        #expect(try await wrong().isEmpty)
     }
 
     @Test("Flagged frames go back once, and only if the owner wants that")

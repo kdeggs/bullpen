@@ -21,7 +21,9 @@ final class CopiesTests {
     }
     deinit { try? FileManager.default.removeItem(at: root) }
 
-    private func copies() -> Copies { Copies(store: store) { [time] in time.withLock { $0 } } }
+    private func copies() -> Copies {
+        Copies(store: store, patience: .seconds(60)) { [time] in time.withLock { $0 } }
+    }
     private func job(copyTo: String?, folder: URL? = nil) throws -> JobID {
         var request = JobRecord.Request(
             name: "shot", command: ["x"], directory: "/", environment: [:], sender: Sender(name: "You"),

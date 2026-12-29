@@ -303,8 +303,6 @@ public actor JobRun {
                     let isOnlyAgain = $0.rendersOnlyAgain
                     // The chosen frames go back to where the others are, which are still the frames of this job.
                     let frames = isOnlyAgain ? $0.findings.scene?.frames : nil
-                    let size = $0.findings.sizeOfOthers ?? $0.findings.scene?.size
-                    $0.findings.sizeOfOthers = isOnlyAgain && size != facts.size ? size : nil
                     $0.findings.scene = facts
                     if let frames { $0.findings.scene?.frames = frames }
                     $0.findings.version = version?.id
@@ -488,6 +486,9 @@ public actor JobRun {
                 try isOver(record.frame)
                 try store.record(done)
             case .inPlace: break
+            // Left over from before the job had ended. Nobody chose this one, so it must not hold up the others.
+            case .staged where job.rendersOnlyAgain && again?.frames.contains(record.frame) != true:
+                try stayAsBefore(record.frame)
             case .staged: try await placeAgain(record, with: placer, job: job)
             // Somebody took it away after the job had ended, and didn't ask for a new one.
             case .missing
@@ -501,7 +502,7 @@ public actor JobRun {
                 try giveUp(record.frame)
             }
         }
-        for frame in alone {
+        for frame in alone where !job.rendersOnlyAgain || again?.frames.contains(frame) == true {
             let record = FrameRecord(
                 job: id, frame: frame, state: .placing, files: [], attempts: 1, scene: job.findings.version,
                 at: clock())

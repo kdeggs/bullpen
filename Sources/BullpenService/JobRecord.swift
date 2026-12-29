@@ -74,8 +74,6 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         var wentOn: Bool?
         /// Whether the owner wanted flagged frames sent back when the job ended.
         var sendsBack: Bool?
-        /// How large the frames are, if chosen ones came from a scene with another size since.
-        var sizeOfOthers: PixelSize?
         /// Frames that the checks have sent back once already.
         public var sentBack: FrameSet?
         /// What the owner should know about the output folder.
