@@ -318,6 +318,8 @@ A crash at any point leaves either a finished frame or none. After a restart, Bu
 | Feedback drafts | `~/Library/Application Support/Bullpen/feedback` |
 | The previous version, and a copy of the queue | With the queue, until the new version has started |
 
+**Uninstalling** removes all of it: the service, the app, the command, the queue with its history and logs, the settings and the drafts. It refuses while jobs haven't ended, unless the owner says that they may be cancelled. Rendered frames stay, and so do replaced frames and ones that never got into place, with a note where they are. Files that aren't from Bullpen are never touched.
+
 A job saves its command, its folder, `PATH` and the variables its sender names. It never saves the sender's whole environment, which often holds passwords and keys.
 
 ## The command line
@@ -346,6 +348,7 @@ The `bullpen` command is an equal way in, for people, scripts and AI agents. It 
 | `bullpen settings` | See or change limits |
 | `bullpen service` | Install, restart or remove the background service |
 | `bullpen update` | Look for a new version, see what changed and install it |
+| `bullpen uninstall` | Remove Bullpen from this Mac. Rendered frames stay |
 | `bullpen guide` | How scripts and AI agents use Bullpen |
 | `bullpen checkpoint` | Called by a script between its frames, to allow a break there |
 | `bullpen feedback` | Save a draft about a missing feature, for the owner to review and post. Without options, it lists the drafts |
@@ -500,6 +503,7 @@ Each line is done when its test passes. The step is the one in the build order t
 | R3 | Only a genuine release is installed | A changed, an older and a differently signed download are each refused, and the installed version keeps running | 5 |
 | R4 | Updating is the owner's choice | By itself, Bullpen asks GitHub at most once a day, and not at all before the owner said yes. An agent's request to install waits for approval, and a copy built from source is left as it is | 5 |
 | R5 | A release can update itself | While a job renders, an installed release updates from GitHub to the next one, in the app and with the command. All parts report the same version, and a release that Apple hasn't checked is refused | 6 |
+| R6 | Uninstalling leaves nothing behind | After an install, a render and an uninstall, this Mac has the same files as before, plus the rendered frames. With jobs that haven't ended, nothing goes without asking | 2 |
 | U1 | Everyone can use the app | Every screen works with VoiceOver and the keyboard alone, in both looks | 6 |
 | U2 | Bullpen stays out of the way | Every speed limit above is met during a real render | 6 |
 

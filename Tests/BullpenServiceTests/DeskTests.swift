@@ -460,8 +460,10 @@ struct DeskTests {
     func scriptOutlivesTerminal() async throws {
         let script = Process()
         script.executableURL = URL(filePath: "/bin/sleep")
-        script.arguments = ["30"]
+        // Longer than the slowest Mac needs to get to the end of this test.
+        script.arguments = ["600"]
         try script.run()
+        defer { script.terminate() }
         var client: Client? = try client()
         let job = try #require(try await client?.ask(turn("one"))).job
         #expect(try await client?.ask(TurnWaitAsk(job: job)).mayRun == true)

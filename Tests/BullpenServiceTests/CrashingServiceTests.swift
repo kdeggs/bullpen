@@ -234,15 +234,18 @@ struct CrashingServiceTests {
             }
             if !mayGoOn { break }
         }
+        let gone = ContinuousClock.now
         night.runs(program, false)
         try await night.insist { await $0.engine.endTurn(job, .finished) }
+        // A service waits 5 seconds to hear how a script ended. On a busy Mac, this can be too late.
+        let isLate = ContinuousClock.now - gone > .seconds(4)
         _ = await person.result
         for _ in 0..<500 {
             if try await night.insist({ try $0.state(job)?.hasEnded }) == true { break }
             try await Task.sleep(for: .milliseconds(10))
         }
         let end = try await night.insist { try $0.state(job) }
-        if end != .finished, !night.isCancelled(job) {
+        if end != .finished, !(isLate && end == .failed), !night.isCancelled(job) {
             night.problem("\(job) is \(end?.rawValue ?? "gone") and not completed")
         }
         night.runs(caller, false)

@@ -11,6 +11,19 @@ if CommandLine.arguments.contains("--version") {
     exit(0)
 }
 
+// `bullpen uninstall` asks for this, after the service has ended.
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--remove-data" {
+    do {
+        let ask = try Wire.decoder.decode(RemovalAsk.self, from: Data(CommandLine.arguments[2].utf8))
+        let report = try await Removal.run(BullpenHome(), ask)
+        print(String(decoding: try Wire.encode(report), as: UTF8.self))
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data("\(error)\n".utf8))
+        exit(1)
+    }
+}
+
 func say(_ text: String) {
     FileHandle.standardError.write(Data("\(Date().formatted(.iso8601)) \(text)\n".utf8))
 }
