@@ -30,7 +30,8 @@ struct RemovalTests {
     ) async throws -> RemovalReport {
         try await Removal.run(
             home,
-            RemovalAsk(sender: sender, givesUpJobs: givingUp, expectsQueue: installed, onlyLooks: looking))
+            RemovalAsk(sender: sender, givesUpJobs: givingUp, expectsQueue: installed, onlyLooks: looking),
+            queuePatience: .milliseconds(100))
     }
 
     /// A queue with one job that renders into `out`, with everything a service leaves behind.

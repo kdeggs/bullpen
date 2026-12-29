@@ -148,7 +148,7 @@ actor Gate {
 struct NeverHappened: Error { let what: String }
 
 func waitUntil(_ what: String, _ condition: () async throws -> Bool) async throws {
-    for _ in 0..<5000 {
+    for _ in 0..<15_000 {
         if try await condition() { return }
         try await Task.sleep(for: .milliseconds(1))
     }

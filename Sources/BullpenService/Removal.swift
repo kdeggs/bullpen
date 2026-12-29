@@ -10,7 +10,8 @@ import Foundation
 /// that Bullpen itself makes are deleted, because `BULLPEN_HOME` can name a folder with other files in it.
 public enum Removal {
     public static func run(
-        _ home: BullpenHome, _ ask: RemovalAsk, patience: Duration = .seconds(10)
+        _ home: BullpenHome, _ ask: RemovalAsk, patience: Duration = .seconds(10),
+        queuePatience: Duration = .seconds(5)
     ) async throws -> RemovalReport {
         var report = RemovalReport()
         do {
@@ -37,7 +38,7 @@ public enum Removal {
         do {
             // Nobody else can open the queue while this one is here.
             guard report.hasQueue else { throw Database.Failure(message: "There is no queue") }
-            let store = try Store(folder: home.folder)
+            let store = try Store(folder: home.folder, patience: queuePatience)
             // A script in a turn belongs to whoever started it.
             for job in try store.withPrograms() where !job.request.isTurn {
                 if let program = job.findings.program {
