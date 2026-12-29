@@ -62,20 +62,23 @@ struct Seam: View {
     /// From 0 to 1. `nil` for a seam that is only an ornament.
     let part: Double?
     var hasBall = true
+    /// The parts that are done, if they don't all begin at the left.
+    var done: [ClosedRange<Double>]?
     @Environment(\.palette) private var palette
 
     var body: some View {
         Canvas { context, size in
             let part = min(1, max(0, part ?? 1))
+            let done = done ?? (part > 0 ? [0...part] : [])
             func height(_ x: Double) -> Double {
                 let middle = 2 * x - 1
                 return 10 + 6 * middle * middle
             }
-            func thread(to end: Double) -> Path {
+            func thread(from start: Double = 0, to end: Double) -> Path {
                 Path { path in
-                    path.move(to: CGPoint(x: 0, y: height(0)))
+                    path.move(to: CGPoint(x: start * size.width, y: height(start)))
                     for step in 1...60 {
-                        let x = Double(step) / 60 * end
+                        let x = start + Double(step) / 60 * (end - start)
                         path.addLine(to: CGPoint(x: x * size.width, y: height(x)))
                     }
                 }
@@ -84,7 +87,9 @@ struct Seam: View {
                 GraphicsContext.Shading.color(palette.red), GraphicsContext.Shading.color(palette.stitchLeft)
             )
             context.stroke(thread(to: 1), with: left, lineWidth: 1.6)
-            if part > 0 { context.stroke(thread(to: part), with: red, lineWidth: 1.6) }
+            for one in done {
+                context.stroke(thread(from: one.lowerBound, to: one.upperBound), with: red, lineWidth: 1.6)
+            }
             let count = max(8, Int(size.width / 8.5))
             let round = StrokeStyle(lineWidth: 1.7, lineCap: .round, lineJoin: .round)
             for index in 0..<count {
@@ -95,7 +100,7 @@ struct Seam: View {
                     path.addLine(to: CGPoint(x: left0 + 4, y: y))
                     path.addLine(to: CGPoint(x: left0, y: y + 6.5))
                 }
-                context.stroke(stitch, with: x <= part ? red : left, style: round)
+                context.stroke(stitch, with: done.contains { $0.contains(x) } ? red : left, style: round)
             }
         }
         .frame(height: 26)

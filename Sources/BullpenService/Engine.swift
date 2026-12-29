@@ -1623,16 +1623,21 @@ public actor Engine {
                 isOlder: scene != nil && one.frame.scene != nil && one.frame.scene != scene,
                 isFirst: first.contains(one.frame.frame))
         }
-        let flags = FrameChecks.flags(facts, size: size.map { (width: $0.0, height: $0.1) })
+        let wanted = size.map { (width: $0.0, height: $0.1) }
+        let flags = FrameChecks.flags(facts, size: wanted)
+        let notMade = FrameChecks.notMade(facts, size: wanted)
         return zip(zip(known, facts), FrameChecks.changes(facts)).map { pair, change in
             let (one, facts) = pair
             let shown = shown(one.frame, in: folder)
+            let isSceneKnown = scene != nil && one.frame.scene != nil
+            let notChecked = (notMade[shown.frame] ?? []) + (isSceneKnown ? [] : [.olderScene])
             return FramesAsk.Frame(
                 frame: shown.frame, file: shown.file, seconds: shown.seconds, at: shown.at,
                 bytes: one.frame.bytes,
                 tries: one.frame.attempts, isMarked: marked.contains(shown.frame) ? true : nil,
                 isAgain: one.frame.isAgain ? true : nil,
-                flags: flags[shown.frame], brightness: facts.look?.brightness,
+                flags: flags[shown.frame], notChecked: notChecked.isEmpty ? nil : notChecked,
+                brightness: facts.look?.brightness,
                 change: change, isChecked: one.frame.isChecked)
         }
     }

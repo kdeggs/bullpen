@@ -158,6 +158,20 @@ struct FrameChecksTests {
         #expect(kinds(shot { frame, facts in if frame == 1 { facts.seconds = 160 } }) == [1: [.slow]])
     }
 
+    @Test("A check without anything to compare with isn't made, and says so")
+    func notMade() {
+        let frames = shot(12) { frame, facts in
+            if frame == 1 { facts.isFirst = true }
+            if frame == 6 { facts.look = nil }
+        }
+        let not = FrameChecks.notMade(frames)
+        #expect(not[1] == [.jump, .slow] && not[12] == [.jump])
+        #expect(not[5] == [.jump] && not[6] == [.oneColor, .wrongSize, .jump] && not[7] == [.jump])
+        #expect(not.keys.sorted() == [1, 5, 6, 7, 12])
+        let few = FrameChecks.notMade(Array(frames.prefix(3)), size: (1920, 1080))
+        #expect(few[2] == [.slow])
+    }
+
     @Test("With few frames, or gaps between them, it says only what it can know")
     func few() {
         #expect(FrameChecks.flags([]).isEmpty)

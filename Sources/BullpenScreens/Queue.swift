@@ -56,8 +56,15 @@ public final class Queue {
     /// Why the last thing somebody asked for didn't happen.
     var problem: String?
     public var screen = Screen.live {
-        didSet { if screen != oldValue { macReadAt = nil } }
+        didSet {
+            guard screen != oldValue else { return }
+            macReadAt = nil
+            // Elsewhere the app goes on with whatever renders.
+            if oldValue == .frames, isHeldByFrames { (picked, isHeldByFrames) = (nil, false) }
+        }
     }
+    /// Whoever looks through the frames of a job stays with it, also when it ends and the next one begins.
+    private var isHeldByFrames = false
     /// The job somebody picked. Otherwise the app follows whatever is rendering.
     private(set) var picked: JobID?
 
@@ -183,7 +190,8 @@ public final class Queue {
     func pick(_ job: JobID) {
         (pickedRequest, pickedFound) = (nil, nil)
         // Whoever picks the render that is running wants to go on with the next one afterwards.
-        picked = job == rendering.first?.job ? nil : job
+        (picked, isHeldByFrames) = (job == rendering.first?.job ? nil : job, false)
+        if frames.job != job { frames = FrameList(order: frames.order) }
         if shown?.job != job {
             shown = everyJob.first { $0.job == job } ?? found?.jobs.first { $0.job == job }
             frameTimes = []
@@ -270,6 +278,7 @@ public final class Queue {
 
     private func lookAtFrames() async throws {
         guard let job = current else { return }
+        if picked == nil { (picked, isHeldByFrames) = (job, true) }
         let since = frames.job == job ? frames.version : nil
         let answer = try await service.ask(FramesAsk(job: job, since: since))
         guard current == job else { return }
@@ -280,8 +289,13 @@ public final class Queue {
         guard let job = frames.job else { return }
         frames.mark(frame, isMarked)
         await tell {
-            _ = try await $0.ask(
-                MarkAsk(job: job, frames: FrameSet([frame]), isMarked: isMarked, sender: Self.person))
+            do {
+                _ = try await $0.ask(
+                    MarkAsk(job: job, frames: FrameSet([frame]), isMarked: isMarked, sender: Self.person))
+            } catch {
+                if frames.job == job { frames.mark(frame, !isMarked) }
+                throw error
+            }
         }
     }
 

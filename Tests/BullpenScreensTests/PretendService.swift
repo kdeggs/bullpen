@@ -88,6 +88,7 @@ final class PretendService: Answering {
                 answer = FramesAsk.Answer(
                     version: version, frames: ask.since == version ? nil : state.frames, framesLeft: 0)
             case let ask as MarkAsk:
+                if let refusal = state.refusal { throw refusal }
                 for place in state.frames.indices
                 where ask.frames?.contains(state.frames[place].frame) == true {
                     state.frames[place].isMarked = ask.isMarked == true ? true : nil

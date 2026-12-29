@@ -22,7 +22,7 @@ struct FrameList: Equatable {
             case .marked: frame.isMarked == true
             case .flagged: flags.contains { $0.kind != .slow }
             case .slow: flags.contains { $0.kind == .slow }
-            case .rerendered: frame.tries > 1
+            case .rerendered: frame.tries > 1 || frame.isAgain == true
             }
         }
     }
@@ -55,7 +55,7 @@ struct FrameList: Equatable {
     func count(_ filter: Filter) -> Int { all.count { filter.takes($0) } }
 
     mutating func take(_ answer: FramesAsk.Answer, of job: JobID) {
-        if self.job != job { self = FrameList(filter: .all, order: order) }
+        if self.job != job { self = FrameList(order: order) }
         self.job = job
         left = answer.framesLeft
         guard let frames = answer.frames else { return }
@@ -64,7 +64,8 @@ struct FrameList: Equatable {
     }
 
     init() {}
-    private init(filter: Filter, order: Order) { (self.filter, self.order) = (filter, order) }
+    /// For another job.
+    init(order: Order) { self.order = order }
 
     private mutating func arrange() {
         let fitting = all.filter(filter.takes)
