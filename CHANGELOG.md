@@ -23,4 +23,4 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 - Mac app: the Live screen with the queue, the newest frame, frame times and the time left, the Mac screen with readings, programs, recent issues and history, New render with a preview of the queue, and Settings. Test frames and requests wait for an answer there, in the menu bar item and in notifications.
 - Requests: changing somebody else's job, or going ahead of it, waits for the owner. `bullpen requests` lists them, with what each one would change.
 - One guide for AI agents, as a skill for Claude Code and Codex and from `bullpen guide`. A switch in the app, or `bullpen agents`, adds it and removes it without a trace.
-- `make install` and `make uninstall`.
+- `make install` puts the command and the Mac app in place for one account, and `make uninstall` removes everything again, also the settings of the app.

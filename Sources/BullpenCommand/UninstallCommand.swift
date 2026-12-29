@@ -1,3 +1,4 @@
+import AppKit
 import ArgumentParser
 import BullpenCore
 import BullpenProtocol
@@ -8,7 +9,8 @@ struct UninstallCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "uninstall", abstract: "Remove Bullpen from this Mac.",
         discussion: """
-            Removes the service, this command, the queue with its history and logs, the settings and feedback drafts.
+            Removes the service, this command, the app, the queue with its history and logs, the settings and feedback
+            drafts.
             It can't be undone. Rendered frames stay, and so do frames that were replaced.
             """)
 
@@ -64,6 +66,7 @@ struct UninstallCommand: AsyncParsableCommand {
             return Out.line("Bullpen isn't installed for \(home.path.tilde).")
         }
         try agent.checkAccess()
+        if home.isUsual { try await Self.quitApp() }
         await Self.end(found.scripts, ask, with: service)
 
         let report: RemovalReport
@@ -96,9 +99,27 @@ struct UninstallCommand: AsyncParsableCommand {
         // Another folder is a second Bullpen that shares the programs with the usual one.
         guard home.isUsual else { return }
         for one in programs {
-            do { try one.remove() } catch {
+            do {
+                try InstalledApp(programs: one).remove()
+                try one.remove()
+            } catch {
                 throw Self.failure("The programs couldn't be deleted: \(error.localizedDescription)")
             }
+        }
+        do { try InstalledApp.removeSettings() } catch {
+            throw Self.failure("The settings of the app couldn't be deleted: \(error.localizedDescription)")
+        }
+    }
+
+    /// The app would write its settings again when it ends. It shows only what the service does, so nothing is lost.
+    private static func quitApp() async throws {
+        func running() -> [NSRunningApplication] {
+            NSRunningApplication.runningApplications(withBundleIdentifier: InstalledApp.identifier)
+        }
+        for app in running() { app.terminate() }
+        for _ in 0..<50 where !running().isEmpty { try await Task.sleep(for: .milliseconds(100)) }
+        guard running().isEmpty else {
+            throw failure("The Bullpen app is open. Quit it, then uninstall again")
         }
     }
 

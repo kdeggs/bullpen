@@ -19,7 +19,7 @@ cd bullpen
 make install
 ```
 
-That puts the command in `~/.local/bin`, for your account only. If that folder isn't in your `PATH`, it says how to add it. Then start the service, which waits in the background and starts again when you log in:
+That puts the command in `~/.local/bin` and the Mac app in `~/Applications`, for your account only. If that folder isn't in your `PATH`, it says how to add it. Then start the service, which waits in the background and starts again when you log in:
 
 ```bash
 bullpen service install
@@ -38,16 +38,15 @@ bullpen add -- blender -b opening.blend -a
 bullpen status
 ```
 
-To see the queue, the newest frame and this Mac in a window, build the app. It needs the service, and closing it stops nothing:
+To see the queue, the newest frame and this Mac in a window, open the app. It shows what the service does, and closing it stops nothing:
 
 ```bash
-make app
-open dist/Bullpen.app
+open ~/Applications/Bullpen.app
 ```
 
 The first time a job needs a folder such as Documents, macOS asks whether Bullpen may open it.
 
-To take it off again, run `bullpen uninstall`. It removes the service, the command, the queue with its history, and the settings. Rendered frames stay.
+To take it off again, run `bullpen uninstall`. It removes the service, the command, the app, the queue with its history, and the settings. Rendered frames stay.
 
 ## What works today
 
