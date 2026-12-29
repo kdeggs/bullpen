@@ -451,6 +451,52 @@ struct JobRunTests {
         #expect(try store.job(job)?.findings.failedTries?.isEmpty != false)
     }
 
+    @Test("A quick job goes in between the frames of a long one, and both come out complete")
+    func quickJobInBetween() async throws {
+        defer { remove() }
+        let (long, short) = (PretendWorker(frames: "1-20"), PretendWorker(frames: "1-2"))
+        let gate = Gate()
+        // Each frame takes a minute, so the long render has more ahead of it than a quick job may take.
+        let time = Shared(Date(timeIntervalSince1970: 1_800_000_000))
+        let clock: @Sendable () -> Date = { time.withLock { $0 } }
+        await long.afterEachFrame { frame in
+            time.withLock { $0 += 60 }
+            if frame == 3 { await gate.wait() }
+        }
+        let engine = try Engine(store: store, mac: PretendMac(), clock: clock) { [store] job in
+            JobRun(
+                job.id, store: store, worker: job.request.name == "long" ? long : short, startOfMac: nil,
+                clock: clock)
+        }
+        let host = try await engine.add(
+            JobRecord.Request(
+                name: "long", command: ["blender", "-b", "a.blend", "-a"], directory: "/", environment: [:],
+                sender: Sender(name: "Script"), folder: home.appending(path: "long").path, workload: .gpu,
+                memoryBytes: 1 << 20, expectedSeconds: 7200, waitsFor: [], allowPauses: true))
+        try await waitUntil("frame 3 renders") { await gate.reached == 1 }
+        let quick = try await engine.add(
+            JobRecord.Request(
+                name: "quick", command: ["blender", "-b", "b.blend", "-a"], directory: "/", environment: [:],
+                sender: Sender(name: "Script"), folder: home.appending(path: "quick").path, workload: .gpu,
+                memoryBytes: 1 << 20, expectedSeconds: 10, waitsFor: [], allowPauses: true))
+        #expect(await engine.state(of: quick).reason == "Runs after the current frame of long")
+        await gate.open()
+        try await waitUntil("both are done") {
+            try [host, quick].allSatisfy { try store.job($0.id)?.state == .finished }
+        }
+        #expect(await long.rendered == Array(1...20))
+        #expect(await short.rendered == [1, 2])
+        let events = try store.events(of: host.id).map(\.text)
+        let pause = try #require(events.firstIndex(of: "Paused for quick"))
+        #expect(events[pause - 1].hasPrefix("Frame 3 finished") && events[pause + 1] == "Resumed")
+        for (name, count) in [("long", 20), ("quick", 2)] {
+            let files = try FileManager.default.contentsOfDirectory(
+                atPath: home.appending(path: name).path
+            ).filter { $0.hasSuffix(".png") }
+            #expect(files.count == count)
+        }
+    }
+
     @Test("When nothing works, it stops instead of trying every frame")
     func hopeless() async throws {
         defer { remove() }

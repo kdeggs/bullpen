@@ -70,8 +70,16 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         public var program: ProcessIdentity?
         /// Whether whoever asked for a turn has named the script that runs in it, so it heard that it may start.
         public var isScriptNamed: Bool?
+        /// When it had used up all the time that the render it held up could give to quick jobs.
+        public var overranAt: Date?
         /// Graphics steps inside its program that may still run.
         var steps: [Steps.Running]?
+        /// When this render stood still for quick jobs, or loaded its program again after one. Only what still counts.
+        public var quickBreaks: [ClosedRange<Date>]?
+        /// Since when it stands still for one now.
+        public var breakSince: Date?
+        /// Since when it has been the first in line that has no room.
+        public var frontSince: Date?
         /// How often a frame failed that isn't finished or set aside yet.
         public var failedTries: [Int: Int]?
         /// How often the program didn't start, since it did last.

@@ -42,6 +42,8 @@ public actor Engine {
         /// Its script ended, and only its task still has to find out.
         var isOver = false
         var pausedSince: Date?
+        /// Since when it loads its program again, which had to close for another job.
+        var reloadsSince: Date?
         /// What its program holds right now.
         var memory: Int64 = 0
         var folder: String?
@@ -115,8 +117,6 @@ public actor Engine {
     private var notedPauses: Set<JobID> = []
     private var line: [JobID] = []
     private var frontSince: [JobID: Date] = [:]
-    /// The times each long render stood still for quick jobs.
-    private var given: [JobID: [ClosedRange<Date>]] = [:]
     /// Counts programs that went away.
     private var changes = 0
     private var isDeciding = false
@@ -150,14 +150,22 @@ public actor Engine {
             guard let program = job.findings.program else { continue }
             leftOver[job.id] = LeftOver(
                 program: program, workload: job.request.workload, isTurn: job.request.isTurn,
-                isUncertain: job.state == .rendering && job.isWhole,
+                isUncertain: job.isWhole && [.rendering, .waiting].contains(job.state),
                 isScriptNamed: job.findings.isScriptNamed == true, isStandingStill: job.isStandingStill)
             if job.isStandingStill { steps.rest(job.id, true) }
             // It was being stopped when the service went away.
             if job.state == .cancelled, !job.request.isTurn { Task { await stopLeftOver(program) } }
         }
         for job in try store.queue() {
+            if let since = job.findings.frontSince { frontSince = [job.id: since] }
             try store.change(job.id) {
+                if let since = $0.findings.breakSince {
+                    // The Mac may have been off for a night. More than the share says nothing new.
+                    let gone = min(max(0, clock().timeIntervalSince(since)), settings.limits.quickShare)
+                    $0.findings.quickBreaks =
+                        ($0.findings.quickBreaks ?? []) + [since...since.addingTimeInterval(gone)]
+                    $0.findings.breakSince = nil
+                }
                 // The script of a turn isn't the service's own, and goes on without it.
                 if $0.request.isTurn, $0.state != .stopping, $0.findings.program != nil {
                     if $0.isStandingStill, $0.state == .rendering { $0.state = .waiting }
@@ -246,8 +254,7 @@ public actor Engine {
             for (id, reason) in reasons where reason == .outsideRender { reasons[id] = .turn(after: own) }
         }
         line = decision.line
-        frontSince = decision.front.map { [$0: frontSince[$0] ?? now] } ?? [:]
-        given = given.filter { queued.contains($0.key) }
+        noteFront(decision.front, now)
         for id in active.keys where active[id]!.mustRender { active[id]!.breakFor = decision.breaks[id] }
         for id in decision.close.keys {
             active[id]?.mustClose = true
@@ -437,23 +444,51 @@ public actor Engine {
                 .rendering(breakFor: running.mustLeave ? nil : running.breakFor)
             case let running?: .onBreak(loaded: running.isLoaded)
             }
-        let since = now.addingTimeInterval(-limits.quickWindow)
-        let standing = running?.pausedSince.map { [$0...max($0, now)] } ?? []
-        let quickTime = ((given[job.id] ?? []) + standing).reduce(0) { total, time in
-            total + max(0, time.upperBound.timeIntervalSince(max(time.lowerBound, since)))
-        }
         return JobFacts(
             id: job.id, phase: phase, workload: job.request.workload, placement: job.placement,
-            placedAt: job.placedAt, waitingSince: job.addedAt, frontSince: frontSince[job.id],
+            placedAt: job.placedAt, waitingSince: max(job.addedAt, job.findings.overranAt ?? .distantPast),
+            frontSince: frontSince[job.id],
             memoryNeed: job.findings.memoryBytes ?? job.request.memoryBytes,
             memoryUsed: running?.memory
                 ?? (job.isStandingStill ? job.findings.program.flatMap { reading.memory[$0] } : nil) ?? 0,
             forecast: forecast(job, isOpen: running != nil), loadingTime: job.findings.loadingSeconds ?? 0,
             canBreak: job.request.allowPauses && !job.isWhole && running?.mustLeave != true
                 && (!job.request.isTurn || job.findings.offersPauses == true),
-            quickTimeGiven: quickTime, guestOf: running?.guestOf, waitsFor: Set(job.request.waitsFor),
+            quickTimeGiven: quickTime(of: job, now), guestOf: running?.guestOf,
+            waitsFor: Set(job.request.waitsFor),
             freeDisk: freeSpace(job.request.folder ?? job.findings.folder),
             isWithinSetHours: mayRun(job, isOpen: running != nil, now: now))
+    }
+
+    /// Seconds this render has lost to quick jobs within the last hour.
+    private func quickTime(of job: JobRecord, _ now: Date) -> Double {
+        let since = now.addingTimeInterval(-limits.quickWindow)
+        let current = [active[job.id]?.pausedSince, active[job.id]?.reloadsSince].compactMap(\.self).min()
+        let breaks = (job.findings.quickBreaks ?? []) + (current.map { [$0...max($0, now)] } ?? [])
+        return breaks.reduce(0) { total, time in
+            total + max(0, time.upperBound.timeIntervalSince(max(time.lowerBound, since)))
+        }
+    }
+
+    /// Writes down a break that is over, so that it also counts after a restart.
+    private func charge(_ id: JobID, since start: Date, _ now: Date) {
+        let window = now.addingTimeInterval(-limits.quickWindow)
+        _ = try? store.change(id) {
+            $0.findings.quickBreaks =
+                ($0.findings.quickBreaks ?? []).filter { $0.upperBound > window } + [start...max(start, now)]
+            $0.findings.breakSince = nil
+        }
+    }
+
+    /// The first in line keeps its waiting time over a restart. Otherwise it could wait forever on a service that is
+    /// restarted often.
+    private func noteFront(_ front: JobID?, _ now: Date) {
+        guard frontSince.keys.first != front else { return }
+        for id in frontSince.keys { _ = try? store.change(id) { $0.findings.frontSince = nil } }
+        frontSince = [:]
+        guard let front else { return }
+        frontSince = [front: now]
+        _ = try? store.change(front) { $0.findings.frontSince = now }
     }
 
     /// Long renders wait for their hours, if the owner set any. So does one that nobody can estimate.
@@ -498,7 +533,11 @@ public actor Engine {
         let id = job.id
         if let paused = active[id] {
             guard !paused.mustLeave else { return }
-            if let since = paused.pausedSince { given[id, default: []].append(since...max(since, now)) }
+            if let since = paused.pausedSince {
+                charge(id, since: since, now)
+                // Loading it again is part of what the break costs.
+                if !paused.isLoaded, !job.request.isTurn { active[id]!.reloadsSince = now }
+            }
             store.note(.resumed, "Resumed", for: id, at: now)
             active[id]!.mustRender = true
             active[id]!.renderingSince = now
@@ -677,6 +716,9 @@ public actor Engine {
                 active[id]!.breakFor = nil
                 // Only what other jobs take counts as given to them, and not a wait for power or room.
                 active[id]!.pausedSince = isForJob ? clock() : nil
+                if let since = active[id]!.pausedSince {
+                    _ = try? store.change(id) { $0.findings.breakSince = since }
+                }
                 active[id]!.rendered += active[id]!.renderingSince.map { clock().timeIntervalSince($0) } ?? 0
                 active[id]!.renderingSince = nil
                 decideSoon()
@@ -744,7 +786,20 @@ public actor Engine {
     private func shouldPause(_ id: JobID) -> Bool {
         guard let job = active[id], !job.mustLeave else { return true }
         let isRetrying = job.performance?.isRetrying == true
+        if !isRetrying, let since = job.reloadsSince {
+            active[id]!.reloadsSince = nil
+            charge(id, since: since, clock())
+        }
+        // It took longer than it promised, and the render it went in for has given all it has to.
+        if let host = job.guestOf, active[host]?.pausedSince != nil, let long = try? store.job(host),
+            quickTime(of: long, clock()) >= limits.quickShare,
+            (try? store.job(id))?.request.allowPauses == true
+        {
+            return true
+        }
         if job.breakFor != nil || (job.isTrial && job.framesStarted > 0) { return true }
+            // From here on it isn't quick, and the render it held up comes first, even if this one is older.
+            _ = try? store.change(id) { $0.findings.overranAt = clock() }
         // The scheduler lets it go on once there is room again.
         if let free = freeSpace(job.folder), free < limits.lowestDiskSpace { return true }
         if hold != nil { return true }
@@ -974,6 +1029,11 @@ public actor Engine {
         active[id]?.mustLeave = true
         wake(id)
         await decide()
+        // The break for another job is over. From now on it stands still because somebody wants that.
+        if let since = active[id]?.pausedSince {
+            charge(id, since: since, clock())
+            active[id]?.pausedSince = nil
+        }
     }
 
     /// Puts a job that was paused, held, failed or cancelled back in line. Finished frames stay finished.
