@@ -15,6 +15,16 @@ enum Describe {
 
     static func timeLeft(_ left: TimeLeft) -> String { Words.range(left.leastSeconds, left.mostSeconds) }
 
+    /// When it should be done. Days are named only if it isn't today.
+    static func finish(_ earliest: Date?, _ latest: Date?, now: Date = Date()) -> String? {
+        guard let earliest, let latest else { return nil }
+        func moment(_ date: Date) -> String {
+            Calendar.current.isDate(date, inSameDayAs: now) ? Clock.time(date) : Clock.day(date, now: now)
+        }
+        let (first, last) = (moment(earliest), moment(latest))
+        return first == last ? "done around \(last)" : "done between \(first) and \(last)"
+    }
+
     static func newJob(_ job: JobReport) -> String {
         var sentences: [String] = []
         switch job.state {

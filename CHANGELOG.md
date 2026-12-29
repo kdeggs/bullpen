@@ -17,6 +17,7 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 - Storage: replaces existing frames only when asked and keeps the old ones, notices another drive with the same name, warns about temporary and synced folders, and lists frames from an older version of the scene.
 - Live readings of this Mac, with temperatures, fans and power from macmon.
 - The `bullpen` command: `add`, `run`, `turn`, `checkpoint`, `watch`, `status`, `show`, `log`, `wait`, `priority`, `note`, `pause`, `resume`, `stop`, `cancel`, `approve`, `mac`, `settings`, `guide`, `feedback` and `service`.
+- Time left: a range that holds the real time at least 8 times out of 10 on recorded renders, with finish times for each job and the whole queue, and the reason when frames take longer.
 - GPU resets: waits 2 minutes, then runs one GPU job at a time, and lists the frames that were rendering.
 - One guide for AI agents, as a skill for Claude Code and Codex and from `bullpen guide`.
 - `make install` and `make uninstall`.

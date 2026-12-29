@@ -11,6 +11,21 @@ public struct StatusAsk: Ask {
         /// Next one first.
         public var line: [JobReport]
         public var ended: [JobReport]
+        /// When everything should be done.
+        public var finish: Finish?
+
+        public struct Finish: Codable, Hashable, Sendable {
+            /// Missing if nobody can say it for any job.
+            public var earliest: Date?
+            public var latest: Date?
+            /// Jobs that aren't counted, because nobody knows how long they or the ones before them take.
+            public var unknownJobs: Int
+            public init(earliest: Date?, latest: Date?, unknownJobs: Int) {
+                self.earliest = earliest
+                self.latest = latest
+                self.unknownJobs = unknownJobs
+            }
+        }
 
         public init(rendering: [JobReport], line: [JobReport], ended: [JobReport]) {
             self.rendering = rendering

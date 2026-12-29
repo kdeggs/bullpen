@@ -195,10 +195,14 @@ struct WatchReport: Encodable, Hashable {
         guard let wanted else { return }
         let left = wanted.subtracting(FrameSet(saved.keys))
         missing = left.isEmpty ? nil : left
-        if let secondsPerFrame, !left.isEmpty {
-            let time = secondsPerFrame * Double(left.count)
+        // A frame that came after a break in the render says nothing about how long one takes.
+        let usual = secondsPerFrame.map { $0 * 10 } ?? .infinity
+        let done = times.compactMap { one in
+            one.seconds.flatMap { $0 < usual ? TimeEstimate.Frame(one.frame, seconds: $0) : nil }
+        }
+        if !left.isEmpty, let estimate = TimeEstimate(done: done, left: left) {
             timeLeft = TimeLeft(
-                leastSeconds: (time * 0.9).rounded(), mostSeconds: (time * 1.1).rounded(),
+                leastSeconds: estimate.least.rounded(), mostSeconds: estimate.most.rounded(),
                 basedOn: .recentFrames)
         }
     }

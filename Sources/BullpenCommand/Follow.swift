@@ -149,6 +149,11 @@ struct Follow {
                 "\(style.bold("Estimated \(Describe.timeLeft(left)) left"))\(style.dim(", \(Describe.basis(left.basedOn))"))"
             )
         }
+        if let left = job.timeLeft {
+            let finish = Describe.finish(left.earliestFinish, left.latestFinish)
+            if let finish { lines.append(style.dim("Estimated \(finish)")) }
+            if let slowdown = left.slowdown { lines.append(style.warn(slowdown)) }
+        }
         let pause = job.state == .paused ? "resume" : "pause"
         lines += [
             "",

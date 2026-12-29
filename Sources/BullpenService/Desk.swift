@@ -223,13 +223,15 @@ public actor Desk {
     }
 
     private func report(_ id: JobID, isDetailed: Bool = false) async throws -> JobReport {
-        try await engine.report(try find(id), isDetailed: isDetailed, log: workshop.log)
+        try await engine.report(
+            try find(id), isDetailed: isDetailed, plan: try await engine.finishPlan(), log: workshop.log)
     }
 
     private func status() async throws -> StatusAsk.Answer {
         var (rendering, waiting): ([JobReport], [(place: Int, report: JobReport)]) = ([], [])
+        let plan = try await engine.finishPlan()
         for job in try store.queue() {
-            let report = try await engine.report(job, log: workshop.log)
+            let report = try await engine.report(job, plan: plan, log: workshop.log)
             if report.state == .rendering {
                 rendering.append(report)
             } else {
@@ -240,10 +242,17 @@ public actor Desk {
         for job in try store.history(limit: 10) {
             ended.append(try await engine.report(job, log: workshop.log))
         }
-        return .init(
+        var answer = StatusAsk.Answer(
             rendering: rendering,
             line: waiting.sorted { ($0.place, $0.report.job) < ($1.place, $1.report.job) }.map(\.report),
             ended: ended)
+        let finish = plan.finish.values
+        if !finish.isEmpty || !plan.unknown.isEmpty {
+            answer.finish = .init(
+                earliest: finish.map(\.lowerBound).max(), latest: finish.map(\.upperBound).max(),
+                unknownJobs: plan.unknown.count)
+        }
+        return answer
     }
 
     private static let mostLines = 5000

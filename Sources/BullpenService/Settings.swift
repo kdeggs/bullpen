@@ -19,6 +19,30 @@ public struct Settings: Hashable, Sendable {
         public func contains(minute: Int) -> Bool {
             start <= end ? (start..<end).contains(minute) : minute >= start || minute < end
         }
+
+        func contains(_ date: Date, _ calendar: Calendar = .current) -> Bool {
+            let time = calendar.dateComponents([.hour, .minute], from: date)
+            return contains(minute: (time.hour ?? 0) * 60 + (time.minute ?? 0))
+        }
+
+        /// When something ends that takes so many seconds and only goes on within these hours.
+        func end(from start: Date, after seconds: Double, _ calendar: Calendar = .current) -> Date {
+            func next(_ minute: Int, after date: Date) -> Date {
+                calendar.nextDate(
+                    after: date, matching: DateComponents(hour: minute / 60, minute: minute % 60, second: 0),
+                    matchingPolicy: .nextTime) ?? .distantFuture
+            }
+            var (now, left) = (contains(start, calendar) ? start : next(self.start, after: start), seconds)
+            // A year of nights is enough for any answer.
+            for _ in 0..<366 {
+                let close = next(end, after: now)
+                let length = close.timeIntervalSince(now)
+                if left <= length { return now.addingTimeInterval(left) }
+                left -= length
+                now = next(self.start, after: close.addingTimeInterval(-1))
+            }
+            return .distantFuture
+        }
     }
 
     public var limits = Limits()

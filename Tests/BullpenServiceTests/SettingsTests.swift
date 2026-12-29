@@ -33,6 +33,25 @@ struct SettingsTests {
         #expect(again == settings)
     }
 
+    @Test("A render that keeps to set hours goes on the next night, also past midnight")
+    func endWithinHours() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "UTC"))
+        func at(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date {
+            calendar.date(from: DateComponents(year: 2027, month: 1, day: day, hour: hour, minute: minute))!
+        }
+        let night = Settings.Hours(start: 22 * 60, end: 7 * 60)
+        #expect(night.end(from: at(4, 23), after: 3600, calendar) == at(5, 0))
+        #expect(night.end(from: at(4, 12), after: 3600, calendar) == at(4, 23), "it starts in the evening")
+        #expect(night.end(from: at(4, 22), after: 9 * 3600, calendar) == at(5, 7))
+        #expect(
+            night.end(from: at(5, 6), after: 2 * 3600, calendar) == at(5, 23), "the rest comes in the evening"
+        )
+        #expect(night.end(from: at(4, 22), after: 20 * 3600, calendar) == at(7, 0))
+        let day = Settings.Hours(start: 9 * 60, end: 17 * 60)
+        #expect(day.end(from: at(4, 16), after: 2 * 3600, calendar) == at(5, 10))
+    }
+
     @Test(
         "A wrong value or name is refused with what would work, and changes nothing",
         arguments: [

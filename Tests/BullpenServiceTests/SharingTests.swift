@@ -186,6 +186,60 @@ struct SharingTests {
         #expect(onCPU.details?.framesDuringReset == nil)
     }
 
+    @Test("The queue says when each job should be done, unless somebody has to do something first")
+    func finishTimes() async throws {
+        defer { remove() }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let engine = try engine(clock: { now })
+        let first = try await engine.add(request("first"))
+        _ = try await running("first")
+        let second = try await engine.add(request("second") { $0.expectedSeconds = 600 })
+        let held = try await engine.add(request("held"), placement: .byHand(.hold))
+        let plan = try await engine.finishPlan()
+        #expect(plan.finish[first.id] == (now + 7200)...(now + 7200))
+        #expect(plan.finish[second.id] == (now + 7800)...(now + 7800))
+        #expect(plan.finish[held.id] == nil && plan.unknown.isEmpty)
+        let report = try await engine.report(second, plan: plan) { _ in "" }
+        #expect(report.timeLeft?.latestFinish == now + 7800)
+
+        mac.state.withLock { $0.hold = .battery(percent: 5) }
+        await engine.decide()
+        #expect(try await engine.finishPlan().finish.isEmpty, "nobody knows when there is power again")
+        mac.state.withLock { ($0.hold, $0.resets) = (nil, [now]) }
+        await engine.decide()
+        #expect(try await engine.finishPlan().finish[second.id] == (now + 7920)...(now + 7920))
+        for id in [first.id, second.id, held.id] { try await engine.cancel(id) }
+    }
+
+    @Test("It says why frames take longer only when a reading of the Mac shows a reason")
+    func slowdown() async throws {
+        defer { remove() }
+        let engine = try engine()
+        let job = try await engine.add(request("shot") { $0.frames = try? FrameSet(parsing: "1-100") })
+        _ = try await running("shot")
+        for (frame, seconds) in [10.0, 10, 11, 10, 10, 20, 21, 20].enumerated() {
+            try store.record(
+                FrameRecord(
+                    job: job.id, frame: frame + 1, state: .done, files: [], seconds: seconds, attempts: 1,
+                    at: Date(timeIntervalSince1970: 1_800_000_000 + Double(frame))))
+        }
+        func reason() async throws -> String? {
+            await engine.decide()
+            return try await engine.report(try #require(try store.job(job.id))) { _ in "" }.timeLeft?.slowdown
+        }
+        #expect(try await reason() == nil)
+        let export = try await engine.add(request("export") { $0.workload = .cpu })
+        _ = try await running("export")
+        #expect(try await reason() == "Frames take longer while export runs beside it")
+        try await engine.cancel(export.id)
+        mac.state.withLock { $0.outside = ["Blender"] }
+        #expect(
+            try await reason() == "Frames take longer while Blender, started outside Bullpen, uses the GPU")
+        try store.forget([6, 7, 8], of: job.id)
+        #expect(try await reason() == nil, "it isn't slower")
+        try await engine.cancel(job.id)
+    }
+
     @Test("While somebody uses the Mac, one job runs at a time, whatever it uses")
     func oneAtATime() async throws {
         defer { remove() }
@@ -318,8 +372,16 @@ struct SharingTests {
         }
         let left = try #require(try await engine.report(job) { _ in "" }.timeLeft)
         #expect(left.basedOn == .recentFrames)
-        #expect(left.leastSeconds < 7200 && left.leastSeconds > 6500)
-        #expect(left.mostSeconds > 7200 && left.mostSeconds < 7900)
+        #expect(left.leastSeconds < 7200 && left.leastSeconds > 3600)
+        #expect(left.mostSeconds > 7200 && left.mostSeconds < 14400)
+        for frame in 4...53 {
+            try store.record(
+                FrameRecord(
+                    job: job.id, frame: frame, state: .done, files: [], seconds: 72, attempts: 1, at: Date()))
+        }
+        let later = try #require(try await engine.report(job) { _ in "" }.timeLeft)
+        #expect(later.leastSeconds < 3600 && later.leastSeconds > 3200, "it narrows as frames finish")
+        #expect(later.mostSeconds > 3600 && later.mostSeconds < 4100)
     }
 
     @Test("The time left of a whole job counts down, and ends when nobody knows any more")
