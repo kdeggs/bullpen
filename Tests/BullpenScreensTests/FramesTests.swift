@@ -115,7 +115,10 @@ struct FramesTests {
                         }
                     }
                 }
-                try? await Task.sleep(for: .milliseconds(5))
+                // Each stands in line, or has begun, before the next one comes.
+                while state.withLock({ $0.now }) + (await slots.waitingCount) <= number {
+                    try? await Task.sleep(for: .milliseconds(1))
+                }
             }
             for _ in 0..<6 { gate.signal() }
         }
@@ -125,13 +128,41 @@ struct FramesTests {
         // One that hangs gives its place away after a while.
         let impatient = Pictures.Slots(places: 1, patience: .milliseconds(50))
         let hanging = Task { await impatient.use { gate.wait() } }
-        try await Task.sleep(for: .milliseconds(20))
-        await impatient.use {}
+        let first = Task { await impatient.use(for: "a") { state.withLock { $0.order.append(100) } } }
+        while await impatient.waitingCount < 1 { try await Task.sleep(for: .milliseconds(1)) }
+        let second = Task { await impatient.use(for: "b") { state.withLock { $0.order.append(200) } } }
+        while await impatient.waitingCount < 2 { try await Task.sleep(for: .milliseconds(1)) }
+        // Somebody comes back to the first one.
+        await impatient.moveUp("a")
+        await first.value
+        await second.value
+        #expect(state.withLock { $0.order.suffix(2) } == [100, 200])
         gate.signal()
         await hanging.value
         let task = Task { await Pictures.shared.picture(.init(path: "/none", at: Date(), side: 9)) }
         task.cancel()
         #expect(await task.value == nil)
+    }
+
+    @Test("Large pictures never push out the small ones, and the ones used last stay")
+    func cache() throws {
+        func picture(_ side: Int) throws -> Pictures.Picture {
+            let context = CGContext(
+                data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            return .init(image: try #require(context.makeImage()), width: side, height: side)
+        }
+        func key(_ number: Int) -> Pictures.Key {
+            .init(path: "\(number)", at: Date(timeIntervalSince1970: 0), side: 9)
+        }
+        var cache = Pictures.Cache(limit: 3 * 40_000)
+        for number in 1...3 { cache.keep(try picture(100), for: key(number)) }
+        #expect(cache.use(key(1)) != nil)
+        cache.keep(try picture(100), for: key(4))
+        #expect(cache.use(key(2)) == nil && cache.use(key(1)) != nil && cache.use(key(3)) != nil)
+        cache.keep(try picture(400), for: key(5))
+        #expect(cache.use(key(5)) != nil && cache.use(key(1)) == nil, "one always stays")
     }
 
     @Test("The picture is the one of the frame that is named, also if an earlier one arrives late")
