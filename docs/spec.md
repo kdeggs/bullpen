@@ -135,7 +135,7 @@ Every waiting job says why it is waiting and what has to happen next. Settings c
 ### Storage
 
 - Choose where each job saves: any folder, an external drive or a network drive. Settings holds the usual place, either next to the project or in one folder.
-- Choose how folders and files are named. Existing frames are never written over without asking.
+- Choose how the folder of a job is named: by the job, with the day or with the next version. The scene or the command names the files. Existing frames are never written over without asking.
 - Check that the folder can be written to before starting, and warn if the job won't fit. The size forecast comes from finished frames or a past render.
 - Pause if a drive disconnects or fills up, and resume when it is back.
 - Warn when a script, scene or output is in a temporary folder or one that syncs to the cloud.
@@ -176,7 +176,7 @@ Every waiting job says why it is waiting and what has to happen next. Settings c
 ### Finishing
 
 - Video presets for H.264, HEVC and ProRes at chosen sizes, with audio.
-- Run a command of your own when a job ends.
+- Run a command of your own when a job ends. It hears whether the job is completed, failed or cancelled, and where its frames are, and it runs once every copy of a frame is there.
 - Mac notifications for finished, failed and waiting for approval.
 
 ### AI agents

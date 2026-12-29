@@ -208,7 +208,8 @@ public actor Desk {
         case FindAsk.name: return try await reply(FindAsk.self) { try await find($0.text) }
         case PreviewAsk.name:
             return try await reply(PreviewAsk.self) { ask in
-                let (request, placement) = (try request(ask.job), try real(ask.job.placement ?? .automatic))
+                let (request, _) = try await request(ask.job)
+                let placement = try real(ask.job.placement ?? .automatic)
                 // Until the owner allows a place ahead of others, it waits in its usual one.
                 let other = try await overtaken(by: nil, at: placement, asking: ask.job.sender)
                 return try await engine.preview(request, at: other == nil ? placement : .automatic)
@@ -520,12 +521,13 @@ public actor Desk {
     // MARK: New jobs
 
     private func add(_ ask: AddAsk) async throws -> JobReport {
-        let request = try request(ask)
+        let (request, usual) = try await request(ask)
         let placement = try real(ask.placement ?? .automatic)
         let other = try await overtaken(by: nil, at: placement, asking: ask.sender)
         if other != nil { try requests.check(.move, nil, to: placement, by: ask.sender, why: ask.why) }
         // It can wait in its usual place until somebody has decided.
-        let job = try await engine.add(request, placement: other == nil ? placement : .automatic)
+        let job = try await engine.add(
+            request, placement: other == nil ? placement : .automatic, usual: usual)
         var report = try await report(job.id, isDetailed: true)
         if let other {
             report.request = try requests.keep(
@@ -535,8 +537,9 @@ public actor Desk {
         return report
     }
 
-    /// What a job is asked to be, or why it can't be that.
-    private func request(_ ask: AddAsk) throws -> JobRecord.Request {
+    /// What a job is asked to be, or why it can't be that. With the usual place if its folder comes from there, because
+    /// other jobs may get one there as well before this one is in the queue.
+    private func request(_ ask: AddAsk) async throws -> (JobRecord.Request, UsualPlace?) {
         guard let program = ask.command.first, !program.isEmpty else {
             throw Problem(.badRequest, "There is no command to run")
         }
@@ -544,12 +547,18 @@ public actor Desk {
             throw Problem(.badRequest, "Folders have to be whole paths, starting with /")
         }
         try check(command: ask.command, name: ask.name, note: ask.note, ask.expectedSeconds, ask.memoryBytes)
+        var ask = ask
         var blender: BlenderCommand?
         if ask.frameCommand == nil, BlenderCommand.isBlender(ask.command) {
             do throws(BlenderCommand.Problem) { blender = try BlenderCommand(ask.command) } catch {
                 // A script of its own may render. It runs as one piece.
                 guard error == .noFramesAsked else { throw Problem(.badRequest, error.sentence) }
             }
+        }
+        var usual: UsualPlace?
+        if ask.folder == nil, blender?.namesOutput == false || ask.frameCommand != nil {
+            usual = try await usualPlace(for: ask)
+            ask.folder = try usual?.folder(beside: store.everyJob(), now: Date())
         }
         if let frameCommand = ask.frameCommand {
             if let problem = CommandWorker.problem(with: frameCommand) { throw Problem(.badRequest, problem) }
@@ -598,6 +607,13 @@ public actor Desk {
             }
             request.copyTo = copies
         }
+        if let command = ask.afterwards {
+            guard let program = command.first, !program.isEmpty else {
+                throw Problem(.badRequest, "The command for the end of the job is empty")
+            }
+            try check(command: command, name: nil, note: nil, nil, nil)
+            request.afterwards = command
+        }
         if ask.restInBackground == true {
             guard ask.testFrames != nil || ask.firstFrames != nil || ask.everyNth != nil else {
                 throw Problem(
@@ -605,7 +621,47 @@ public actor Desk {
             }
             request.restInBackground = true
         }
-        return request
+        return (request, usual)
+    }
+
+    /// Where the owner wants the frames of a job that names no folder. `nil` if that is up to the scene.
+    private func usualPlace(for ask: AddAsk) async throws -> UsualPlace? {
+        let settings = await engine.settings
+        let scene = Self.scene(of: ask.command)
+        let project =
+            scene.map { (JobOptions.whole($0, in: ask.directory) as NSString).deletingLastPathComponent }
+            ?? ask.directory
+        guard let home = settings.home(project: project) else { return nil }
+        var place = UsualPlace(
+            settings: settings, home: home, name: ask.name ?? Self.name(for: ask.command), found: [])
+        if settings.folderName == .version {
+            func unknown(_ why: String) -> Problem {
+                Problem(
+                    .notPossibleNow,
+                    "\(why), so the number of the next version isn't known. Name an output folder, or try again later"
+                )
+            }
+            let name = (home as NSString).lastPathComponent
+            let found = await DriveWork.shared.run(
+                in: URL(filePath: home, directoryHint: .isDirectory), patience: .seconds(3), wait: .init()
+            ) { () -> [String]? in
+                do { return try FileManager.default.contentsOfDirectory(atPath: home) } catch CocoaError
+                    .fileReadNoSuchFile
+                {
+                    let parts = home.split(separator: "/")
+                    // The job makes the folder, and not the drive.
+                    return parts.first == "Volumes" && parts.count > 1
+                        && !FileManager.default.fileExists(atPath: "/Volumes/\(parts[1])") ? nil : []
+                }
+            }
+            switch found {
+            case nil: throw unknown("The drive with \(name) doesn't answer")
+            case .success(nil): throw unknown("The drive with \(name) isn't connected")
+            case .success(let names?): place.found = Set(names)
+            case .failure: throw unknown("\(name) can't be read")
+            }
+        }
+        return place
     }
 
     private func check(waitsFor: [JobID]?) throws {
@@ -638,9 +694,14 @@ public actor Desk {
     }
 
     /// The scene or script in the command says more than the name of the program.
+    /// The first Blender file in a command. After "--" come the words for a script, and a file there is something else.
+    private static func scene(of command: [String]) -> String? {
+        command.dropFirst().prefix { $0 != "--" }.first { $0.lowercased().hasSuffix(".blend") }
+    }
+
     static func name(for command: [String]) -> String {
         func last(_ path: String) -> String { path.split(separator: "/").last.map(String.init) ?? path }
-        if let scene = command.dropFirst().first(where: { $0.lowercased().hasSuffix(".blend") }) {
+        if let scene = scene(of: command) {
             return String(last(scene).dropLast(6))
         }
         let scripts = [".py", ".sh", ".js", ".rb", ".pl", ".command"]

@@ -128,6 +128,7 @@ struct ShowCommand: AsyncParsableCommand {
             let left = details.bytesLeft.flatMap { $0 > 0 ? ", about \(Words.disk($0)) to come" : nil }
             field("Size", details.bytes.map { Words.disk($0) + (left ?? "") })
             field("GPU energy", details.gpuWattHours.map { "about \(Reading.energy($0)), estimated" })
+            field("Then", details.afterwards.map(CommandLineText.quoted))
             field(
                 "Copies",
                 details.copies.map {

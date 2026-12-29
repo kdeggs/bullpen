@@ -136,6 +136,8 @@ public actor Engine {
     private var powerReadAt: Date?
     /// How many changes the frames of a job had when flagged ones were looked for last.
     private var sentBackAt: [JobID: Int] = [:]
+    /// How often it was asked whether the checks of a job are through.
+    private var askedIfOver: [JobID: Int] = [:]
     private var trashing: Set<JobID> = []
     private var looks: Looks?
     /// The frames that somebody looks at now. Its versions tell this service from the one before.
@@ -1006,6 +1008,13 @@ public actor Engine {
 
     public func add(_ request: JobRecord.Request, placement: Placement = .automatic) async throws -> JobRecord
     {
+        try await add(request, placement: placement, usual: nil)
+    }
+    /// - Parameter usual: Where its folder comes from. It is chosen here, because only one job is added at a time.
+    func add(_ request: JobRecord.Request, placement: Placement, usual: UsualPlace?) async throws -> JobRecord
+    {
+        var request = request
+        if let usual { request.folder = try usual.folder(beside: store.everyJob(), now: clock()) }
         let job = try store.add(request, placement: placement, at: clock())
         try store.change(job.id) { $0.findings.isPlacedByOwner = request.sender.isPerson }
         try useThePast(for: job)
@@ -1239,7 +1248,10 @@ public actor Engine {
 
     /// Sends frames back once that the checks found something wrong with, if the owner wanted that when the job ended.
     public func sendBackFlagged() async {
-        guard settings.rerendersFlagged, let ended = try? store.history(limit: 20) else { return }
+        guard settings.rerendersFlagged, var ended = try? store.history(limit: 20) else { return }
+        // Their commands wait for this.
+        ended += ((try? store.jobsWithCommandDue()) ?? []).filter { due in !ended.contains { $0.id == due.id }
+        }
         // Not the wrong size. A finished frame has the size of its scene, so then somebody has changed the scene.
         let wrong: Set<FrameFlag.Kind> = [.transparent, .oneColor, .jump, .gpuReset]
         for job in ended
@@ -1259,11 +1271,31 @@ public actor Engine {
                     \.frame)
             ).subtracting(job.findings.sentBack ?? FrameSet())
             guard !flagged.isEmpty else { continue }
+            var isStillWanted = false
             _ = try? store.change(job.id) {
+                // The command for the end may work with the frames by now.
+                guard $0.state == .finished, $0.findings.sendsBack == true else { return }
+                isStillWanted = true
                 $0.findings.sentBack = flagged.union($0.findings.sentBack ?? FrameSet())
             }
-            try? await rerender(job.id, flagged)
+            if isStillWanted { try? await rerender(job.id, flagged) }
         }
+    }
+
+    /// Whether a job is over for good: its program is gone, every frame is copied that should be, and no frame goes back
+    /// because of what the checks find.
+    ///
+    /// Asked every two seconds, but not while the Mac sleeps. Checks that can't go on, such as on a drive that is away,
+    /// hold it up for an hour of that at most. Copies hold it up until they are there, because the command may delete
+    /// the frames.
+    func isOver(_ job: JobRecord) -> Bool {
+        guard active[job.id] == nil, leftOver[job.id] == nil else { return false }
+        guard (try? store.copiesLeft(of: job.id)) == 0 else { return false }
+        guard settings.rerendersFlagged, job.state == .finished, job.findings.sendsBack == true,
+            !job.request.isTurn, !job.isWhole, sentBackAt[job.id] != store.frameChanges(of: job.id)
+        else { return true }
+        askedIfOver[job.id, default: 0] += 1
+        return askedIfOver[job.id]! > 1800
     }
 
     /// New versions that a cancelled job didn't get into their place, such as on a full drive, aren't coming any more.
@@ -1819,6 +1851,7 @@ public actor Engine {
         }
         details.framesAgain = job.framesAgain
         details.gpuWattHours = energy(of: job)
+        details.afterwards = job.request.afterwards
         details.testFrames = job.request.testFrames
         if job.state == .needsApproval, let tests = job.request.testFrames {
             // More than anybody looks at one by one.
@@ -2135,6 +2168,7 @@ public actor Engine {
         try past(like: job)?(&job)
         defer { progress[id] = nil }
         var answer = PreviewAsk.Answer(name: request.name, freeDiskBytes: freeSpace(request.folder))
+        answer.folder = request.folder
         if let size = sizeLeft(job, .init(done: 0)) {
             (answer.sizeBytes, answer.bytesPerFrame) = (size.left, size.each)
         }

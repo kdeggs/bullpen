@@ -259,7 +259,11 @@ public final class Queue {
                 macReadAt = .now
             }
             if screen == .new, isDue { presets = try await service.ask(PresetsAsk()).presets }
-            if screen == .settings, isDue || settings.isEmpty { keep(try await service.ask(SettingsAsk())) }
+            if screen == .settings || screen == .new, isDue || settings.isEmpty {
+                keep(try await service.ask(SettingsAsk()))
+                let hasPlace = settings["frames-go-to"].map { $0.value != "scene" } ?? false
+                if draft.hasUsualPlace != hasPlace { draft.hasUsualPlace = hasPlace }
+            }
             if screen == .mac, issuesReadAt.map({ ContinuousClock.now - $0 > .seconds(20) }) ?? true {
                 issues = try await service.ask(IssuesAsk())
                 lookAtSpace()
@@ -396,7 +400,9 @@ public final class Queue {
         problem = nil
         do {
             let job = try await service.ask(try draft.ask(Self.person, path: NewRender.searchPath()))
-            draft = NewRender()
+            var fresh = NewRender()
+            fresh.hasUsualPlace = draft.hasUsualPlace
+            draft = fresh
             await look()
             open(job.job)
         } catch { problem = NewRenderScreen.words(error) }

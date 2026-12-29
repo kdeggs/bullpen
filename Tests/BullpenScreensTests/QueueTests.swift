@@ -260,7 +260,10 @@ struct QueueTests {
         service.state.withLock { $0.refusal = nil }
         await queue.add()
         #expect(service.state.withLock { $0.changes } == ["add ./render.sh 'shot 7'"])
-        #expect(queue.screen == .live && queue.current == JobID(77) && queue.draft == NewRender())
+        // What the settings say stays.
+        var fresh = NewRender()
+        fresh.hasUsualPlace = true
+        #expect(queue.screen == .live && queue.current == JobID(77) && queue.draft == fresh)
     }
 
     @Test(

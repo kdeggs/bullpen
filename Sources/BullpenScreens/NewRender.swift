@@ -54,6 +54,10 @@ struct NewRender: Equatable {
     var folder = ""
     /// A second folder for finished frames.
     var copyTo = ""
+    /// A command for the end of the job, as one line.
+    var then = ""
+    /// Whether the owner has chosen a place for jobs that name no folder.
+    var hasUsualPlace = false
     var priority = Priority.automatic
     /// With Manual.
     var place = Placement.byHand(.next)
@@ -131,7 +135,9 @@ struct NewRender: Equatable {
         options.copyTo = copyTo.allSatisfy(\.isWhitespace) ? nil : Self.whole(copyTo, in: directory)
         if hasFrameCommand {
             guard options.frames != nil else { throw Incomplete(sentence: "Say which frames to render") }
-            guard options.to != nil else { throw Incomplete(sentence: "Choose an output folder") }
+            guard options.to != nil || hasUsualPlace else {
+                throw Incomplete(sentence: "Choose an output folder")
+            }
         }
         return options
     }
@@ -152,6 +158,7 @@ struct NewRender: Equatable {
             case .background: Placement.background.description
             case .manual: place.description
             }
+        options.then = then.allSatisfy(\.isWhitespace) ? nil : then
         guard hasFrames else { return options }
         options.frames = try set(frames, "Frames")
         options.testFrames = try set(testFrames, "Test frames first")
@@ -178,6 +185,7 @@ struct NewRender: Equatable {
         (restInBackground, allowsPauses) = (options.restInBackground == true, options.noPauses != true)
         if let to = options.to { folder = to }
         if let to = options.copyTo { copyTo = to }
+        then = options.then ?? ""
         switch options.priority.flatMap({ Placement($0) }) {
         case .first?: priority = .first
         case .background?: priority = .background
@@ -187,7 +195,7 @@ struct NewRender: Equatable {
         (further, given) = (options, options)
         (further.command, further.to, further.frames, further.testFrames) = (nil, nil, nil, nil)
         (further.firstFrames, further.every, further.restInBackground) = (nil, nil, nil)
-        (further.priority, further.noPauses, further.copyTo) = (nil, nil, nil)
+        (further.priority, further.noPauses, further.copyTo, further.then) = (nil, nil, nil, nil)
     }
 
     /// Fills in the whole form from a job file, which starts everything from its own folder.

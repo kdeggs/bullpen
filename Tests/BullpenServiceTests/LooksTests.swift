@@ -186,6 +186,67 @@ final class LooksTests {
         #expect(try store.job(job)?.findings.again == nil)
     }
 
+    @Test(
+        "The command for the end waits until the checks send nothing back, and then has the frames to itself")
+    func commandAfterChecks() async throws {
+        let (job, engine) = (try job(), try engine())
+        let home = BullpenHome(environment: ["BULLPEN_HOME": root.appending(path: "home").path])
+        let afterwards = Afterwards(
+            store: store, workshop: try Workshop(home: home, store: store, environment: [:]), engine: engine)
+        let mark = root.appending(path: "ran.txt")
+        func runs() -> Int { (try? String(contentsOf: mark, encoding: .utf8).count) ?? 0 }
+        func end() throws {
+            try store.change(job) {
+                ($0.state, $0.endedAt, $0.findings.sendsBack) = (.finished, self.time.withLock { $0 }, true)
+                $0.findings.again = nil
+            }
+        }
+        try await engine.set("rerender-flagged", to: "on")
+        for frame in 1...5 { try finish(frame, of: job, gray: frame == 3 ? 0 : 0.4) }
+        try store.change(job) {
+            $0.request.frames = FrameSet(1...5)
+            $0.request.afterwards = ["/bin/sh", "-c", "printf x >> '\(mark.path)'"]
+        }
+        try end()
+        await afterwards.runDue()
+        await afterwards.wait()
+        #expect(runs() == 0, "nobody has looked at the frames yet")
+        let looks = looks()
+        while await looks.lookAtDue() {}
+        await engine.sendBackFlagged()
+        #expect(try store.job(job)?.state.hasEnded == false)
+        await afterwards.runDue()
+        await afterwards.wait()
+        #expect(runs() == 0)
+        try finish(3, of: job, gray: 0)
+        try end()
+        while await looks.lookAtDue() {}
+        await engine.sendBackFlagged()
+        await afterwards.runDue()
+        await afterwards.wait()
+        #expect(runs() == 1)
+        // Something new to find doesn't take the frames away from the command.
+        try finish(4, of: job, gray: 0)
+        while await looks.lookAtDue() {}
+        await engine.sendBackFlagged()
+        #expect(try store.job(job)?.state == .finished)
+        // Checks that can't go on don't hold it up forever.
+        try store.change(job) { $0.state = .waiting }
+        try end()
+        try finish(5, of: job, gray: 0.4)
+        await afterwards.runDue()
+        await afterwards.wait()
+        #expect(runs() == 1)
+        #expect(await !engine.isOver(try #require(try store.job(job))))
+        let ended = try #require(try store.job(job))
+        var asked = 0
+        while await !engine.isOver(ended), asked < 2000 { asked += 1 }
+        #expect(1700...1800 ~= asked)
+        // Copies are another matter, because the command may delete the frames.
+        try store.change(job) { $0.request.copyTo = "/copies" }
+        #expect(await !engine.isOver(ended))
+    }
+
     @Test("Older jobs wait until somebody asks, and a folder that is away is tried again")
     func rests() async throws {
         let old = try job(startedAt: time.withLock { $0 }.addingTimeInterval(-30 * 86400))

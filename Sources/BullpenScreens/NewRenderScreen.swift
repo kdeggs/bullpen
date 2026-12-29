@@ -27,6 +27,7 @@ struct NewRenderScreen: View {
                     source
                     if draft.hasFrames { output }
                     priority
+                    ending
                 }
                 .padding(.horizontal, 18).padding(.vertical, 14)
             }
@@ -134,17 +135,33 @@ struct NewRenderScreen: View {
         Section(title: "Output") {
             FileField(
                 title: "Output folder", text: $queue.draft.folder,
-                hint: draft.source == .blender ? "The one set in the scene" : "",
+                hint: draft.hasUsualPlace
+                    ? "The usual place" : draft.source == .blender ? "The one set in the scene" : "",
                 kind: .folder("Choose an output folder"))
             FileField(
                 title: "Copy finished frames to", text: $queue.draft.copyTo, hint: "Off",
                 kind: .folder("Choose a folder, for example on another drive"))
+            if draft.folder.allSatisfy(\.isWhitespace), let folder = preview?.folder {
+                fact("Frames go to", (folder as NSString).abbreviatingWithTildeInPath)
+            }
             if let free = preview?.freeDiskBytes { fact("Free disk space", Words.disk(free)) }
             if let size = preview?.sizeBytes, let each = preview?.bytesPerFrame {
                 fact(
                     "Estimated size", "\(Words.disk(size)), based on \(Words.disk(each)) per frame last time",
                     isWarning: preview?.freeDiskBytes.map { $0 < size } ?? false)
             }
+        }
+    }
+
+    private var ending: some View {
+        Section(title: "When the job ends") {
+            Field(
+                title: "Run this command", text: $queue.draft.then,
+                hint: "None, or such as ./done.sh {state} {folder}")
+            Text(
+                "Runs once after a job that has started ends. {state} is finished, failed or cancelled. {folder}, {name}, {job} and {reason} are filled in too."
+            )
+            .font(.small).foregroundStyle(palette.quiet).fixedSize(horizontal: false, vertical: true)
         }
     }
 

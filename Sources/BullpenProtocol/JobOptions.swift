@@ -18,6 +18,8 @@ public struct JobOptions: Codable, Hashable, Sendable {
     public var restInBackground: Bool?
     /// A second folder for finished frames.
     public var copyTo: String?
+    /// A command for the end of the job, as one line.
+    public var then: String?
     public var priority: String?
     public var estimate: String?
     public var memory: String?
@@ -35,6 +37,7 @@ public struct JobOptions: Codable, Hashable, Sendable {
         case firstFrames = "first-frames"
         case every
         case copyTo = "copy-to"
+        case then
         case restInBackground = "rest-in-background"
         case priority, estimate, memory, cpu, gpu
         case noPauses = "no-pauses"
@@ -56,6 +59,7 @@ public struct JobOptions: Codable, Hashable, Sendable {
         both.every = every ?? others.every
         both.restInBackground = restInBackground ?? others.restInBackground
         both.copyTo = copyTo ?? others.copyTo
+        both.then = then ?? others.then
         both.priority = priority ?? others.priority
         both.estimate = estimate ?? others.estimate
         both.memory = memory ?? others.memory
@@ -79,6 +83,7 @@ public struct JobOptions: Codable, Hashable, Sendable {
         add("rest-in-background", restInBackground)
         add("to", to)
         add("copy-to", copyTo)
+        add("then", then)
         add("priority", priority)
         add("estimate", estimate)
         add("memory", memory)
@@ -138,6 +143,12 @@ public struct JobOptions: Codable, Hashable, Sendable {
         ask.name = name
         ask.folder = to.map { Self.whole($0, in: directory) }
         ask.copyTo = copyTo.map { Self.whole($0, in: directory) }
+        // An empty one takes back what a file or a preset says.
+        if let then, !then.allSatisfy(\.isWhitespace) {
+            do throws(CommandLineText.Problem) { ask.afterwards = try CommandLineText.words(then) } catch {
+                throw Problem(.badRequest, "--then: \(error.sentence)")
+            }
+        }
         ask.frames = try set(frames, "--frames")
         ask.testFrames = try set(testFrames, "--test-frames")
         ask.firstFrames = try set(firstFrames, "--first-frames")
@@ -179,6 +190,14 @@ public struct JobOptions: Codable, Hashable, Sendable {
         }
     }
 
+    /// A command whose program is a file beside something, such as `./done.sh`, with the whole path of it.
+    public static func whole(command: String, in directory: String) -> String {
+        guard var words = try? CommandLineText.words(command), let program = words.first,
+            program.hasPrefix("./") || program.hasPrefix("../")
+        else { return command }
+        words[0] = whole(program, in: directory)
+        return CommandLineText.quoted(words)
+    }
     public static func whole(_ path: String, in directory: String) -> String {
         let path = (path as NSString).expandingTildeInPath
         let whole = path.hasPrefix("/") ? path : directory + "/" + path

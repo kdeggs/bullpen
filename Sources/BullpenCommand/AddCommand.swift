@@ -15,6 +15,12 @@ struct RenderOptions: ParsableArguments {
             "A second folder, for example on another drive. Every finished frame is copied there and checked."
     )
     var copyTo: String?
+    @Option(
+        name: .long,
+        help:
+            "Run this once after a job that has started ends, such as './done.sh {state} {folder}'. {state} is finished, failed or cancelled. It isn't run by a shell, and what it leaves in the background ends with it."
+    )
+    var then: String?
     @Option(name: .long, help: "The frames to render, such as 1-240, 1,60,120 or 1-100x10.") var frames:
         String?
     @Option(name: .long, help: "Render these first, then wait for approval.") var testFrames: String?
@@ -46,7 +52,7 @@ struct RenderOptions: ParsableArguments {
         (options.to, options.frames, options.testFrames, options.firstFrames) = (
             folder, frames, testFrames, firstFrames
         )
-        options.copyTo = copyTo
+        (options.copyTo, options.then) = (copyTo, then)
         (options.every, options.restInBackground) = (every, restInBackground ? true : nil)
         (options.estimate, options.memory, options.priority, options.note) = (
             estimate, memory, priority, note
@@ -130,6 +136,9 @@ struct NewJob: ParsableArguments {
             let beside = (path as NSString).deletingLastPathComponent
             options.to = options.to.map { JobOptions.whole($0, in: beside) }
             options.copyTo = options.copyTo.map { JobOptions.whole($0, in: beside) }
+            if !command.isEmpty {
+                options.then = options.then.map { JobOptions.whole(command: $0, in: beside) }
+            }
             if command.isEmpty, let line = options.command {
                 do throws(CommandLineText.Problem) { command = try CommandLineText.words(line) } catch {
                     throw Problem(.badRequest, "\(path.tilde): \(error.sentence)")

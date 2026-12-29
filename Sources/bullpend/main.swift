@@ -94,6 +94,13 @@ do {
             if !isMore { try? await Task.sleep(for: .seconds(3)) }
         }
     }
+    let afterwards = Afterwards(store: store, workshop: workshop, engine: engine)
+    Task(priority: .utility) {
+        while true {
+            if !(isOnTrial && versions.isOnTrial) { await afterwards.runDue() }
+            try? await Task.sleep(for: .seconds(2))
+        }
+    }
     let looks = Looks(store: store)
     await engine.setHelpers(copies: copies, looks: looks)
     Task(priority: .utility) {

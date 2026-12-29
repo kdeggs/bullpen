@@ -20,6 +20,8 @@ public struct PreviewAsk: Ask {
         public var reason: String?
         /// When it should be done. Missing if nobody can say it.
         public var finish: ChangeRequest.Effect.Finish?
+        /// Where its frames go. Missing if only the scene knows.
+        public var folder: String?
         /// On the drive of its output folder.
         public var freeDiskBytes: Int64?
         /// What its frames should take, going by a past render of the same scene. An estimate.

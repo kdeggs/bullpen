@@ -669,6 +669,74 @@ final class EndToEndTests: Sendable {
         #expect(try await bullpen("requests").output.contains("again?"))
     }
 
+    @Test(
+        "When a job ends, its command runs once and knows what became of the job, also when it is cancelled")
+    func afterwards() async throws {
+        try "#!/bin/sh\necho \"$1|$2|$BULLPEN_STATE|$BULLPEN_JOB|$(basename $BULLPEN_FOLDER)\" >> ended.txt\n"
+            .write(
+                to: folder.appending(path: "done.sh"), atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o755], ofItemAtPath: folder.appending(path: "done.sh").path)
+        let add = [
+            "add", "--cpu", "--memory", "1MB", "--frames", "1-2", "--to", "out", "--name", "two words",
+        ]
+        let script = ["--then", "./done.sh {name} {state}", "--", "./render.sh", "{frame}", "{into}"]
+        #expect(try await bullpen(all: add + script).code == 0)
+        #expect(try await bullpen("wait", "1", "--timeout", "30s").code == 0)
+        func ended() -> [String] {
+            let text = try? String(contentsOf: folder.appending(path: "ended.txt"), encoding: .utf8)
+            return text?.split(separator: "\n").map(String.init) ?? []
+        }
+        try await until("it ran") { ended().count == 1 }
+        #expect(ended() == ["two words|finished|finished|1|out"])
+        #expect(try await bullpen("show", "1").output.contains("./done.sh"))
+        try await until("the log says so") {
+            try await bullpen("log", "1").output.contains("done.sh is done")
+        }
+        // Rendered again, it ends again. One that never began has nothing to finish.
+        #expect(try await bullpen("rerender", "1", "2").code == 0)
+        #expect(try await bullpen("wait", "1", "--timeout", "30s").code == 0)
+        #expect(try await bullpen(all: add + ["--priority", "hold"] + script).code == 0)
+        #expect(try await bullpen("cancel", "2").code == 0)
+        try await until("it ran again") { ended().count == 2 }
+        try await Task.sleep(for: .seconds(3))
+        #expect(ended().count == 2)
+        let missing = try await bullpen(
+            "add", "--cpu", "--memory", "1MB", "--then", "./none.sh", "--", "/bin/echo", "x")
+        #expect(missing.code == 0)
+        try await until("it says why") {
+            try await bullpen("log", "3").output.contains("The command for the end of the job didn't run")
+        }
+    }
+
+    private func until(_ what: String, _ condition: () async throws -> Bool) async throws {
+        for _ in 0..<200 {
+            if try await condition() { return }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        Issue.record("\(what): it never happened")
+    }
+
+    @Test("Frames go to the usual place if a job names no folder, each version in a folder of its own")
+    func usualPlace() async throws {
+        let script = ["--", "./render.sh", "{frame}", "{into}"]
+        let add = ["add", "--cpu", "--memory", "1MB", "--frames", "1", "--name", "shot"]
+        #expect(try await bullpen(all: add + script).aside.contains("needs an output folder"))
+        #expect(try await bullpen("settings", "frames-go-to", "project").code == 0)
+        #expect(try await bullpen("settings", "folder-names", "name-version").code == 0)
+        for number in 1...2 {
+            let report = try await bullpen(all: add + ["--json"] + script).json(JobReport.self)
+            #expect(report.folder?.hasSuffix("/Renders/shot_v00\(number)") == true, "\(report.folder ?? "")")
+        }
+        #expect(try await bullpen("wait", "2", "--timeout", "30s").code == 0)
+        #expect(
+            FileManager.default.fileExists(atPath: folder.appending(path: "Renders/shot_v002/1.png").path))
+        // What a job says itself counts more.
+        let own = try await bullpen(all: add + ["--to", "mine", "--json"] + script).json(JobReport.self)
+        #expect(own.folder?.hasSuffix("/mine") == true)
+        #expect(try await bullpen("settings", "frames-go-to", "somewhere").code == 2)
+    }
+
     @Test("A preset is saved once and used by name")
     func presets() async throws {
         #expect(try await bullpen("presets").output.hasPrefix("No presets yet."))

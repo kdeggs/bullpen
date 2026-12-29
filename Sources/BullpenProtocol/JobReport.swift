@@ -207,6 +207,8 @@ extension JobReport {
         /// What the others should take. An estimate.
         public var bytesLeft: Int64?
         public var copies: Copies?
+        /// The command for the end of the job.
+        public var afterwards: [String]?
         public var timing: Timing?
         /// Finished frames that took more than one try.
         public var framesRerendered: FrameSet?

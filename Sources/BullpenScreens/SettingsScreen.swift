@@ -36,6 +36,7 @@ struct SettingsScreen: View {
                     VStack(spacing: 12) {
                         together
                         activity
+                        output
                     }
                     VStack(spacing: 12) {
                         order
@@ -92,6 +93,25 @@ struct SettingsScreen: View {
                     ("no-limits", "No limits"), ("one-job", "One job at a time"),
                     ("pause", "Pause between frames"),
                 ])
+        }
+    }
+
+    private var output: some View {
+        SettingsBox(title: "Output") {
+            choice(
+                "frames-go-to", "Frames go to", "For a job that names no folder",
+                [
+                    ("scene", "As the scene says"), ("project", "Renders, next to the project"),
+                    ("", "One folder"),
+                ])
+            if queue.settings["frames-go-to"].map({ $0.value != "scene" }) == true {
+                choice(
+                    "folder-names", "Name of the folder", nil,
+                    [
+                        ("name", "Name of the job"), ("name-date", "Name and date"),
+                        ("name-version", "Name and version"),
+                    ])
+            }
         }
     }
 
@@ -195,6 +215,14 @@ struct SettingsScreen: View {
         }
     }
 
+    private static func chooseFolder() -> String? {
+        let panel = NSOpenPanel()
+        (panel.canChooseDirectories, panel.canChooseFiles, panel.canCreateDirectories) = (true, false, true)
+        panel.message = "Choose the folder that holds the frames of every job"
+        guard panel.runModal() == .OK, let path = panel.url?.path(percentEncoded: false) else { return nil }
+        return path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
+    }
+
     @ViewBuilder
     private func choice(_ name: String, _ title: String, _ detail: String?, _ options: [(String, String)])
         -> some View
@@ -204,8 +232,9 @@ struct SettingsScreen: View {
                 Choice(
                     title: title, shown: options.first { $0.0 == setting.value }?.1 ?? setting.text,
                     options: options
-                ) {
-                    change(name, $0)
+                ) { chosen in
+                    // An empty one stands for a folder that somebody chooses now.
+                    if let value = chosen.isEmpty ? Self.chooseFolder() : chosen { change(name, value) }
                 }
             }
         }

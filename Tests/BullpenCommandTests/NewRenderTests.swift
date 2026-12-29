@@ -126,7 +126,13 @@ struct NewRenderTests {
             $0.command.contains("CYCLES") && $0.folder == place + "/out" && $0.copyTo == place + "/second"
                 && $0.testFrames?.count == 1 && $0.allowPauses == false && $0.frameCommand == nil
         }
-        for wrong in [#"{"priority": "backgruond"}"#, #"{"every": 1}"#, #"{"rest-in-background": true}"#] {
+        try check(#"{"command": "./all.sh", "then": "./done.sh 'all of {name}' {state}"}"#) {
+            $0.afterwards == ["./done.sh", "all of {name}", "{state}"]
+        }
+        for wrong in [
+            #"{"then": "./done.sh 'open"}"#, #"{"priority": "backgruond"}"#, #"{"every": 1}"#,
+            #"{"rest-in-background": true}"#,
+        ] {
             var form = NewRender()
             #expect(throws: NewRender.Incomplete.self) {
                 try form.open(JobOptions(file: Data(wrong.utf8)), in: place)

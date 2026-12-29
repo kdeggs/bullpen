@@ -104,6 +104,35 @@ struct DeskTests {
         try await close()
     }
 
+    @Test("Jobs added at the same moment get folders of their own, and a command that names one keeps it")
+    func usualFolders() async throws {
+        let client = try client()
+        let place = home.folder.appending(path: "Renders").path
+        try await engine.set("frames-go-to", to: place)
+        try await engine.set("folder-names", to: "name-version")
+        let folders = try await withThrowingTaskGroup(of: String?.self) { group in
+            for _ in 0..<12 {
+                let (client, ask) = (try self.client(), add("shot"))
+                group.addTask { try await client.ask(ask).folder }
+            }
+            return try await group.reduce(into: [String]()) { $0 += [$1].compactMap(\.self) }
+        }
+        #expect(Set(folders).count == 12 && folders.max() == "\(place)/shot_v012")
+        let named = try await client.ask(
+            add("shot") { $0.command = ["blender", "-b", "/a/shot.blend", "-o", "/final/####", "-f", "1"] })
+        #expect(named.folder == nil, "Blender says where that is once the scene is open")
+        let script = try await client.ask(
+            add("shot") {
+                $0.command = ["blender", "-b", "-P", "/a/make.py", "-a", "--", "/library/tree.blend"]
+            })
+        #expect(script.name == "make.py")
+        // Counting from 1 again would be wrong while nobody knows what is there.
+        try await engine.set("frames-go-to", to: "/Volumes/\(UUID().uuidString)/Renders")
+        let problem = await #expect(throws: Problem.self) { try await client.ask(add("shot")) }
+        #expect(problem?.message.contains("isn't connected, so the number of the next version") == true)
+        try await close()
+    }
+
     @Test("A person can change every job, and an agent only its own")
     func ownership() async throws {
         let client = try client()
