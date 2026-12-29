@@ -63,6 +63,23 @@ final class Pictures: Sendable {
         }
     }
 
+    /// The picture as it is in the file, pixel for pixel. One 4K frame takes 66 MB, so only the last one is kept.
+    func full(_ path: String, _ at: Date) async -> CGImage? {
+        if let known = last.withLock({ $0 }), known.path == path, known.at == at { return known.image }
+        let image: CGImage? = await withCheckedContinuation { continuation in
+            Thread.detachNewThread { continuation.resume(returning: Self.open(path)) }
+        }
+        if let image { last.withLock { $0 = (path, at, image) } }
+        return image
+    }
+    private let last = Mutex<(path: String, at: Date, image: CGImage)?>(nil)
+
+    static func open(_ path: String) -> CGImage? {
+        let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+        return CGImageSourceCreateWithURL(URL(filePath: path) as CFURL, nil)
+            .flatMap { CGImageSourceCreateImageAtIndex($0, 0, options) }
+    }
+
     static func decode(_ key: Key) -> Picture? {
         let url = URL(filePath: key.path)
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),

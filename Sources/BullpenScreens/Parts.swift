@@ -61,6 +61,7 @@ struct Digits: View {
 struct Seam: View {
     /// From 0 to 1. `nil` for a seam that is only an ornament.
     let part: Double?
+    var hasBall = true
     @Environment(\.palette) private var palette
 
     var body: some View {
@@ -99,7 +100,7 @@ struct Seam: View {
         }
         .frame(height: 26)
         .overlay(alignment: .topLeading) {
-            if let part {
+            if let part, hasBall {
                 GeometryReader { place in
                     Ball(ground: palette.stage)
                         .position(x: min(1, max(0, part)) * place.size.width, y: 12)

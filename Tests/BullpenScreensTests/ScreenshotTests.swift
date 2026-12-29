@@ -1,4 +1,5 @@
 import AppKit
+import BullpenCore
 import BullpenProtocol
 import BullpenSetup
 import SwiftUI
@@ -73,6 +74,11 @@ struct ScreenshotTests {
         try await draw(
             "log-\(look)", LogSheet(job: try #require(queue.rendering.first), queue: queue).modifier(Looks()),
             isDark: isDark, size: CGSize(width: 720, height: 560))
+        queue.pick(JobID(12))
+        queue.screen = .frames
+        await queue.look()
+        queue.frames.pick(91)
+        try await draw("frames-\(look)", queue, isDark: isDark)
         queue.screen = .new
         (queue.draft.scene, queue.draft.frames) = ("~/Movies/shot07.blend", "1-240")
         (queue.draft.testFrames, queue.draft.folder) = ("1, 120, 240", "~/Movies/shot07/frames")

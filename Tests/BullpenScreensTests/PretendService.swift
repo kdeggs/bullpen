@@ -20,11 +20,12 @@ final class PretendService: Answering {
         var settings: [SettingsAsk.Setting] = [
             ("gpu-jobs", "1"), ("memory-free", "8GB"), ("disk-free", "50GB"), ("in-use", "one-job"),
             ("hours", "22:00-07:00"), ("battery", "20%"), ("retries", "3"), ("reset-wait", "2m"),
-            ("order", "automatic"), ("quick-job", "5m"), ("quick-share", "10m"),
+            ("order", "automatic"), ("quick-job", "5m"), ("quick-share", "10m"), ("rerender-flagged", "off"),
         ].map { .init(name: $0, title: $0, value: $1, text: $1) }
         /// Numbers of further lines in every log.
         var frameLines: [Int] = []
         var presets: [Preset] = []
+        var frames: [FramesAsk.Frame] = []
         var unreachable: Client.Unreachable?
         /// What the next change is answered with, instead of being done.
         var refusal: Problem?
@@ -82,6 +83,20 @@ final class PretendService: Answering {
                     ]
                 }
                 answer = found
+            case let ask as FramesAsk:
+                let version = "\(state.frames.hashValue)"
+                answer = FramesAsk.Answer(
+                    version: version, frames: ask.since == version ? nil : state.frames, framesLeft: 0)
+            case let ask as MarkAsk:
+                for place in state.frames.indices
+                where ask.frames?.contains(state.frames[place].frame) == true {
+                    state.frames[place].isMarked = ask.isMarked == true ? true : nil
+                }
+                state.changes.append("mark \(ask.frames ?? FrameSet())")
+                answer = MarkAsk.Answer(job: ask.job!, name: "", marked: FrameSet())
+            case let ask as RerenderAsk:
+                state.changes.append("rerender \(ask.frames ?? FrameSet())")
+                answer = try job(ask.job!)
             case let ask as PresetsAsk:
                 if let refusal = state.refusal { throw refusal }
                 if let name = ask.preset {
@@ -164,6 +179,21 @@ func busyQueue(frames folder: URL? = nil, now: Date = Date()) throws -> PretendS
         return left
     }
     var state = PretendService.State()
+    state.frames = try (1...96).map { frame in
+        var one = FramesAsk.Frame(
+            frame: frame,
+            file: frame > 82 ? try picture("frame\(frame)", 0.5 + Double(frame - 82) / 60) : nil,
+            seconds: 66 + Double(frame * 7 % 11), at: now.addingTimeInterval(Double(frame - 96) * 70),
+            bytes: 31_300_000, brightness: 0.58, change: 0.02)
+        switch frame {
+        case 71: one.isMarked = true
+        case 88: (one.seconds, one.flags) = (207, [.init(.slow, "3:27, adjacent frames 1:11")])
+        case 91: (one.isMarked, one.flags) = (true, [.init(.jump)])
+        case 93: one.tries = 2
+        default: break
+        }
+        return one
+    }
     let opening = try pretendJob(12, "Opening shot", .rendering) {
         ($0.framesDone, $0.framesTotal, $0.timeLeft) = (96, 240, left(9900, 10800))
         ($0.program, $0.engine, $0.width, $0.height) = ("Blender 5.2.3", "CYCLES", 3840, 2160)

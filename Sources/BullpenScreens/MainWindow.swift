@@ -19,6 +19,7 @@ public struct MainWindow: View {
                 case .looking: Color.clear.background { Stripes() }
                 case .connected where queue.screen == .live:
                     LiveScreen(queue: queue, headings: Headings(isPlain: hasPlainHeadings))
+                case .connected where queue.screen == .frames: FramesScreen(queue: queue)
                 case .connected where queue.screen == .mac: MacScreen(queue: queue)
                 case .connected where queue.screen == .settings: SettingsScreen(queue: queue)
                 case .connected: NewRenderScreen(queue: queue)
@@ -57,6 +58,7 @@ private struct Header: View {
             .accessibilityHidden(true)
             HStack(spacing: 2) {
                 tab("Live", .live)
+                tab("Frames", .frames)
                 tab("Mac", .mac)
                 tab("Settings", .settings)
             }
@@ -192,7 +194,8 @@ public struct QueueCommands: Commands {
     public var body: some Commands {
         CommandGroup(before: .toolbar) {
             Button("Live") { queue.screen = .live }.keyboardShortcut("1")
-            Button("Mac") { queue.screen = .mac }.keyboardShortcut("2")
+            Button("Frames") { queue.screen = .frames }.keyboardShortcut("2")
+            Button("Mac") { queue.screen = .mac }.keyboardShortcut("3")
             Button("Settings") { queue.screen = .settings }.keyboardShortcut(",")
             Button("New Render") { queue.screen = .new }.keyboardShortcut("n")
             Divider()

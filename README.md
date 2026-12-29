@@ -55,6 +55,8 @@ To take it off again, run `bullpen uninstall`. It removes the service, the comma
 - **Frames are safe.** Each one is read back in full before it counts, and nothing is overwritten unless you ask. After a crash or a restart, a render goes on where it left off.
 - **Failed frames are tried again,** then set aside so the rest can finish.
 - **Your other renders are left alone.** Bullpen sees renders that were started without it, and holds its own jobs until there is room.
+- **Checked frames.** Every finished frame is read back and looked at: damaged, empty, wrong size, a sudden jump, unusually slow. `bullpen check <folder>` does the same for frames that anything else rendered.
+- **Render only what needs it.** Mark frames and render just those again. No other frame changes.
 - **Test frames first.** A job can render a few frames and wait for your approval.
 - **A Mac app** with the queue, the newest frame, frame times and the time left, what uses this Mac and what could run now, settings, and a form for new renders that shows where they would stand and the same job as a command. A menu bar item and notifications tell you when something needs you.
 - **You decide how the Mac is shared:** what happens while you use it, hours for long renders, and when to stop on battery.
@@ -65,7 +67,7 @@ Going between frames, resuming and retrying need an image sequence and a way to 
 bullpen add --frames 1-240 --to frames -- ./render.sh --frame {frame} --out {into}
 ```
 
-Planned for the first release: checking and comparing frames, re-rendering marked ones, and exporting video.
+Planned for the first release: comparing frames, playing them, and exporting video.
 
 ## Use one command or all of them
 
