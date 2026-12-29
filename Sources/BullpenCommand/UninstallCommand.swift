@@ -19,16 +19,23 @@ struct UninstallCommand: AsyncParsableCommand {
     func run() async throws {
         let home = Service.home
         let agent = ServiceAgent(home: home)
-        let installed = agent.program
         let programs = Set(
-            [ServiceCommand.besideThis(), installed].compactMap(\.self).compactMap(InstalledPrograms.init))
-        let isInstalled = agent.isInstalled || agent.isLoaded
-        guard isInstalled || !programs.isEmpty || FileManager.default.fileExists(atPath: home.path)
-        else { return Out.line("Bullpen isn't installed.") }
-        guard let claim = agent.claim() else { throw Self.failure("Bullpen is being uninstalled already") }
-        defer { withExtendedLifetime(claim) {} }
+            [ServiceCommand.besideThis(), agent.origin].compactMap(\.self).compactMap(InstalledPrograms.init)
+        )
         guard
-            let service = [ServiceCommand.besideThis(), installed].compactMap(\.self).first(
+            agent.isInstalled || agent.isLoaded || !programs.isEmpty
+                || FileManager.default.fileExists(atPath: home.path)
+        else { return Out.line("Bullpen isn't installed.") }
+        guard let claim = agent.claim() else {
+            throw Self.failure("Bullpen is being installed or uninstalled already")
+        }
+        defer { withExtendedLifetime(claim) {} }
+        // The jobs that count are the ones from before a version that doesn't work.
+        try await agent.settle(under: claim)
+        let (versions, origin) = (Versions(home: home), agent.origin)
+        let isInstalled = agent.isInstalled || agent.isLoaded
+        guard
+            let service = [versions.executable, ServiceCommand.besideThis(), origin].compactMap(\.self).first(
                 where: FileManager.default.isExecutableFile)
         else {
             throw Self.failure(
@@ -50,7 +57,7 @@ struct UninstallCommand: AsyncParsableCommand {
             sender: sender.sender, givesUpJobs: cancelJobs, expectsQueue: isInstalled, onlyLooks: true)
         let found = try Self.remove(ask, with: service)
         if let problem = found.problem { throw problem }
-        guard isInstalled || found.hasQueue || home.isUsual else {
+        guard isInstalled || found.hasQueue || home.isUsual || versions.isThere else {
             return Out.line("Bullpen isn't installed for \(home.path.tilde).")
         }
         try agent.checkAccess()
@@ -64,8 +71,14 @@ struct UninstallCommand: AsyncParsableCommand {
             if let problem = report.problem { throw problem }
         } catch {
             // The queue goes last. Unless it is gone, the service can go on with it.
-            if let installed, !(agent.isInstalled && agent.isLoaded), !Self.isGone(ask, with: service) {
-                try await agent.install(program: installed)
+            if isInstalled, !(agent.isInstalled && agent.isLoaded), !Self.isGone(ask, with: service) {
+                let others = [ServiceCommand.besideThis(), origin].compactMap(\.self)
+                if versions.hasProgram {
+                    try await agent.putBack(from: origin)
+                } else if let other = others.first(where: FileManager.default.isExecutableFile) {
+                    // Its own copy is gone already.
+                    try await agent.install(program: other, under: claim)
+                }
             }
             throw error
         }

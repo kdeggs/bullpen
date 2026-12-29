@@ -316,7 +316,8 @@ A crash at any point leaves either a finished frame or none. After a restart, Bu
 | Frames being rendered, and replaced frames | A hidden `.bullpen` folder in the output folder |
 | Job settings kept with a project | `bullpen.json`, only if someone makes one |
 | Feedback drafts | `~/Library/Application Support/Bullpen/feedback` |
-| The previous version, and a copy of the queue | With the queue, until the new version has started |
+| The service, and the version before while a new one is tried | With the queue |
+| A copy of the queue | With the queue, while a new version is tried |
 
 **Uninstalling** removes all of it: the service, the app, the command, the queue with its history and logs, the settings and the drafts. It refuses while jobs haven't ended, unless the owner says that they may be cancelled. Rendered frames stay, and so do replaced frames and ones that never got into place, with a note where they are. Files that aren't from Bullpen are never touched.
 

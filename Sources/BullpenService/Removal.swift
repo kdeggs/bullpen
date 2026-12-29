@@ -2,6 +2,7 @@ import BullpenCore
 import BullpenFrames
 import BullpenMac
 import BullpenProtocol
+import BullpenSetup
 import Foundation
 
 /// Takes away what the service keeps on this Mac. The service must have ended.
@@ -34,8 +35,8 @@ public enum Removal {
         if ask.onlyLooks || report.problem != nil { return report }
 
         guard report.hasQueue || report.isQueueUnreadable else {
-            // Without a queue, only the usual folder is surely Bullpen's own.
-            if home.isUsual { try deleteFiles(home) }
+            // Without a queue or a service, only the usual folder is surely Bullpen's own.
+            if home.isUsual || Versions(home: home).isThere { try deleteFiles(home) }
             report.hasOtherFiles = exists(home.folder)
             return report
         }
@@ -134,12 +135,20 @@ public enum Removal {
         let folder = home.folder
         // Nothing can be deleted in a folder that nobody may look into.
         _ = try isThere(folder.appending(path: "bullpen.sqlite"))
-        for name in ["bullpend.sock", "service.log", "lock"] { try delete(folder.appending(path: name)) }
+        for name in ["bullpend.sock", "service.log", "service.plist", "lock"] {
+            try delete(folder.appending(path: name))
+        }
         try clear(home.logs) { $0.wholeMatch(of: /job-\d+\.log/) != nil }
-        try clear(folder.appending(path: "programs")) { $0 == "blender-driver.py" }
+        try clear(folder.appending(path: "programs")) { $0.hasPrefix("blender-driver.py") }
         try clear(home.feedback) { $0.wholeMatch(of: /\d+\.json/) != nil }
+        // The service may run from here, so that it can come back if anything before this fails.
+        for name in Versions.folders {
+            try clear(home.versions.appending(path: name)) { Versions.files.contains($0) }
+        }
+        try clear(home.versions) { _ in false }
         // Last, so that a removal that was interrupted can be asked for again.
-        for name in ["bullpen.sqlite-shm", "bullpen.sqlite-wal", "bullpen.sqlite"] {
+        for name in Versions.queueFiles.reversed() {
+            try delete(folder.appending(path: name + ".new"))
             try delete(folder.appending(path: name))
         }
         try clear(folder) { _ in false }

@@ -277,13 +277,15 @@ final class EndToEndTests: Sendable {
         let bullpen = products.appending(path: "bullpen").path
         let step =
             "'\(bullpen)' turn --gpu -- /bin/sh -c 'echo start $0 >> steps; sleep 4; echo end $0 >> steps'"
-        let script = "\(step) & sleep 1; '\(bullpen)' turn --gpu -- /bin/sh -c 'echo next >> steps' & wait"
+        // The second one asks once the first one runs, however busy this Mac is.
+        let order = "until [ -s steps ]; do sleep 0.1; done"
+        let script = "\(step) & \(order); '\(bullpen)' turn --gpu -- /bin/sh -c 'echo next >> steps' & wait"
         #expect(
             try await self.bullpen("add", "--cpu", "--memory", "1GB", "--", "/bin/sh", "-c", script).code == 0
         )
         let steps = folder.appending(path: "steps")
         func text() -> String { (try? String(contentsOf: steps, encoding: .utf8)) ?? "" }
-        for _ in 0..<100 where text().isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        for _ in 0..<600 where text().isEmpty { try await Task.sleep(for: .milliseconds(50)) }
         try await Task.sleep(for: .milliseconds(1500))
         let next = Process()
         defer { if next.isRunning { next.terminate() } }

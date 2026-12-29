@@ -33,6 +33,7 @@ extension WaitReason {
         case .mac(.battery(let percent)): "Waiting for power. The battery is at \(percent)%"
         case .mac(.someoneIsUsingIt): "Waiting until the Mac is idle"
         case .mac(.recoveringFromGPUReset): "Waiting after a GPU reset"
+        case .mac(.updating): "Waiting while Bullpen updates"
         case .mac(.queuePaused): "The queue is paused"
         case .setHours: "Waiting for its set hours"
         case .jobs(let ids):

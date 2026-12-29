@@ -1,6 +1,7 @@
 import BullpenMac
 import BullpenProtocol
 import BullpenService
+import BullpenSetup
 import Darwin
 import Foundation
 
@@ -36,7 +37,10 @@ if getrlimit(RLIMIT_NOFILE, &files) == 0 {
 }
 
 let home = BullpenHome()
+let versions = Versions(home: home)
 do {
+    let isOnTrial = try versions.settle(
+        running: Bundle.main.executableURL?.resolvingSymlinksInPath().path(percentEncoded: false))
     let store = try Store(folder: home.folder)
     let workshop = try Workshop(
         home: home, store: store, environment: ProcessInfo.processInfo.environment)
@@ -46,6 +50,21 @@ do {
         .appending(path: "macmon").path(percentEncoded: false)
     let station = MacStation(
         macmon: macmon.flatMap { FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil })
+    // Whoever installed this version may still go back to the one before. Until it is sure that this one stays, nothing
+    // starts, so that no frame gets lost with a queue that is put back.
+    if isOnTrial {
+        await engine.setOnTrial(true)
+        Task {
+            // An install takes a minute at most. If this version still runs after that, it works, and the install was
+            // interrupted.
+            let end = ContinuousClock.now + .seconds(90)
+            while versions.isOnTrial {
+                try? await Task.sleep(for: .milliseconds(500))
+                if ContinuousClock.now > end { try? versions.confirm() }
+            }
+            await engine.setOnTrial(false)
+        }
+    }
     say("Bullpen \(Bullpen.version) is ready")
 
     // Renders that go on by themselves are found again by the next service.

@@ -10,7 +10,7 @@ private let program = ProcessInfo.processInfo.environment["BULLPEN_TRY_INSTALL"]
 
 /// Installs a second, separate Bullpen with launchd, and takes it off again. It has to be asked for, because it adds a
 /// background service to this Mac for a minute: `BULLPEN_TRY_INSTALL=<path of bullpend> make test`.
-@Suite("Installing for real", .enabled(if: program != nil), .timeLimit(.minutes(3)))
+@Suite("Installing for real", .serialized, .enabled(if: program != nil), .timeLimit(.minutes(3)))
 struct RealInstallTests {
     private let home = BullpenHome(environment: [
         "BULLPEN_HOME": "/tmp/bullpen-\(UInt32.random(in: 0 ... .max))"
@@ -35,7 +35,7 @@ struct RealInstallTests {
     func killed() async throws {
         let agent = ServiceAgent(home: home)
         defer {
-            // Only after a failure is anything left.
+            leave(agent)
             for name in (try? FileManager.default.contentsOfDirectory(atPath: home.logs.path)) ?? [] {
                 chflags(home.logs.appending(path: name).path, 0)
             }
@@ -94,10 +94,174 @@ struct RealInstallTests {
             bullpen("uninstall", "--cancel-jobs"), bullpen("uninstall", "--cancel-jobs"),
         ].map { $0.wait() }
         #expect(both.contains(0))
-        #expect(!turn.isRunning)
+        try await waitUntil("the turn is over") { !turn.isRunning }
         #expect(!agent.isInstalled && !agent.isLoaded)
         #expect(throws: Client.Unreachable.notRunning) { try Client(path: home.socket) }
         #expect(!FileManager.default.fileExists(atPath: home.path))
+    }
+
+    @Test(
+        "A version that crashes, never answers or changes the queue is undone, with the queue as it was",
+        arguments: [
+            "exit 1", "exec /bin/sleep 600",
+            "/usr/bin/sqlite3 \"$BULLPEN_HOME/bullpen.sqlite\" 'PRAGMA user_version = 99; DELETE FROM job'; exec /bin/sleep 600",
+        ])
+    func brokenVersion(_ script: String) async throws {
+        let agent = ServiceAgent(home: home)
+        let other = URL(filePath: "/tmp/\(home.folder.lastPathComponent)-new")
+        defer {
+            leave(agent)
+            for folder in [home.folder, other] { try? FileManager.default.removeItem(at: folder) }
+        }
+        let good = try #require(program)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let broken = other.appending(path: "bullpend")
+        try Data("#!/bin/sh\n\(script)\n".utf8).write(to: broken)
+        chmod(broken.path, 0o755)
+        func endWhileItTries() async throws {
+            let install = try bullpen("service", "install", "--program", broken.path)
+            try await waitUntil("it is on trial") { Versions(home: home).isOnTrial }
+            #expect(try bullpen("service", "install", "--program", good).wait() != 0, "one install at a time")
+            kill(install.processIdentifier, SIGKILL)
+            _ = install.wait()
+        }
+
+        // The very first install doesn't work, and nobody finishes it.
+        try await endWhileItTries()
+        #expect(try bullpen("uninstall").wait() == 0)
+        #expect(!agent.isInstalled && !agent.isLoaded && !FileManager.default.fileExists(atPath: home.path))
+
+        try await agent.install(program: good)
+        var add = AddAsk(command: ["/bin/echo"], directory: "/", environment: [:], sender: me)
+        add.placement = .byHand(.hold)
+        let job = try await ask(add).job
+        let failure = await #expect(throws: ServiceAgent.Failure.self) {
+            try await agent.install(program: broken.path, patience: .seconds(3))
+        }
+        #expect(failure?.description.hasPrefix("The new version didn't start, so the version before") == true)
+        #expect(try await ask(ShowAsk(job: job)).state == .held)
+        #expect(!Versions(home: home).isOnTrial)
+
+        // An uninstall that fails must not take the service away.
+        try FileManager.default.createDirectory(at: home.feedback, withIntermediateDirectories: true)
+        let stuck = home.feedback.appending(path: "1.json").path
+        FileManager.default.createFile(atPath: stuck, contents: nil)
+        #expect(chflags(stuck, UInt32(UF_IMMUTABLE)) == 0)
+        _ = try await ask(ControlAsk(job: job, action: .cancel, sender: me))
+        #expect(try bullpen("uninstall").wait() == 3)
+        #expect(chflags(stuck, 0) == 0)
+        #expect(try await ask(ShowAsk(job: job)).name == "echo")
+        add.placement = .byHand(.hold)
+        let kept = try await ask(add).job
+
+        // Somebody ends the install while the broken one is tried. The next one finds the queue as it was.
+        try await endWhileItTries()
+        // The jobs that haven't ended are the ones from before it, whatever it did to the queue.
+        #expect(try bullpen("uninstall").wait() != 0)
+        #expect(try await ask(ShowAsk(job: kept)).state == .held)
+
+        // The same, but it ends before launchd hears of the new version. The one before starts at the next login.
+        try await agent.remove()
+        try Versions(home: home).stage(broken.path)
+        try Versions(home: home).saveQueue()
+        try Data("damaged".utf8).write(to: home.folder.appending(path: "bullpen.sqlite"))
+        try await agent.start(.seconds(20))
+        #expect(try await ask(ShowAsk(job: kept)).state == .held)
+        #expect(!Versions(home: home).isOnTrial)
+        await #expect(throws: ServiceAgent.Failure.self) {
+            try await agent.install(program: broken.path, patience: .seconds(3))
+        }
+        #expect(
+            try await ask(ShowAsk(job: kept)).state == .held, "the one to go back to is still the good one")
+
+        // Somebody took the service off before. Then none is left when nothing works.
+        try await agent.remove()
+        try await endWhileItTries()
+        await #expect(throws: ServiceAgent.Failure.self) {
+            try await agent.install(program: broken.path, patience: .seconds(3))
+        }
+        #expect(!agent.isInstalled && !agent.isLoaded)
+
+        // From there, a good one can be installed again.
+        try await agent.install(program: good)
+        #expect(agent.origin == good)
+        #expect(try await ask(ShowAsk(job: kept)).state == .held)
+        _ = try await ask(ControlAsk(job: kept, action: .cancel, sender: me))
+        #expect(try bullpen("uninstall").wait() == 0)
+        #expect(
+            try FileManager.default.contentsOfDirectory(atPath: agent.file.deletingLastPathComponent().path)
+                .allSatisfy { !$0.hasPrefix(agent.label) })
+        #expect(!FileManager.default.fileExists(atPath: home.path))
+    }
+
+    @Test("While a version is on trial it starts nothing, and it stays once it is confirmed")
+    func trial() async throws {
+        let agent = ServiceAgent(home: home)
+        defer {
+            leave(agent)
+            try? FileManager.default.removeItem(at: home.folder)
+        }
+        try await agent.install(program: try #require(program))
+        for (name, value) in [("memory-free", "1MB"), ("in-use", "no-limits"), ("disk-free", "1MB")] {
+            _ = try await ask(SettingsAsk(name: name, value: value))
+        }
+        // As after an install that was interrupted.
+        try await agent.remove()
+        #expect(throws: Client.Unreachable.notRunning) { try Client(path: home.socket) }
+        try Versions(home: home).stage(try #require(program))
+        try Versions(home: home).saveQueue()
+        try Versions(home: home).swap()
+        try await agent.start(.seconds(20))
+        #expect(try await ask(AboutAsk()).isOnTrial == true)
+        var add = AddAsk(command: ["/usr/bin/true"], directory: "/", environment: [:], sender: me)
+        (add.workload, add.memoryBytes) = (.cpu, 1 << 20)
+        let job = try await ask(add).job
+        _ = try await ask(UpdateAsk(isCalledOff: true))
+        try await Task.sleep(for: .seconds(4))
+        #expect(try await ask(ShowAsk(job: job)).reason == "Waiting while Bullpen updates")
+        // It works, so what was added to its queue stays, also if somebody takes it off now.
+        try await agent.remove()
+        #expect(!Versions(home: home).isOnTrial)
+        try await agent.install(program: try #require(program))
+        try await waitUntil("the queue goes on") { try await ask(ShowAsk(job: job)).state == .finished }
+        #expect(try bullpen("uninstall").wait() == 0)
+        #expect(!FileManager.default.fileExists(atPath: home.path))
+    }
+
+    @Test("An update waits for a command in one piece, and a job that waits goes on afterwards")
+    func updateWhileBusy() async throws {
+        let agent = ServiceAgent(home: home)
+        defer {
+            leave(agent)
+            try? FileManager.default.removeItem(at: home.folder)
+        }
+        try await agent.install(program: try #require(program))
+        for (name, value) in [("memory-free", "1MB"), ("in-use", "no-limits"), ("disk-free", "1MB")] {
+            _ = try await ask(SettingsAsk(name: name, value: value))
+        }
+        var add = AddAsk(command: ["/bin/sleep", "8"], directory: "/", environment: [:], sender: me)
+        (add.workload, add.memoryBytes) = (.cpu, 1 << 20)
+        let whole = try await ask(add).job
+        try await waitUntil("it runs") { try await ask(ShowAsk(job: whole)).state == .rendering }
+        let before = try await ask(AboutAsk()).process
+        #expect(try bullpen("service", "install", "--program", try #require(program)).wait() == 0)
+        #expect(try await ask(AboutAsk()).process != before)
+        #expect(try await ask(ShowAsk(job: whole)).state == .finished)
+        add.command = ["/usr/bin/true"]
+        let next = try await ask(add).job
+        try await waitUntil("the queue goes on") { try await ask(ShowAsk(job: next)).state == .finished }
+        #expect(try bullpen("uninstall").wait() == 0)
+    }
+
+    /// After a failure the service is still there.
+    private func leave(_ agent: ServiceAgent) {
+        guard agent.isInstalled || agent.isLoaded else { return }
+        let end = Process()
+        end.executableURL = URL(filePath: "/bin/launchctl")
+        end.arguments = ["bootout", "gui/\(getuid())/\(agent.label)"]
+        try? end.run()
+        _ = end.wait()
+        try? FileManager.default.removeItem(at: agent.file)
     }
 
     /// The command that comes with this service.
@@ -116,7 +280,8 @@ struct RealInstallTests {
 
 extension Process {
     fileprivate func wait() -> Int32 {
-        waitUntilExit()
+        // `waitUntilExit` never returns once the test has moved on to another thread.
+        while isRunning { usleep(50_000) }
         return terminationStatus
     }
 }

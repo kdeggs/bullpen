@@ -112,8 +112,17 @@ struct ServiceCommand: AsyncParsableCommand {
     struct Install: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
             abstract: "Install the service, or update it to this version.",
-            discussion: "It runs in your own account, starts when you log in, and needs no administrator.")
+            discussion: """
+                It runs in your own account, starts when you log in, and needs no administrator.
+
+                An update waits until renders have finished their frame and commands in one piece have ended. If the new
+                version doesn't start, the version before comes back with the same queue.
+                """)
         @Option(name: .long, help: "Where bullpend is, if it isn't beside this command.") var program: String?
+        @Flag(
+            name: .long,
+            help: "Don't wait. A frame in progress may be lost, and so may a command in one piece.")
+        var now = false
 
         func run() async throws {
             guard
@@ -123,8 +132,45 @@ struct ServiceCommand: AsyncParsableCommand {
                 throw ServiceAgent.Failure(
                     description: "bullpend isn't beside this command. Say where it is with --program")
             }
-            try await ServiceAgent(home: Service.home).install(program: program)
+            let agent = ServiceAgent(home: Service.home)
+            let claim = try agent.claimToInstall()
+            if !now, agent.isLoaded { try await waitForRoom() }
+            // It takes seconds, and stopping halfway would leave the queue without a service.
+            for number in [SIGINT, SIGTERM, SIGHUP] { signal(number, SIG_IGN) }
+            try await agent.install(program: program, under: claim)
             Out.line(Style.usual().good("The Bullpen service is running."))
+        }
+    }
+
+    /// Returns when nothing is cut off any more. If this command ends before, the queue goes on by itself.
+    static func waitForRoom() async throws {
+        let style = Style.usual(for: STDERR_FILENO)
+        var last: [String] = []
+        while true {
+            let answer = await UninstallCommand.within(.seconds(30)) { () -> [JobReport]? in
+                do { return try await Service.ask(UpdateAsk()).waitsFor } catch Client.Unreachable.notRunning
+                {
+                    // It crashed, and what it started goes on without it.
+                    return []
+                } catch { return nil }
+            }
+            guard let left = answer ?? nil else {
+                throw ServiceAgent.Failure(
+                    description:
+                        "The service doesn't say what is running, so nothing was installed. To install it anyway, "
+                        + "which may cut off a frame:  bullpen service install --now")
+            }
+            guard !left.isEmpty else { return }
+            let words = left.map { job in
+                job.framesTotal == nil ? "\(job.name) to end" : "\(job.name) to finish its frame"
+            }
+            if words != last {
+                Out.aside(
+                    "Waiting for \(words.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))). "
+                        + style.dim("Ctrl-C calls the update off."))
+                last = words
+            }
+            try await Task.sleep(for: .seconds(1))
         }
     }
 
@@ -132,7 +178,10 @@ struct ServiceCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
             abstract: "Restart the service. Renders finish their frame and go on.")
         func run() async throws {
-            try await ServiceAgent(home: Service.home).restart()
+            let agent = ServiceAgent(home: Service.home)
+            let claim = try agent.claimToInstall()
+            defer { withExtendedLifetime(claim) {} }
+            try await agent.restart()
             Out.line(Style.usual().good("The Bullpen service is running."))
         }
     }
@@ -145,6 +194,8 @@ struct ServiceCommand: AsyncParsableCommand {
             guard agent.isInstalled || agent.isLoaded else {
                 return Out.line("The Bullpen service isn't installed.")
             }
+            let claim = try agent.claimToInstall()
+            defer { withExtendedLifetime(claim) {} }
             try await agent.remove()
             Out.line(
                 "The Bullpen service is gone. The queue and its history are still in \(Service.home.path.tilde)"

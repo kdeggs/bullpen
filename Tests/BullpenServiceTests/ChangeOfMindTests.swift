@@ -978,7 +978,33 @@ struct ChangeOfMindTests {
         for service in [engine, next] { try await service.cancel(host.id) }
     }
 
-    @Test("The first in line keeps its waiting time over a restart")
+    @Test("A break ends when somebody pauses the render during it, and counts until then")
+    func pausedDuringABreak() async throws {
+        defer { remove() }
+        let time = Shared(Date(timeIntervalSince1970: 1_800_000_000))
+        let long = PretendJob("long", frames: 9, isHeld: true, counter: counter)
+        let one = quick("one")
+        let clock: @Sendable () -> Date = { time.withLock { $0 } }
+        let engine = try Engine(store: store, mac: mac, clock: clock) { job in
+            job.request.name == "long" ? long : one
+        }
+        let host = try await engine.add(try request("long"))
+        await long.frameBegins()
+        let guest = try await engine.add(try request("one") { $0.expectedSeconds = 60 })
+        await long.finishFrame()
+        await one.frameBegins()
+        time.withLock { $0 += 120 }
+        try await engine.pause(host.id)
+        let findings = try #require(try store.job(host.id)?.findings)
+        #expect(findings.breakSince == nil)
+        #expect(findings.quickBreaks?.map { $0.upperBound.timeIntervalSince($0.lowerBound) } == [120])
+        await one.finishFrame()
+        for id in [host.id, guest.id] where try store.job(id)?.state.hasEnded == false {
+            try await engine.cancel(id)
+        }
+    }
+
+    @Test("The first in line keeps its waiting time over a restart and an update")
     func frontIsKept() async throws {
         defer { remove() }
         let time = Shared(Date(timeIntervalSince1970: 1_800_000_000))
@@ -994,6 +1020,10 @@ struct ChangeOfMindTests {
         let running = try await engine.add(try request("running") { $0.workload = .cpu })
         let big = try await engine.add(
             try request("big") { ($0.workload, $0.memoryBytes) = (.cpu, 60 << 30) })
+        #expect(try store.job(big.id)?.findings.frontSince == start)
+        time.withLock { $0 += 60 }
+        _ = await engine.prepareUpdate()
+        await engine.endUpdate()
         #expect(try store.job(big.id)?.findings.frontSince == start)
         time.withLock { $0 += 20 * 60 }
         let next = try make()

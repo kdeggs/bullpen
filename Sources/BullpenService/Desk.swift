@@ -146,7 +146,23 @@ public actor Desk {
         }
         switch envelope.ask {
         case AboutAsk.name:
-            return try await reply(AboutAsk.self) { _ in .init(version: Bullpen.version, process: getpid()) }
+            return try await reply(AboutAsk.self) { _ in
+                .init(
+                    version: Bullpen.version, process: getpid(),
+                    isOnTrial: await engine.isOnTrial ? true : nil)
+            }
+        case UpdateAsk.name:
+            return try await reply(UpdateAsk.self) { ask in
+                if ask.isCalledOff == true {
+                    await engine.endUpdate()
+                    return .init(waitsFor: [])
+                }
+                var reports: [JobReport] = []
+                for job in await engine.prepareUpdate() {
+                    reports.append(try await engine.report(job, log: workshop.log))
+                }
+                return .init(waitsFor: reports)
+            }
         case StatusAsk.name: return try await reply(StatusAsk.self) { _ in try await status() }
         case ShowAsk.name:
             return try await reply(ShowAsk.self) { try await report($0.job, isDetailed: true) }

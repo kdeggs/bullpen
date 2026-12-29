@@ -77,6 +77,10 @@ public actor Engine {
     private(set) var isKeptAwake = false
     /// What keeps every job from rendering, as of the last look at the Mac.
     private var hold: MacHold?
+    /// Until then nothing starts, because somebody replaces the service.
+    private var updatesUntil: Date?
+    /// Whether this version may still be undone, with the queue as it was before.
+    private(set) var isOnTrial = false
     private var outsideSince: Date?
     private var lastReading: MacReading?
     /// Goes up with every decision, and with whatever leads to one.
@@ -233,7 +237,10 @@ public actor Engine {
         // The owner can shorten the wait. Making it longer is for the next reset.
         let until = min(resumesAt, lastReset.addingTimeInterval(settings.resetWait))
         let waitsForGPU = until > now
-        hold = waitsForGPU ? .recoveringFromGPUReset(until: until) : settings.hold(reading)
+        if let end = updatesUntil, end <= now { updatesUntil = nil }
+        hold =
+            isOnTrial || updatesUntil != nil
+            ? .updating : waitsForGPU ? .recoveringFromGPUReset(until: until) : settings.hold(reading)
         lastReading = reading
         decisions += 1
         outside = reading.outsideGPUJobs
@@ -256,7 +263,8 @@ public actor Engine {
             for (id, reason) in reasons where reason == .outsideRender { reasons[id] = .turn(after: own) }
         }
         line = decision.line
-        noteFront(decision.front, now)
+        // An update isn't a turn for anybody, so the first in line keeps the time it has waited.
+        if hold != .updating { noteFront(decision.front, now) }
         for id in active.keys where active[id]!.mustRender { active[id]!.breakFor = decision.breaks[id] }
         for id in decision.close.keys {
             active[id]?.mustClose = true
@@ -269,7 +277,7 @@ public actor Engine {
         // Also through the wait after a GPU reset. A Mac that fell asleep then would stop the queue for the night.
         isKeptAwake =
             active.values.contains { $0.mustRender } || leftOver.values.contains { !$0.isStandingStill }
-            || (waitsForGPU && !queued.isEmpty)
+            || ((waitsForGPU || hold == .updating) && !queued.isEmpty)
         awake.set(isKeptAwake)
     }
 
@@ -797,14 +805,15 @@ public actor Engine {
             quickTime(of: long, clock()) >= limits.quickShare,
             (try? store.job(id))?.request.allowPauses == true
         {
+            // From here on it isn't quick, and the render it held up comes first, even if this one is older.
+            _ = try? store.change(id) { $0.findings.overranAt = clock() }
             return true
         }
         if job.breakFor != nil || (job.isTrial && job.framesStarted > 0) { return true }
-            // From here on it isn't quick, and the render it held up comes first, even if this one is older.
-            _ = try? store.change(id) { $0.findings.overranAt = clock() }
         // The scheduler lets it go on once there is room again.
         if let free = freeSpace(job.folder), free < limits.lowestDiskSpace { return true }
-        if hold != nil { return true }
+        // An update doesn't touch the script of a turn, so there is nothing to wait for.
+        if let hold, hold != .updating || (try? store.job(id))?.request.isTurn != true { return true }
         if isOneAtATime,
             let first = active.filter({ $0.value.mustRender && !$0.value.mustLeave }).min(by: {
                 ($0.value.began, $0.key) < ($1.value.began, $1.key)
@@ -1028,14 +1037,14 @@ public actor Engine {
             throw Refusal(description: "\(job.request.name) can't pause, because \(why). It can be cancelled")
         }
         try store.change(id) { if !$0.state.hasEnded { $0.state = .paused } }
-        active[id]?.mustLeave = true
-        wake(id)
-        await decide()
         // The break for another job is over. From now on it stands still because somebody wants that.
         if let since = active[id]?.pausedSince {
             charge(id, since: since, clock())
             active[id]?.pausedSince = nil
         }
+        active[id]?.mustLeave = true
+        wake(id)
+        await decide()
     }
 
     /// Puts a job that was paused, held, failed or cancelled back in line. Finished frames stay finished.
@@ -1125,6 +1134,29 @@ public actor Engine {
         try changed.set(name, to: text)
         try store.set(name, to: try Settings.key(name).typed(changed))
         settings = changed
+        await decide()
+    }
+
+    /// Makes room for another service, for as long as somebody keeps asking. Returns what still has to end.
+    public func prepareUpdate(for time: TimeInterval = 15) async -> [JobRecord] {
+        updatesUntil = clock().addingTimeInterval(time)
+        await decide()
+        // One that has ended counts until that is written down.
+        return Set(active.filter { $0.value.mustRender || $0.value.isLeaving }.keys).union(ended.keys)
+            .sorted()
+            .compactMap { try? store.job($0) }.filter { !$0.request.isTurn }
+    }
+
+    /// Nothing starts while a new version is on trial, because the queue may still go back to how it was.
+    public func setOnTrial(_ isOnTrial: Bool) async {
+        self.isOnTrial = isOnTrial
+        await decide()
+    }
+
+    /// The update is over, or somebody called it off.
+    public func endUpdate() async {
+        guard updatesUntil != nil else { return }
+        updatesUntil = nil
         await decide()
     }
 

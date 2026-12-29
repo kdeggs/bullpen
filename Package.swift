@@ -23,6 +23,7 @@ let package = Package(
             name: "BullpenService",
             dependencies: [
                 "BullpenCore", "BullpenFrames", "BullpenMac", "BullpenPrograms", "BullpenProtocol",
+                "BullpenSetup",
             ],
             // The driver lives with the other render programs. The service carries it in itself.
             resources: [.embedInCode("Resources/driver.py")]),
@@ -37,7 +38,8 @@ let package = Package(
             resources: [.embedInCode("Resources/SKILL.md")]),
         .executableTarget(name: "bullpen", dependencies: ["BullpenCommand"]),
         .executableTarget(
-            name: "bullpend", dependencies: ["BullpenService", "BullpenProtocol", "BullpenMac"]),
+            name: "bullpend",
+            dependencies: ["BullpenService", "BullpenProtocol", "BullpenMac", "BullpenSetup"]),
         .testTarget(name: "BullpenCoreTests", dependencies: ["BullpenCore"]),
         .testTarget(name: "BullpenProtocolTests", dependencies: ["BullpenProtocol"]),
         .testTarget(name: "BullpenProgramsTests", dependencies: ["BullpenPrograms"]),
