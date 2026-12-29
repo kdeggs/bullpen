@@ -34,40 +34,49 @@ macmon=$(ls vendor/macmon-*/macmon 2>/dev/null | tail -1)
 apps=${APPLICATIONS:-$HOME/Applications}
 case "$apps" in /*) ;; *) apps=$PWD/$apps ;; esac
 app=$apps/Bullpen.app
+built_app=.build/app/Build/Products/Release/Bullpen.app
 own=$prefix/libexec/bullpen
 is_ours() { [ "$(defaults read "$1/Contents/Info" CFBundleIdentifier 2>/dev/null)" = dev.bullpen.app ]; }
 if [ -e "$app" ] && ! is_ours "$app"; then
     echo "Another app is at $app, so the Bullpen app wasn't installed" >&2
     exit 1
 fi
-before=$(sed -n 1p "$own/app" 2>/dev/null || true)
-folder=$(sed -n 2p "$own/app" 2>/dev/null || true)
-if [ -n "$before" ] && [ "$before" != "$app" ]; then
-    # There is one app, so the one in the other folder goes. Only an empty folder that was made for it goes with it.
-    if is_ours "$before"; then rm -rf "$before"; fi
-    [ "$folder" != "new folder" ] || rmdir "$(dirname "$before")" 2>/dev/null || true
-    folder=
+line() { sed -n "$1p" "$own/app" 2>/dev/null || true; }
+keep() { printf '%s\n%s\n%s\n%s\n' "$app" "$folder" "$earlier" "$earlier_folder" > "$own/app.record" && mv -f "$own/app.record" "$own/app"; }
+if [ "$(line 1)" = "$app" ]; then
+    folder=$(line 2) earlier=$(line 3) earlier_folder=$(line 4)
+else
+    folder= earlier=$(line 1) earlier_folder=$(line 2)
 fi
 [ -d "$apps" ] || folder="new folder"
-# First where it will be, so that uninstalling finds it whatever happens in between. Everything unfinished stays in
-# Bullpen's own folder.
-printf '%s\n%s\n' "$app" "$folder" > "$own/app.record" && mv -f "$own/app.record" "$own/app"
+# First what will be where, so that uninstalling finds all of it whatever happens in between.
+keep
 mkdir -p "$apps"
-rm -rf "$own/Bullpen.app.new" "$own/Bullpen.app.old"
-cp -R dist/Bullpen.app "$own/Bullpen.app.new"
-codesign --force --options runtime --sign "${identity:--}" --timestamp=none "$own/Bullpen.app.new" 2>"$own/app.sign" || {
+# Beside its place, so that the last step is a rename and never a copy. Uninstalling knows these names.
+new=$apps/.dev.bullpen.app.new old=$apps/.dev.bullpen.app.old
+rm -rf "$new" "$old"
+cp -R "$built_app" "$new"
+codesign --force --options runtime --sign "${identity:--}" --timestamp=none "$new" 2>"$own/app.sign" || {
     echo "macOS couldn't sign the app:" >&2
     cat "$own/app.sign" >&2
-    rm -rf "$own/Bullpen.app.new" "$own/app.sign"
+    rm -rf "$new" "$own/app.sign"
     exit 1
 }
 rm -f "$own/app.sign"
-[ ! -e "$app" ] || mv "$app" "$own/Bullpen.app.old"
-mv "$own/Bullpen.app.new" "$app"
-rm -rf "$own/Bullpen.app.old"
+[ ! -e "$app" ] || mv "$app" "$old"
+mv "$new" "$app"
+rm -rf "$old"
+if [ -n "$earlier" ]; then
+    # There is one app. Of its folder, only an empty one that was made for it goes too.
+    if is_ours "$earlier"; then rm -rf "$earlier"; fi
+    rm -rf "$(dirname "$earlier")/.dev.bullpen.app.new" "$(dirname "$earlier")/.dev.bullpen.app.old"
+    [ "$earlier_folder" != "new folder" ] || rmdir "$(dirname "$earlier")" 2>/dev/null || true
+    earlier= earlier_folder=
+    keep
+fi
 
 echo "Installed bullpen in $prefix/bin, and the Mac app in $apps"
-if pgrep -qf "^$app/Contents/MacOS/Bullpen"; then
+if ps -axo comm= | grep -qxF "$app/Contents/MacOS/Bullpen"; then
     echo "The app is open in its old version. Quit it and open it again."
 fi
 case ":$PATH:" in

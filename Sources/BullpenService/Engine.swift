@@ -88,8 +88,6 @@ public actor Engine {
     private var plan: (decision: Int, task: Task<FinishPlan, Never>)?
     private var isHot = false
     private var hotSince: Date?
-    private var heat = Trouble()
-    private var shortage = Trouble()
     private var progress: [JobID: Progress] = [:]
     /// Resets up to here have been dealt with.
     private var lastReset: Date
@@ -508,37 +506,31 @@ public actor Engine {
         }
     }
 
-    /// Something that comes and goes counts as one until it has been away for a while.
-    private struct Trouble {
-        private var last: Date?
-        private var told: Set<JobID> = []
-        /// The jobs that render in it and haven't heard of it yet.
-        mutating func reaches(_ jobs: [JobID], _ isThere: Bool, _ now: Date) -> [JobID] {
-            guard isThere else { return [] }
-            if let last, now.timeIntervalSince(last) > Engine.sameTrouble { told = [] }
-            last = now
-            return jobs.filter { told.insert($0).inserted }
-        }
-    }
-    private static let sameTrouble: Double = 10 * 60
-
-    /// Writes down that the Mac got hot or ran out of memory, once for each job that rendered then.
+    /// Writes down that the Mac got hot or ran out of memory, once for each job that rendered then. It comes and goes, so
+    /// it counts as one until it has been away for a while, also across a restart.
     private func noteTrouble(_ reading: MacReading, _ now: Date) {
-        let rendering = active.filter { $0.value.mustRender }.keys.sorted()
-        func note(_ kind: JobEvent.Kind, _ text: String, _ id: JobID) {
-            // An earlier service may have written it down already.
-            let last = try? store.events(of: id).last { $0.kind == kind }
-            if let last, now.timeIntervalSince(last.at) <= Self.sameTrouble { return }
-            store.note(kind, text, for: id, at: now)
+        func note(
+            _ kind: JobEvent.Kind, _ seen: WritableKeyPath<JobRecord.Findings, Date?>,
+            _ text: (JobID) -> String
+        ) {
+            for id in active.filter({ $0.value.mustRender }).keys.sorted() {
+                guard let last = try? store.job(id)?.findings[keyPath: seen] else {
+                    store.note(kind, text(id), for: id, at: now)
+                    _ = try? store.change(id) { $0.findings[keyPath: seen] = now }
+                    continue
+                }
+                let age = now.timeIntervalSince(last)
+                if age > 10 * 60 { store.note(kind, text(id), for: id, at: now) }
+                // Often enough to know that it goes on.
+                if age > 2 * 60 { _ = try? store.change(id) { $0.findings[keyPath: seen] = now } }
+            }
         }
-        for id in heat.reaches(rendering, reading.isHot, now) {
-            note(.hot, "The Mac is hot, so macOS slows it down", id)
-        }
-        for id in shortage.reaches(rendering, reading.isShortOfMemory, now) {
-            let used = active[id]?.memory ?? 0
-            note(
-                .lowMemory,
-                "macOS is low on memory" + (used > 0 ? ". This job uses \(Words.memory(used))" : ""), id)
+        if reading.isHot { note(.hot, \.hotAt) { _ in "The Mac got hot, so macOS slowed it down" } }
+        if reading.isShortOfMemory {
+            note(.lowMemory, \.shortOfMemoryAt) { id in
+                let used = active[id]?.memory ?? 0
+                return "macOS ran low on memory" + (used > 0 ? ". This job used \(Words.memory(used))" : "")
+            }
         }
     }
 
@@ -1700,6 +1692,12 @@ public actor Engine {
         return await task.value
     }
 
+    /// Whether resuming would change anything.
+    func canResume(_ job: JobRecord) -> Bool {
+        job.state == .paused || job.state == .stopping || job.state.hasEnded || blocked[job.id] != nil
+            || job.placement == .byHand(.hold)
+    }
+
     /// Every client has a desk of its own, and all of them share the queue. Returns false while another answer is under way.
     func beginAnswer(_ request: Int) -> Bool { answering.insert(request).inserted }
     func endAnswer(_ request: Int) { answering.remove(request) }
@@ -1776,8 +1774,8 @@ public actor Engine {
     }
 
     /// How much of what is left waits for the background.
-    private func laterPart(_ job: JobRecord, over: FrameSet) -> Double? {
-        guard job.request.restInBackground == true, job.placement != .byHand(.hold), let frames = job.frames
+    private func laterPart(_ job: JobRecord, at placement: Placement, over: FrameSet) -> Double? {
+        guard job.request.restInBackground == true, placement != .byHand(.hold), let frames = job.frames
         else {
             return nil
         }
@@ -1848,7 +1846,9 @@ public actor Engine {
                 untilFrameEnd: untilFrameEnd(job, usual: frame),
                 began: active[job.id]?.began,
                 leaves: job.state == .paused ? .pauses : job.state == .stopping ? .ends : nil,
-                laterPart: laterPart(job, over: progress?.over ?? FrameSet()))
+                laterPart: laterPart(
+                    job, at: move.flatMap { $0.job == job.id ? $0.to : nil } ?? job.placement,
+                    over: progress?.over ?? FrameSet()))
         }
         let snapshot = QueueSnapshot(
             now: start,

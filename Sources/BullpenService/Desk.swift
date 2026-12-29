@@ -372,6 +372,9 @@ public actor Desk {
         guard ask.sender.owns(job.request.sender) else {
             // What can't be done anyway needs nobody to decide.
             if let problem = problem(with: ask.action, job) { throw problem }
+            if [.resume, .resumeReplacing].contains(ask.action), await !engine.canResume(job) {
+                throw Problem(.notPossibleNow, "\(job.request.name) isn't paused")
+            }
             throw try requests.ask(.init(ask.action), job, by: ask.sender, why: ask.why)
         }
         if let problem = problem(with: ask.action, job) { throw problem }

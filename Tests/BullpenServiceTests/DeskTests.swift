@@ -373,6 +373,12 @@ struct DeskTests {
         }
         try await ask(.cancel)
         _ = try await client.ask(ControlAsk(job: job, action: .cancel, sender: me))
+        // What isn't paused needs nobody to decide.
+        let running = try await client.ask(add("closing")).job
+        let nothing = await #expect(throws: Problem.self) {
+            try await client.ask(ControlAsk(job: running, action: .resume, sender: codex))
+        }
+        #expect(nothing?.message == "closing isn't paused" && nothing?.request == nil)
         try await ask(.resume)
         // Nobody looked in between.
         #expect(try store.openRequests().map(\.kind.rawValue) == ["resume"])

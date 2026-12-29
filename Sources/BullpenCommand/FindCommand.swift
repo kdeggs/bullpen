@@ -4,7 +4,7 @@ import Foundation
 
 struct FindCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "find", abstract: "Find jobs by name, sender or folder, and frames by number.",
+        commandName: "find", abstract: "Find jobs by name, sender, folder or command, and frames by number.",
         discussion: """
             Also finds jobs that ended long ago.
 

@@ -25,7 +25,11 @@ public final class Queue {
     /// A frame that somebody searched for, shown instead of the newest one of its job.
     private var pickedFound: FindAsk.Frame?
     var pickedOlderFrame: JobReport.LatestFrame? { pickedFound?.job == current ? pickedFound?.frame : nil }
-    func showNewestFrame() { pickedFound = nil }
+    func showNewestFrame() {
+        pickedFound = nil
+        // Goes on with the next render again, as before the search.
+        if let running = rendering.first?.job, running == picked { picked = nil }
+    }
     /// The job whose log is open.
     var logOf: OpenLog?
     struct OpenLog: Identifiable {

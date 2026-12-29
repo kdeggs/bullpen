@@ -29,11 +29,15 @@ names: ## Look for secrets and private names in tracked files
 
 check: names lint build test app ## Everything a pull request must pass
 
-app: ## Build the Mac app into dist/
+# In a hidden folder, or Spotlight would offer it like an installed app. The last line takes it off the list of apps too.
+APP = .build/app/Build/Products/Release/Bullpen.app
+LSREGISTER = /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+
+app: ## Build the Mac app into .build
 	$(NICE) xcodebuild -project App/Bullpen.xcodeproj -scheme Bullpen -configuration Release \
 		-derivedDataPath .build/app -jobs $(JOBS) -quiet build
-	mkdir -p dist && rm -rf dist/Bullpen.app
-	cp -R .build/app/Build/Products/Release/Bullpen.app dist/
+	-$(LSREGISTER) -u "$(CURDIR)/$(APP)"
+	@echo "Built $(APP)"
 
 macmon: ## Download the reader for temperatures, fans and power
 	./scripts/fetch-macmon.sh

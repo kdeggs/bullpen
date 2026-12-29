@@ -34,6 +34,8 @@ public enum CommandLineText {
     /// Splits a line into words with the quotation rules of a shell. It runs nothing, and refuses what only a shell can do
     /// instead of passing it on as text.
     public static func words(_ line: String) throws(Problem) -> [String] {
+        /// Unlike a space that doesn't break, which is part of a word.
+        func isSpace(_ sign: Character) -> Bool { [" ", "\t", "\n", "\r", "\r\n"].contains(sign) }
         var words: [String] = []
         var word: String?
         var quote: Character?
@@ -58,7 +60,7 @@ public enum CommandLineText {
             case (nil, _)
             where sign.isNewline && !(words.isEmpty && word == nil) && !rest.allSatisfy(\.isWhitespace):
                 throw .needsShell("\u{21B5}")
-            case (nil, _) where " \t\n\r\r\n".contains(sign):
+            case (nil, _) where isSpace(sign):
                 if let done = word { words.append(done) }
                 guard braces == 0 else { throw .needsShell("{") }
                 word = nil
@@ -68,7 +70,7 @@ public enum CommandLineText {
             case (nil, "}") where braces == 0: throw .needsShell(sign)
             case (nil, _) where "|&;<>()$`*?[#".contains(sign): throw .needsShell(sign)
             case (nil, "~")
-            where word == nil && (rest.isEmpty || rest.first == "/" || rest.first!.isWhitespace):
+            where word == nil && (rest.isEmpty || rest.first == "/" || isSpace(rest.first!)):
                 word = NSHomeDirectory()
             // Another account.
             case (nil, "~") where word == nil: throw .needsShell(sign)

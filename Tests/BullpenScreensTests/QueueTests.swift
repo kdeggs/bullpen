@@ -310,6 +310,29 @@ struct QueueTests {
         #expect(try await queue.log(of: JobID(12), after: 1).map(\.text) == ["Started"])
     }
 
+    @Test("After a search, the newest frame of the render that runs leads on to the next render")
+    func showNewest() async throws {
+        let queue = Queue(try busyQueue())
+        await queue.look()
+        queue.search = "88"
+        await queue.find()
+        await queue.openFirstFound()
+        #expect(queue.picked == JobID(12))
+        queue.showNewestFrame()
+        #expect(queue.picked == nil && queue.current == JobID(12) && queue.pickedOlderFrame == nil)
+    }
+
+    @Test("A hot night doesn't push a crash off the screen")
+    func issues() {
+        func issue(_ kind: String, _ hours: Double) -> IssuesAsk.Issue {
+            .init(at: Date(timeIntervalSince1970: -hours * 3600), kind: kind, text: "")
+        }
+        let night =
+            (1...20).map { issue("hot", Double($0)) } + [issue("failed", 30), issue("low_memory", 40)]
+        #expect(Issues.shown(night).map(\.kind) == ["hot", "hot", "failed", "low_memory"])
+        #expect(Issues.shown([]).isEmpty)
+    }
+
     @Test("A preview of a long queue shows the start and where the new job is")
     func nearby() {
         func shown(_ count: Int, new: Int) -> [Int] {
