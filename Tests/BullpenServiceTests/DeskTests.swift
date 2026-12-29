@@ -379,6 +379,14 @@ struct DeskTests {
             try await client.ask(ControlAsk(job: running, action: .resume, sender: codex))
         }
         #expect(nothing?.message == "closing isn't paused" && nothing?.request == nil)
+        // Frames that failed for good get another try, so there is something to decide.
+        try store.record(
+            FrameRecord(job: running, frame: 1, state: .failed, files: [], attempts: 4, at: Date()))
+        let again = await #expect(throws: Problem.self) {
+            try await client.ask(ControlAsk(job: running, action: .resume, sender: codex))
+        }
+        #expect(again?.request != nil)
+        _ = try await client.ask(ControlAsk(job: running, action: .cancel, sender: me))
         try await ask(.resume)
         // Nobody looked in between.
         #expect(try store.openRequests().map(\.kind.rawValue) == ["resume"])
@@ -878,6 +886,9 @@ struct DeskTests {
         #expect(found.days == 7)
         #expect(found.issues.map(\.kind) == ["gpu_reset", "gpu_reset", "retry"])
         #expect(found.issues.map(\.name) == [nil, "opening", "opening"])
+        // However many jobs a hot night hits, a crash stays in the list.
+        for minute in 0..<120 { store.note(.hot, "Hot", for: job, at: ago(Double(minute) / 60)) }
+        #expect(try await client.ask(IssuesAsk()).issues.contains { $0.kind == "retry" })
         try await close()
     }
 

@@ -6,24 +6,18 @@ import Foundation
 public struct InstalledApp: Sendable {
     public static let identifier = "dev.bullpen.app"
 
-    private struct Place {
-        var app: URL
-        /// Whether the folder around it was made for it.
-        var hasOwnFolder: Bool
-    }
-    /// Where it is, and where it was if an install that moves it was interrupted.
-    private let places: [Place]
+    /// Where it was put.
+    private let app: URL?
+    /// Whether the folder around it was made for it.
+    private let hasOwnFolder: Bool
     private let record: URL
 
     public init(programs: InstalledPrograms) {
         record = programs.prefix.appending(path: "libexec/bullpen/app")
-        let lines = ((try? String(contentsOf: record, encoding: .utf8)) ?? "")
-            .split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        places = stride(from: 0, to: 4, by: 2).compactMap { start in
-            guard lines.indices.contains(start), lines[start].hasPrefix("/") else { return nil }
-            return Place(
-                app: URL(filePath: lines[start], directoryHint: .isDirectory),
-                hasOwnFolder: lines.indices.contains(start + 1) && lines[start + 1] == "new folder")
+        let lines = ((try? String(contentsOf: record, encoding: .utf8)) ?? "").split(separator: "\n")
+        hasOwnFolder = lines.dropFirst().first == "new folder"
+        app = lines.first.flatMap {
+            $0.hasPrefix("/") ? URL(filePath: String($0), directoryHint: .isDirectory) : nil
         }
     }
 
@@ -36,29 +30,34 @@ public struct InstalledApp: Sendable {
 
     /// Deletes the app. It must not run any more, or it would write its settings again.
     public func remove() throws {
-        for place in places {
-            // Something else may be there by now.
-            if Self.isBullpen(place.app) { try FileManager.default.removeItem(at: place.app) }
-            let folder = place.app.deletingLastPathComponent()
+        if let app {
+            let folder = app.deletingLastPathComponent()
+            let old = folder.appending(path: ".\(Self.identifier).old")
             // An install that was interrupted leaves these.
-            for name in ["new", "old"] {
-                try Self.delete(folder.appending(path: ".\(Self.identifier).\(name)"))
+            for file in [folder.appending(path: ".\(Self.identifier).new"), old] { try Self.delete(file) }
+            // Something else may be there by now. A new name first, because half an app can't be told from another one.
+            if Self.isBullpen(app) {
+                try FileManager.default.moveItem(at: app, to: old)
+                try Self.delete(old)
             }
-            guard place.hasOwnFolder else { continue }
-            // The Finder leaves this in every folder that somebody opened.
-            let path = folder.path(percentEncoded: false)
-            if try FileManager.default.fileExists(atPath: path)
-                && FileManager.default.contentsOfDirectory(atPath: path) == [".DS_Store"]
-            {
-                try Self.delete(folder.appending(path: ".DS_Store"))
-            }
-            // Does nothing to a folder with something in it.
-            rmdir(path)
+            if hasOwnFolder { try Self.deleteIfEmpty(folder) }
         }
         for name in ["app.record", "app.sign"] {
             try Self.delete(record.deletingLastPathComponent().appending(path: name))
         }
         try Self.delete(record)
+    }
+
+    private static func deleteIfEmpty(_ folder: URL) throws {
+        let path = folder.path(percentEncoded: false)
+        // The Finder leaves this in every folder that somebody opened.
+        if try FileManager.default.fileExists(atPath: path)
+            && FileManager.default.contentsOfDirectory(atPath: path) == [".DS_Store"]
+        {
+            try delete(folder.appending(path: ".DS_Store"))
+        }
+        // Does nothing to a folder with something in it.
+        rmdir(path)
     }
 
     /// Deletes its settings and what macOS keeps for it, also for an app that ran from a build folder.

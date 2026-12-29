@@ -48,18 +48,9 @@ final class InstalledAppTests {
         _ = try install(record: "new folder\n")
         try FileManager.default.removeItem(at: root.appending(path: "Applications/Bullpen.app"))
         for name in ["app.record", "app.sign"] { try write("", "tools/libexec/bullpen/" + name) }
-        // Stopped while it moved from one folder to another.
         try write("", "Applications/.dev.bullpen.app.new/Contents/half")
         try write("", "Applications/.dev.bullpen.app.old/Contents/Info.plist")
         try write("", "Applications/.DS_Store")
-        try write("", "Old/.dev.bullpen.app.old/x")
-        let (new, old) = (
-            root.appending(path: "Applications/Bullpen.app"), root.appending(path: "Old/Bullpen.app")
-        )
-        try write("\(new.path)\nnew folder\n\(old.path)\nnew folder\n", "tools/libexec/bullpen/app")
-        try write(
-            "<plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>dev.bullpen.app</string></dict></plist>",
-            "Old/Bullpen.app/Contents/Info.plist")
         let programs = try #require(
             InstalledPrograms(service: root.appending(path: "tools/libexec/bullpen/bullpend").path))
         try InstalledApp(programs: programs).remove()

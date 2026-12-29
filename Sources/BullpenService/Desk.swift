@@ -699,7 +699,7 @@ public actor Desk {
                 at: $0, kind: JobEvent.Kind.gpuReset.rawValue, text: "The GPU was reset")
         }
         return .init(
-            issues: Array((inLogs + others).sorted { $0.at > $1.at }.prefix(Self.mostIssues)), days: days)
+            issues: (inLogs + others).sorted { $0.at > $1.at }, days: days)
     }
     private static let mostIssues = 50
 

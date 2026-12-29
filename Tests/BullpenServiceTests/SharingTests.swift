@@ -549,7 +549,23 @@ struct SharingTests {
         try await engine.place(shot.id, .automatic)
         let effect = try await engine.effect(of: .byHand(.hold), on: shot.id)
         #expect(effect.changes.map(\.job).contains(other.id))
-        #expect(held.lowerBound.timeIntervalSinceNow > 10 * 3600)
+        // With only the rest left, a place on top of the queue is for the rest, and others wait for all of it.
+        for frame in 1...2 {
+            try store.record(
+                FrameRecord(
+                    job: shot.id, frame: frame, state: .done, files: [], seconds: 600, attempts: 1, at: Date()
+                ))
+        }
+        try await engine.place(shot.id, .byHand(.hold))
+        let all = try await engine.effect(of: .byHand(.next), on: shot.id).changes
+        try await engine.place(shot.id, .byHand(.next))
+        let real = try await engine.finishPlan().finish
+        #expect(real[other.id] != nil)
+        for change in all {
+            let time = try #require(change.finishThen?.latest)
+            let later = try #require(real[change.job]).upperBound
+            #expect(abs(time.timeIntervalSince(later)) < 120, "\(change)")
+        }
         for id in [shot.id, other.id] { try await engine.cancel(id) }
     }
 

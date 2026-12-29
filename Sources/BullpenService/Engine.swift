@@ -1696,6 +1696,8 @@ public actor Engine {
     func canResume(_ job: JobRecord) -> Bool {
         job.state == .paused || job.state == .stopping || job.state.hasEnded || blocked[job.id] != nil
             || job.placement == .byHand(.hold)
+            // It is being tried again after a problem, or some of its frames failed for good and would get another try.
+            || lastReason[job.id] != nil || (try? store.frames(of: job.id, .failed)) != nil
     }
 
     /// Every client has a desk of its own, and all of them share the queue. Returns false while another answer is under way.
@@ -1775,6 +1777,8 @@ public actor Engine {
 
     /// How much of what is left waits for the background.
     private func laterPart(_ job: JobRecord, at placement: Placement, over: FrameSet) -> Double? {
+        // A place that somebody chooses now is for the rest already.
+        if placement != job.placement, isAtRest(job) { return nil }
         guard job.request.restInBackground == true, placement != .byHand(.hold), let frames = job.frames
         else {
             return nil

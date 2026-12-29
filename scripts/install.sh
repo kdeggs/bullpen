@@ -4,6 +4,39 @@ set -eu
 cd "$(dirname "$0")/.."
 prefix=${PREFIX:-$HOME/.local}
 built=$(xcrun swift build -c release --show-bin-path)
+
+# The app goes where the Finder and Spotlight look for the apps of one account.
+apps=${APPLICATIONS:-$HOME/Applications}
+case "$apps" in /*) ;; *) apps=$PWD/$apps ;; esac
+apps=${apps%/}
+app=$apps/Bullpen.app
+built_app=.build/app/Build/Products/Release/Bullpen.app
+own=$prefix/libexec/bullpen
+is_ours() { [ "$(defaults read "$1/Contents/Info" CFBundleIdentifier 2>/dev/null)" = dev.bullpen.app ]; }
+if [ -e "$app" ] && ! is_ours "$app"; then
+    echo "Another app is at $app, so the Bullpen app wasn't installed" >&2
+    exit 1
+fi
+before=$(sed -n 1p "$own/app" 2>/dev/null || true)
+folder=$(sed -n 2p "$own/app" 2>/dev/null || true)
+if [ -n "$before" ] && ! [ "$(dirname "$before")" -ef "$apps" ]; then
+    # One app, in one place. Moving it here would mean deleting it there.
+    if [ -e "$before" ] && is_ours "$before"; then
+        echo "The Bullpen app is in $(dirname "$before") already, so nothing was installed." >&2
+        echo "To keep it there:  APPLICATIONS=\"$(dirname "$before")\" make install" >&2
+        echo "To have it in the other folder, put it in the Trash first. The queue and settings stay" >&2
+        exit 1
+    fi
+    # Somebody deleted it, or an install was interrupted there.
+    rm -rf "$(dirname "$before")/.dev.bullpen.app.new" "$(dirname "$before")/.dev.bullpen.app.old"
+    if [ "$folder" = "new folder" ]; then
+        # The Finder leaves this in every folder that somebody opened.
+        [ "$(ls -A "$(dirname "$before")" 2>/dev/null)" != .DS_Store ] || rm -f "$(dirname "$before")/.DS_Store"
+        rmdir "$(dirname "$before")" 2>/dev/null || true
+    fi
+    folder=
+fi
+
 mkdir -p "$prefix/bin" "$prefix/libexec/bullpen"
 
 # Signed with the same certificate and name each time, macOS keeps the folder access it was given. See decision 0005.
@@ -30,27 +63,10 @@ put "$built/bullpend" "$prefix/libexec/bullpen/bullpend" dev.bullpen.service
 macmon=$(ls vendor/macmon-*/macmon 2>/dev/null | tail -1)
 [ -z "$macmon" ] || put "$macmon" "$prefix/libexec/bullpen/macmon"
 
-# The app goes where the Finder and Spotlight look for the apps of one account.
-apps=${APPLICATIONS:-$HOME/Applications}
-case "$apps" in /*) ;; *) apps=$PWD/$apps ;; esac
-app=$apps/Bullpen.app
-built_app=.build/app/Build/Products/Release/Bullpen.app
-own=$prefix/libexec/bullpen
-is_ours() { [ "$(defaults read "$1/Contents/Info" CFBundleIdentifier 2>/dev/null)" = dev.bullpen.app ]; }
-if [ -e "$app" ] && ! is_ours "$app"; then
-    echo "Another app is at $app, so the Bullpen app wasn't installed" >&2
-    exit 1
-fi
-line() { sed -n "$1p" "$own/app" 2>/dev/null || true; }
-keep() { printf '%s\n%s\n%s\n%s\n' "$app" "$folder" "$earlier" "$earlier_folder" > "$own/app.record" && mv -f "$own/app.record" "$own/app"; }
-if [ "$(line 1)" = "$app" ]; then
-    folder=$(line 2) earlier=$(line 3) earlier_folder=$(line 4)
-else
-    folder= earlier=$(line 1) earlier_folder=$(line 2)
-fi
+# The app.
 [ -d "$apps" ] || folder="new folder"
-# First what will be where, so that uninstalling finds all of it whatever happens in between.
-keep
+# First where it will be, so that uninstalling finds it whatever happens in between.
+printf '%s\n%s\n' "$app" "$folder" > "$own/app.record" && mv -f "$own/app.record" "$own/app"
 mkdir -p "$apps"
 # Beside its place, so that the last step is a rename and never a copy. Uninstalling knows these names.
 new=$apps/.dev.bullpen.app.new old=$apps/.dev.bullpen.app.old
@@ -66,14 +82,6 @@ rm -f "$own/app.sign"
 [ ! -e "$app" ] || mv "$app" "$old"
 mv "$new" "$app"
 rm -rf "$old"
-if [ -n "$earlier" ]; then
-    # There is one app. Of its folder, only an empty one that was made for it goes too.
-    if is_ours "$earlier"; then rm -rf "$earlier"; fi
-    rm -rf "$(dirname "$earlier")/.dev.bullpen.app.new" "$(dirname "$earlier")/.dev.bullpen.app.old"
-    [ "$earlier_folder" != "new folder" ] || rmdir "$(dirname "$earlier")" 2>/dev/null || true
-    earlier= earlier_folder=
-    keep
-fi
 
 echo "Installed bullpen in $prefix/bin, and the Mac app in $apps"
 if ps -axo comm= | grep -qxF "$app/Contents/MacOS/Bullpen"; then
