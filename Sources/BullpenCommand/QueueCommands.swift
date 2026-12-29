@@ -82,7 +82,8 @@ struct StatusCommand: AsyncParsableCommand {
             return start + frames + style.good("Completed") + style.dim(took.map { " in \($0)" } ?? "")
         case .failed:
             return start + frames + style.bad("Failed") + style.dim(job.reason.map { ". \($0)" } ?? "")
-        case .cancelled: return start + frames + style.dim("Cancelled")
+        case .cancelled:
+            return start + frames + style.dim("Cancelled" + (job.reason.map { ". \($0)" } ?? ""))
         default:
             let words = job.reason ?? Reading.state(job)
             let left =
@@ -206,11 +207,7 @@ struct ShowCommand: AsyncParsableCommand {
 
     /// A command as it can be typed again.
     static func quoted(_ command: [String]) -> String {
-        command.map { word in
-            let isPlain =
-                !word.isEmpty && word.allSatisfy { $0.isLetter || $0.isNumber || "-_./=:,+@%{}".contains($0) }
-            return isPlain ? word : "'" + word.replacing("'", with: "'\\''") + "'"
-        }.joined(separator: " ")
+        CommandLineText.quoted(command)
     }
 }
 

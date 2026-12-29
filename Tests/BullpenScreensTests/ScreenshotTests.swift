@@ -1,4 +1,6 @@
 import AppKit
+import BullpenProtocol
+import BullpenSetup
 import SwiftUI
 import Testing
 
@@ -12,8 +14,11 @@ struct ScreenshotTests {
     private func draw(
         _ name: String, _ queue: Queue, isDark: Bool, size: CGSize = .init(width: 1360, height: 880)
     ) async throws {
-        let view = NSHostingView(
-            rootView: MainWindow(queue: queue).environment(\.colorScheme, isDark ? .dark : .light))
+        try await draw(name, MainWindow(queue: queue), isDark: isDark, size: size)
+    }
+
+    private func draw(_ name: String, _ content: some View, isDark: Bool, size: CGSize) async throws {
+        let view = NSHostingView(rootView: content.environment(\.colorScheme, isDark ? .dark : .light))
         let window = NSWindow(
             contentRect: CGRect(origin: CGPoint(x: -9000, y: -9000), size: size), styleMask: [.borderless],
             backing: .buffered, defer: false)
@@ -41,9 +46,42 @@ struct ScreenshotTests {
         let queue = Queue(try busyQueue(frames: pictures))
         await queue.look()
         try await draw("live-\(look)", queue, isDark: isDark)
+        try await draw(
+            "menu-\(look)", MenuPanel(queue: queue) {}.frame(maxHeight: .infinity, alignment: .top),
+            isDark: isDark,
+            size: CGSize(width: 380, height: 760))
+        queue.pick(try #require(queue.approvals.first).job)
+        await queue.look()
+        try await draw("review-\(look)", queue, isDark: isDark)
+        queue.pick(try #require(queue.requests.first))
+        await queue.look()
+        try await draw("request-\(look)", queue, isDark: isDark)
         queue.screen = .mac
         await queue.look()
         try await draw("mac-\(look)", queue, isDark: isDark)
+        queue.screen = .new
+        (queue.draft.scene, queue.draft.frames) = ("~/Movies/shot07.blend", "1-240")
+        (queue.draft.testFrames, queue.draft.folder) = ("1, 120, 240", "~/Movies/shot07/frames")
+        try await draw("new-\(look)", queue, isDark: isDark)
+        (queue.draft.source, queue.draft.priority) = (.command, .manual)
+        try await draw("new-command-\(look)", queue, isDark: isDark)
+        queue.screen = .settings
+        await queue.look()
+        let folder = URL.temporaryDirectory.appending(path: "bullpen-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let guide = AgentGuide(
+            home: BullpenHome(environment: ["BULLPEN_HOME": folder.appending(path: "home").path]),
+            user: folder)
+        try guide.turnOn(.claudeCode)
+        try await draw(
+            "settings-\(look)", MainWindow(queue: queue).environment(\.agentGuide, guide), isDark: isDark,
+            size: CGSize(width: 1360, height: 880))
+        try await draw(
+            "guide-\(look)",
+            GuideSheet(
+                ask: .init(agent: .codex, turnsOn: true, state: .off),
+                file: "~/.agents/skills/bullpen/SKILL.md"
+            ) { _ in }.modifier(Looks()), isDark: isDark, size: CGSize(width: 640, height: 580))
         let empty = Queue(PretendService())
         await empty.look()
         try await draw("empty-\(look)", empty, isDark: isDark)

@@ -17,6 +17,11 @@ final class PretendService: Answering {
         var details: [JobID: JobReport.Details] = [:]
         var mac = MacReport(system: "macOS 27.1", memoryTotalBytes: 64 << 30, memoryAvailableBytes: 30 << 30)
         var issues = IssuesAsk.Answer(issues: [], days: 7)
+        var settings: [SettingsAsk.Setting] = [
+            ("gpu-jobs", "1"), ("memory-free", "8GB"), ("disk-free", "50GB"), ("in-use", "one-job"),
+            ("hours", "22:00-07:00"), ("battery", "20%"), ("retries", "3"), ("reset-wait", "2m"),
+            ("order", "automatic"), ("quick-job", "5m"), ("quick-share", "10m"),
+        ].map { .init(name: $0, title: $0, value: $1, text: $1) }
         var unreachable: Client.Unreachable?
         /// What the next change is answered with, instead of being done.
         var refusal: Problem?
@@ -52,9 +57,43 @@ final class PretendService: Answering {
                 if ask.history != true { mac.history = nil }
                 answer = mac
             case is IssuesAsk: answer = state.issues
+            case let ask as SettingsAsk:
+                if let refusal = state.refusal { throw refusal }
+                if let name = ask.name, let value = ask.value {
+                    let index = state.settings.firstIndex { $0.name == name }!
+                    (state.settings[index].value, state.settings[index].text) = (value, value)
+                    state.changes.append("\(name) \(value)")
+                }
+                answer = SettingsAsk.Answer(
+                    settings: state.settings.filter { ask.name == nil || $0.name == ask.name })
+            case let ask as PreviewAsk:
+                if let refusal = state.refusal { throw refusal }
+                var preview = PreviewAsk.Answer(name: "Shot 7", freeDiskBytes: 216_000_000_000)
+                let queue = (state.status.rendering + state.status.line).map { JobID?.some($0.job) }
+                preview.line = ask.job.placement == .first ? [nil] + queue : queue + [nil]
+                (preview.startsNow, preview.reason) = (false, "Waiting for Title card to finish")
+                preview.pauses = ask.job.placement == .first ? state.status.rendering.first?.job : nil
+                answer = preview
+            case let ask as AddAsk:
+                if let refusal = state.refusal { throw refusal }
+                let job = JobReport(
+                    job: JobID(77), name: "Shot 7", state: .waiting, submittedBy: ask.sender.name,
+                    addedAt: Date(),
+                    command: ask.command)
+                state.status.line.append(job)
+                state.changes.append("add " + CommandLineText.quoted(ask.command))
+                answer = job
+            case is RequestsAsk: answer = RequestsAsk.Answer(open: state.status.requests ?? [], answered: [])
+            case let ask as AnswerRequestAsk:
+                if let refusal = state.refusal { throw refusal }
+                state.changes.append("\(ask.allows ? "allow" : "decline") request \(ask.request)")
+                let request = state.status.requests!.first { $0.id == ask.request }!
+                state.status.requests!.removeAll { $0.id == ask.request }
+                if state.status.requests!.isEmpty { state.status.requests = nil }
+                answer = request
             case let ask as ControlAsk:
                 if let refusal = state.refusal { throw refusal }
-                state.changes.append("\(ask.action.rawValue) \(ask.job)")
+                state.changes.append("\(ask.action.rawValue) \(ask.job)" + (ask.why.map { ": \($0)" } ?? ""))
                 answer = try job(ask.job)
             case let ask as PriorityAsk:
                 if let refusal = state.refusal { throw refusal }
@@ -106,6 +145,7 @@ func busyQueue(frames folder: URL? = nil, now: Date = Date()) throws -> PretendS
     let closing = pretendJob(14, "Closing shot", .needsApproval) {
         ($0.reason, $0.needsAnswer) = ("The test frames are ready", true)
         ($0.framesDone, $0.framesTotal, $0.program) = (3, 240, "Blender 5.2.3")
+        $0.folder = "/Volumes/Renders/closing"
         ($0.workload, $0.memoryNeeded, $0.timeLeft) = (.gpu, 22 << 30, left(21600, 25200, startsIn: 10800))
     }
     let title = pretendJob(15, "Title card", .waiting) {
@@ -125,6 +165,25 @@ func busyQueue(frames folder: URL? = nil, now: Date = Date()) throws -> PretendS
         ($0.reason, $0.command) = ("The script ended with code 1", ["ffmpeg"])
         ($0.submittedBy, $0.endedAt) = ("Script", now.addingTimeInterval(-90000))
     }
+    var request = ChangeRequest(
+        id: 3, state: .open, kind: .move, job: title.job, name: title.name, placement: .first,
+        ahead: opening.job,
+        aheadName: opening.name, requestedBy: "Codex",
+        why: "The noon review needs this card. It is short, and the shot can wait.",
+        at: now.addingTimeInterval(-240))
+    func finish(_ least: Double, _ most: Double) -> ChangeRequest.Effect.Finish {
+        .init(earliest: now.addingTimeInterval(least), latest: now.addingTimeInterval(most))
+    }
+    request.effect = .init(
+        pauses: opening.job,
+        changes: [
+            .init(
+                job: title.job, name: title.name, finishNow: finish(12100, 13300),
+                finishThen: finish(1400, 1700)),
+            .init(
+                job: opening.job, name: opening.name, finishNow: finish(9900, 10800),
+                finishThen: finish(11300, 12500)),
+        ])
     state.status = .init(rendering: [opening], line: [logo, closing, title], ended: [test, export])
 
     var details = JobReport.Details()
@@ -142,7 +201,19 @@ func busyQueue(frames folder: URL? = nil, now: Date = Date()) throws -> PretendS
     (scene.device, scene.shutter, scene.color) = ("GPU", 0.5, "AgX, High Contrast")
     (scene.format, scene.bitDepth, scene.fps) = ("PNG", 16, 24)
     details.scene = scene
-    state.details = [opening.job: details]
+    state.status.requests = [request]
+    var tests = JobReport.Details()
+    (tests.frames, tests.testFrames) = (FrameSet(1...240), FrameSet([1, 120, 240]))
+    tests.testResults = try zip([1, 120, 240], [91.0, 106, 98]).map { frame, seconds in
+        .init(
+            frame: frame, file: try picture("closing-\(frame)", 0.3 + Double(frame) / 800), seconds: seconds,
+            at: now)
+    }
+    tests.timing = .init(
+        averageSeconds: 98, recentSeconds: nil, fastest: .init(frame: 1, seconds: 91),
+        slowest: .init(frame: 120, seconds: 106))
+    tests.scene = scene
+    state.details = [opening.job: details, closing.job: tests]
 
     state.mac.model = "Mac Studio"
     (state.mac.chip, state.mac.cpuCores, state.mac.gpuCores) = ("M4 Max", 16, 40)

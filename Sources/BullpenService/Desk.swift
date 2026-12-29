@@ -174,6 +174,13 @@ public actor Desk {
             }
         case LogAsk.name: return try await reply(LogAsk.self) { try log($0) }
         case AddAsk.name: return try await reply(AddAsk.self) { try await add($0) }
+        case PreviewAsk.name:
+            return try await reply(PreviewAsk.self) { ask in
+                let (request, placement) = (try request(ask.job), try real(ask.job.placement ?? .automatic))
+                // Until the owner allows a place ahead of others, it waits in its usual one.
+                let other = try await overtaken(by: nil, at: placement, asking: ask.job.sender)
+                return try await engine.preview(request, at: other == nil ? placement : .automatic)
+            }
         case ControlAsk.name: return try await reply(ControlAsk.self) { try await control($0) }
         case PriorityAsk.name:
             return try await reply(PriorityAsk.self) { ask in
@@ -371,7 +378,12 @@ public actor Desk {
         case .pause: try await engine.pause(ask.job)
         case .resume, .resumeReplacing:
             try await engine.resume(ask.job, replacing: ask.action == .resumeReplacing)
-        case .cancel: try await engine.cancel(ask.job)
+        case .cancel:
+            let why = ask.why.flatMap { $0.isEmpty ? nil : $0 }
+            guard why?.count ?? 0 <= 1000 else {
+                throw Problem(.badRequest, "A reason can have up to 1,000 characters")
+            }
+            try await engine.cancel(ask.job, why: why)
         case .stopAfterFrame: try await engine.stop(ask.job)
         case .approve: try await engine.approve(ask.job)
         }
@@ -396,6 +408,23 @@ public actor Desk {
     // MARK: New jobs
 
     private func add(_ ask: AddAsk) async throws -> JobReport {
+        let request = try request(ask)
+        let placement = try real(ask.placement ?? .automatic)
+        let other = try await overtaken(by: nil, at: placement, asking: ask.sender)
+        if other != nil { try requests.check(.move, nil, to: placement, by: ask.sender, why: ask.why) }
+        // It can wait in its usual place until somebody has decided.
+        let job = try await engine.add(request, placement: other == nil ? placement : .automatic)
+        var report = try await report(job.id, isDetailed: true)
+        if let other {
+            report.request = try requests.keep(
+                .move, job, to: placement, ahead: other, by: ask.sender, why: ask.why
+            ).id
+        }
+        return report
+    }
+
+    /// What a job is asked to be, or why it can't be that.
+    private func request(_ ask: AddAsk) throws -> JobRecord.Request {
         guard let program = ask.command.first, !program.isEmpty else {
             throw Problem(.badRequest, "There is no command to run")
         }
@@ -439,18 +468,7 @@ public actor Desk {
             memoryBytes: ask.memoryBytes, expectedSeconds: ask.expectedSeconds, waitsFor: ask.waitsFor ?? [],
             allowPauses: ask.allowPauses ?? true, note: ask.note)
         request.replaces = ask.replaces ?? false
-        let placement = try real(ask.placement ?? .automatic)
-        let other = try await overtaken(by: nil, at: placement, asking: ask.sender)
-        if other != nil { try requests.check(.move, nil, to: placement, by: ask.sender, why: ask.why) }
-        // It can wait in its usual place until somebody has decided.
-        let job = try await engine.add(request, placement: other == nil ? placement : .automatic)
-        var report = try await report(job.id, isDetailed: true)
-        if let other {
-            report.request = try requests.keep(
-                .move, job, to: placement, ahead: other, by: ask.sender, why: ask.why
-            ).id
-        }
-        return report
+        return request
     }
 
     private func check(waitsFor: [JobID]?) throws {

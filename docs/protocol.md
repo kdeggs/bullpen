@@ -32,6 +32,7 @@ Check `code` in programs and show `message` to people. If the service couldn't r
 | `show` | One job, with all its `details`. `frame_times` has the last 200 frames, or all of them with `every_frame` |
 | `log` | What happened to a job, line by line. `after` leaves out the lines you have. With `"is_cut": true` there are more, so ask again |
 | `add` | Put a job in the queue |
+| `preview` | Where the same job would stand if it were added now. Nothing is saved |
 | `control` | An `action`: `pause`, `resume`, `cancel`, `approve`, or `stop_after_frame`. `resume_replacing` resumes and lets files that are in the way make room |
 | `priority` | Give a job another place in line: `automatic`, `first`, `background`, `next`, `after:12` or `hold` |
 | `requests` | What waits for the owner of the Mac to decide, and how the last requests were answered |

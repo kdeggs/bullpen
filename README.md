@@ -57,7 +57,7 @@ To take it off again, run `bullpen uninstall`. It removes the service, the comma
 - **Failed frames are tried again,** then set aside so the rest can finish.
 - **Your other renders are left alone.** Bullpen sees renders that were started without it, and holds its own jobs until there is room.
 - **Test frames first.** A job can render a few frames and wait for your approval.
-- **A Mac app** with two screens so far: Live, with the queue, the newest frame, frame times and the time left, and Mac, with what uses it and what could run now.
+- **A Mac app** with the queue, the newest frame, frame times and the time left, what uses this Mac and what could run now, settings, and a form for new renders that shows where they would stand and the same job as a command. A menu bar item and notifications tell you when something needs you.
 - **You decide how the Mac is shared:** what happens while you use it, hours for long renders, and when to stop on battery.
 
 Going between frames, resuming and retrying need an image sequence and a way to render a single frame. Blender jobs have both, as long as they save images and not a movie file. For any other renderer, write the command for one frame:
@@ -66,7 +66,7 @@ Going between frames, resuming and retrying need an image sequence and a way to 
 bullpen add --frames 1-240 --to frames -- ./render.sh --frame {frame} --out {into}
 ```
 
-Planned for the first release: starting renders and changing settings in the app, checking and comparing frames, re-rendering marked ones, and exporting video.
+Planned for the first release: checking and comparing frames, re-rendering marked ones, and exporting video.
 
 ## Use one command or all of them
 
@@ -88,15 +88,15 @@ Planned for the first release: starting renders and changing settings in the app
 Agents wait in the same queue as you, so their renders don't all start at once. Using Bullpen is their choice, or yours. `bullpen guide` tells any agent how, and the same text is a [skill](skills/bullpen/SKILL.md) for Claude Code and Codex:
 
 ```bash
-mkdir -p ~/.claude/skills/bullpen && bullpen guide --skill > ~/.claude/skills/bullpen/SKILL.md
-mkdir -p ~/.agents/skills/bullpen && bullpen guide --skill > ~/.agents/skills/bullpen/SKILL.md
+bullpen agents on claude-code
+bullpen agents on codex
 ```
 
 To have it used in one project only, write this in its `AGENTS.md` or `CLAUDE.md` instead: *Before you render anything, run `bullpen guide` and follow it.* See [how agents fit in](docs/agents.md).
 
 ## How it fits together
 
-The command talks to one background service through a [documented interface](docs/protocol.md), and the app will use the same one. The [specification](docs/spec.md) says what the first release has to do. The [architecture](docs/architecture.md) and the [design decisions](docs/decisions/README.md) explain the rest.
+The command talks to one background service through a [documented interface](docs/protocol.md), and so does the app. The [specification](docs/spec.md) says what the first release has to do. The [architecture](docs/architecture.md) and the [design decisions](docs/decisions/README.md) explain the rest.
 
 ## Contributing
 

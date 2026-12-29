@@ -28,18 +28,19 @@ let package = Package(
             ],
             // The driver lives with the other render programs. The service carries it in itself.
             resources: [.embedInCode("Resources/driver.py")]),
-        .target(name: "BullpenSetup", dependencies: ["BullpenProtocol"]),
         .target(
-            name: "BullpenScreens", dependencies: ["BullpenCore", "BullpenProtocol"],
+            name: "BullpenSetup", dependencies: ["BullpenProtocol"],
+            // The skill for agents and the guide are the same text.
+            resources: [.embedInCode("Resources/SKILL.md")]),
+        .target(
+            name: "BullpenScreens", dependencies: ["BullpenCore", "BullpenProtocol", "BullpenSetup"],
             resources: [.copy("Fonts")]),
         .target(
             name: "BullpenCommand",
             dependencies: [
                 "BullpenCore", "BullpenFrames", "BullpenMac", "BullpenProtocol", "BullpenSetup",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
-            ],
-            // The skill for agents and the guide are the same text.
-            resources: [.embedInCode("Resources/SKILL.md")]),
+            ]),
         .executableTarget(name: "bullpen", dependencies: ["BullpenCommand"]),
         .executableTarget(
             name: "bullpend",
@@ -50,7 +51,8 @@ let package = Package(
         .testTarget(name: "BullpenMacTests", dependencies: ["BullpenMac"]),
         .testTarget(name: "BullpenFramesTests", dependencies: ["BullpenFrames"]),
         .testTarget(
-            name: "BullpenCommandTests", dependencies: ["BullpenCommand", "BullpenMac", "BullpenService"]),
+            name: "BullpenCommandTests",
+            dependencies: ["BullpenCommand", "BullpenMac", "BullpenScreens", "BullpenService"]),
         .testTarget(name: "BullpenScreensTests", dependencies: ["BullpenScreens"]),
         .testTarget(name: "BullpenSetupTests", dependencies: ["BullpenSetup", "BullpenMac"]),
         .testTarget(name: "BullpenServiceTests", dependencies: ["BullpenService"]),

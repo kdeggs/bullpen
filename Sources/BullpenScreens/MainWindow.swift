@@ -6,6 +6,7 @@ import SwiftUI
 public struct MainWindow: View {
     @Bindable private var queue: Queue
     @AppStorage("plainHeadings") private var hasPlainHeadings = false
+    @AppStorage("theme") private var theme = Theme.system
     @Environment(\.scenePhase) private var phase
 
     public init(queue: Queue) { self.queue = queue }
@@ -18,7 +19,9 @@ public struct MainWindow: View {
                 case .looking: Color.clear.background { Stripes() }
                 case .connected where queue.screen == .live:
                     LiveScreen(queue: queue, headings: Headings(isPlain: hasPlainHeadings))
-                case .connected: MacScreen(queue: queue)
+                case .connected where queue.screen == .mac: MacScreen(queue: queue)
+                case .connected where queue.screen == .settings: SettingsScreen(queue: queue)
+                case .connected: NewRenderScreen(queue: queue)
                 case .notRunning: NotConnected(reason: nil)
                 case .refused(let reason): NotConnected(reason: reason)
                 }
@@ -27,10 +30,11 @@ public struct MainWindow: View {
             if let mac = queue.mac { Footer(mac: mac, senders: queue.senders) }
         }
         .modifier(Looks())
+        .preferredColorScheme(theme.scheme)
         .ignoresSafeArea(edges: .top)
         .frame(minWidth: 1120, minHeight: 680)
         // Nobody sees a hidden window, so it asks nothing.
-        .task(id: phase == .background) { if phase != .background { await queue.follow() } }
+        .task(id: phase == .background) { if phase != .background { await queue.whileShown() } }
     }
 }
 
@@ -53,8 +57,12 @@ private struct Header: View {
             HStack(spacing: 2) {
                 tab("Live", .live)
                 tab("Mac", .mac)
+                tab("Settings", .settings)
             }
             Spacer()
+            Button("New render") { queue.screen = .new }
+                .buttonStyle(PlainButton(isOn: true))
+                .disabled(queue.connection != .connected)
         }
         // Room for the buttons of the window.
         .padding(.leading, 84).padding(.trailing, 16)
@@ -183,6 +191,8 @@ public struct QueueCommands: Commands {
         CommandGroup(before: .toolbar) {
             Button("Live") { queue.screen = .live }.keyboardShortcut("1")
             Button("Mac") { queue.screen = .mac }.keyboardShortcut("2")
+            Button("Settings") { queue.screen = .settings }.keyboardShortcut(",")
+            Button("New Render") { queue.screen = .new }.keyboardShortcut("n")
             Divider()
             Toggle("Plain Queue Headings", isOn: $hasPlainHeadings)
             Divider()

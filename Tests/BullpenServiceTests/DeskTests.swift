@@ -262,6 +262,31 @@ struct DeskTests {
         try await close()
     }
 
+    @Test("Whoever cancels a job can say why, and the test frames are named with their files")
+    func review() async throws {
+        let client = try client()
+        let ask = add("opening") {
+            ($0.folder, $0.frames, $0.testFrames) = ("/out", FrameSet(1...240), FrameSet([1, 120]))
+            $0.placement = .byHand(.hold)
+        }
+        let job = try await client.ask(ask).job
+        for frame in [120, 1, 2] {
+            try store.record(
+                FrameRecord(
+                    job: job, frame: frame, state: .done, files: ["\(frame).png"], seconds: 9, attempts: 1,
+                    at: Date()))
+        }
+        #expect(try await client.ask(ShowAsk(job: job)).details?.testResults == nil, "nobody has to look yet")
+        try store.change(job) { $0.state = .needsApproval }
+        let results = try #require(try await client.ask(ShowAsk(job: job)).details?.testResults)
+        #expect(results.map(\.frame) == [1, 120] && results.map(\.file) == ["/out/1.png", "/out/120.png"])
+        let why = "Changes requested: The moon is too bright"
+        let ended = try await client.ask(ControlAsk(job: job, action: .cancel, sender: person, why: why))
+        #expect(ended.state == .cancelled && ended.reason == why)
+        #expect(try await client.ask(LogAsk(job: job)).lines.last?.text == "Cancelled. \(why)")
+        try await close()
+    }
+
     @Test("Nobody can bury the owner in requests")
     func floodOfRequests() async throws {
         let client = try client()
@@ -437,6 +462,41 @@ struct DeskTests {
             let isMoved = try store.job(job)?.placement == .background
             #expect(try store.request(request)?.state == (isMoved ? .allowed : .declined))
         }
+        try await close()
+    }
+
+    @Test("A preview says where a job would stand, refuses what adding would, and saves nothing")
+    func preview() async throws {
+        let client = try client()
+        let opening = try await client.ask(add("opening") { $0.frames = FrameSet(1...240) }).job
+        _ = try await running("opening")
+        let closing = try await client.ask(add("closing")).job
+        func preview(_ change: (inout AddAsk) -> Void = { _ in }) async throws -> PreviewAsk.Answer {
+            try await client.ask(PreviewAsk(job: add("title", from: person, change)))
+        }
+        let usual = try await preview()
+        #expect(usual.name == "title" && usual.line == [opening, closing, nil] && usual.pauses == nil)
+        #expect(usual.startsNow == false && usual.reason?.isEmpty == false && usual.finish != nil)
+        let first = try await preview { $0.placement = .first }
+        #expect(first.line == [opening, nil, closing] && first.pauses == opening)
+        #expect(first.finish!.latest < usual.finish!.latest)
+        #expect(try await preview { $0.placement = .byHand(.next) }.line == [opening, nil, closing])
+        let small = try await preview { ($0.workload, $0.memoryBytes) = (.cpu, 1 << 20) }
+        #expect(small.startsNow == true && small.reason == nil)
+        await #expect(throws: Problem(.noSuchJob, "There is no job 99")) {
+            _ = try await preview { $0.waitsFor = [JobID(99)] }
+        }
+        await #expect(throws: Problem(.noSuchJob, "There is no job 99")) {
+            _ = try await preview { $0.placement = .byHand(.after(JobID(99))) }
+        }
+        // An agent's job waits in its usual place until the owner allows another one.
+        #expect(
+            try await client.ask(PreviewAsk(job: add("title", from: codex) { $0.placement = .first })).line
+                == [opening, closing, nil])
+        #expect(try store.everyJob().map(\.id) == [opening, closing])
+        // It is what happens when the job is added.
+        let added = try await client.ask(add("title", from: person)).job
+        #expect(try await client.ask(StatusAsk()).line.map(\.job) == [closing, added])
         try await close()
     }
 

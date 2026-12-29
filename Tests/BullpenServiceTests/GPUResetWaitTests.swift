@@ -217,6 +217,27 @@ struct GPUResetWaitTests {
         try await engine.cancel(job.id)
     }
 
+    @Test("A preview during the wait says that the job waits, and still where it would stand")
+    func preview() async throws {
+        defer { remove() }
+        let engine = try engine()
+        let job = try await engine.add(request("shot"))
+        _ = try await running("shot")
+        try await engine.cancel(job.id)
+        // Its program takes a moment to close, and has its place until then.
+        try await waitUntil("it has left") { await engine.usingTheGPU().0.isEmpty }
+        let next = try await engine.add(request("next"), placement: .byHand(.hold))
+        reset()
+        await engine.decide()
+        let preview = try await engine.preview(request("new"), at: .first)
+        #expect(preview.startsNow == false && preview.pauses == nil)
+        #expect(preview.line == [nil, next.id])
+        #expect(preview.reason?.contains("GPU reset") == true, "\(preview.reason ?? "")")
+        let added = try await engine.add(request("new"), placement: .first)
+        #expect(await engine.state(of: added).reason == preview.reason)
+        for id in [next.id, added.id] { try await engine.cancel(id) }
+    }
+
     @Test("A longer wait is for the next reset, and a shorter one counts at once")
     func changedWait() async throws {
         defer { remove() }

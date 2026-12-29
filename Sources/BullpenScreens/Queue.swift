@@ -11,12 +11,22 @@ public final class Queue {
         case notRunning
         case refused(String)
     }
-    public enum Screen: String, CaseIterable, Sendable { case live, mac }
+    public enum Screen: String, CaseIterable, Sendable { case live, mac, settings, new }
 
     private(set) var connection = Connection.looking
     private(set) var status: StatusAsk.Answer?
     private(set) var mac: MacReport?
     private(set) var issues: IssuesAsk.Answer?
+    /// What somebody has filled in for a new job. It stays while they look at another screen.
+    var draft = NewRender()
+    /// By name, as the service has them.
+    private(set) var settings: [String: SettingsAsk.Setting] = [:]
+    /// What waits for the owner, with what it would change.
+    private(set) var requests: [ChangeRequest] = []
+    /// The request somebody is looking at.
+    private(set) var pickedRequest: Int?
+    /// The test frame somebody is looking at.
+    var pickedFrame: Int?
     /// The job on screen with all its details.
     private(set) var shown: JobReport?
     /// Every finished frame of that job.
@@ -29,7 +39,13 @@ public final class Queue {
     /// The job somebody picked. Otherwise the app follows whatever is rendering.
     private(set) var picked: JobID?
 
+    /// Hears about what somebody may want to know, also without a window.
+    @ObservationIgnored public var onNews: (@MainActor ([News]) -> Void)?
+
+    /// The last answer that was looked through for news, and when it was asked for. It outlasts a service that is away.
+    @ObservationIgnored private var told: (status: StatusAsk.Answer, at: Date)?
     private let service: any Answering
+    private var requestsReadAt: ContinuousClock.Instant?
     private var macReadAt: ContinuousClock.Instant?
     private var issuesReadAt: ContinuousClock.Instant?
     /// What `frameTimes` is for.
@@ -55,12 +71,23 @@ public final class Queue {
     var next: JobReport? {
         status?.line.first { $0.needsAnswer != true && $0.state != .held }
     }
-    var waiting: [JobReport] { (status?.line ?? []).filter { $0.job != next?.job } }
+    /// Jobs whose test frames are ready to look at.
+    var approvals: [JobReport] { (status?.line ?? []).filter { $0.state == .needsApproval } }
+    var waiting: [JobReport] {
+        (status?.line ?? []).filter { $0.job != next?.job && $0.state != .needsApproval }
+    }
+    /// The render somebody paused, while nothing else runs.
+    var paused: JobReport? {
+        rendering.isEmpty ? (status?.line ?? []).first { $0.state == .paused && $0.startedAt != nil } : nil
+    }
+    var request: ChangeRequest? { requests.first { $0.id == pickedRequest } }
     var ended: [JobReport] { status?.ended ?? [] }
     private var everyJob: [JobReport] { rendering + (status?.line ?? []) + ended }
 
     /// The picked job, or else what renders, what comes next, and what ended last.
-    var current: JobID? { picked ?? (rendering.first ?? next ?? waiting.first ?? ended.first)?.job }
+    var current: JobID? {
+        picked ?? (rendering.first ?? next ?? approvals.first ?? waiting.first ?? ended.first)?.job
+    }
 
     /// How many unfinished jobs each sender has, the busiest one first.
     var senders: [(name: String, jobs: Int)] {
@@ -74,7 +101,15 @@ public final class Queue {
         pick(job)
     }
 
+    /// Shows a request beside the job it is about.
+    func pick(_ request: ChangeRequest) {
+        screen = .live
+        pick(request.job)
+        pickedRequest = request.id
+    }
+
     func pick(_ job: JobID) {
+        pickedRequest = nil
         // Whoever picks the render that is running wants to go on with the next one afterwards.
         picked = job == rendering.first?.job ? nil : job
         if shown?.job != job {
@@ -87,11 +122,22 @@ public final class Queue {
 
     // MARK: Asking
 
-    /// Runs for as long as a window shows the queue.
+    /// How many windows and menus show the queue right now.
+    private var viewers = 0
+
+    /// Asks more often while somebody looks. Returns when they don't any more.
+    func whileShown() async {
+        viewers += 1
+        defer { viewers -= 1 }
+        lookNow()
+        while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
+    }
+
+    /// Runs for as long as the app does. Without a window it still keeps the menu bar item and notifications up to date.
     public func follow() async {
         while !Task.isCancelled {
             await look()
-            let length = Duration.seconds(connection == .connected ? 1 : 2)
+            let length = Duration.seconds(viewers == 0 ? 10 : connection == .connected ? 1 : 2)
             let nap = Task { _ = try? await Task.sleep(for: length) }
             self.nap = nap
             await withTaskCancellationHandler {
@@ -107,21 +153,27 @@ public final class Queue {
 
     /// Asks for everything that is on screen once.
     func look() async {
+        let began = Date()
         do {
             let status = try await service.ask(StatusAsk())
+            let news = News.between(told, status)
+            told = (status, began)
             if self.status != status { self.status = status }
+            if !news.isEmpty { onNews?(news) }
             connection = .connected
             if let job = current {
                 try await lookAt(job)
             } else {
                 (shown, frameTimes, timesFor) = (nil, [], nil)
             }
+            try await lookAtRequests()
             let isDue = macReadAt.map { ContinuousClock.now - $0 > .milliseconds(2500) } ?? true
             if isDue {
                 let isInFull = screen == .mac
                 mac = try await service.ask(MacAsk(programs: isInFull, history: isInFull))
                 macReadAt = .now
             }
+            if screen == .settings, isDue || settings.isEmpty { keep(try await service.ask(SettingsAsk())) }
             if screen == .mac, issuesReadAt.map({ ContinuousClock.now - $0 > .seconds(20) }) ?? true {
                 issues = try await service.ask(IssuesAsk())
                 issuesReadAt = .now
@@ -129,7 +181,7 @@ public final class Queue {
         } catch let why as Client.Unreachable {
             // What was on screen may be wrong by now.
             (status, shown, mac, issues, macReadAt, issuesReadAt) = (nil, nil, nil, nil, nil, nil)
-            (frameTimes, timesFor) = ([], nil)
+            (frameTimes, timesFor, requests, requestsReadAt) = ([], nil, [], nil)
             switch why {
             case .notRunning: connection = .notRunning
             case .notAllowed: connection = .refused("This app isn't allowed to reach the Bullpen service.")
@@ -140,6 +192,19 @@ public final class Queue {
         } catch {
             // One answer that can't be read. The next look may do better.
         }
+    }
+
+    private func lookAtRequests() async throws {
+        let open = status?.requests ?? []
+        guard !open.isEmpty else {
+            if !requests.isEmpty { requests = [] }
+            return
+        }
+        // What a request would change moves with the queue, but not from one second to the next.
+        let isNew = open.map(\.id) != requests.map(\.id)
+        guard isNew || requestsReadAt.map({ ContinuousClock.now - $0 > .seconds(5) }) ?? true else { return }
+        requests = try await service.ask(RequestsAsk()).open
+        requestsReadAt = .now
     }
 
     private func lookAt(_ job: JobID) async throws {
@@ -166,8 +231,46 @@ public final class Queue {
     /// The person at this Mac. They may change every job.
     private static let person = Sender(name: "You", isPerson: true)
 
-    func control(_ job: JobID, _ action: ControlAsk.Action) async {
-        await change { try await $0.ask(ControlAsk(job: job, action: action, sender: Self.person)) }
+    func control(_ job: JobID, _ action: ControlAsk.Action, why: String? = nil) async {
+        await change { try await $0.ask(ControlAsk(job: job, action: action, sender: Self.person, why: why)) }
+    }
+
+    /// Everything that hasn't ended, what renders first.
+    var unfinished: [JobReport] { rendering + inLine }
+    var inLine: [JobReport] { status?.line ?? [] }
+
+    /// Where the job that is filled in would stand.
+    func preview() async throws -> PreviewAsk.Answer {
+        try await service.ask(PreviewAsk(job: try draft.ask(Self.person, path: NewRender.searchPath())))
+    }
+
+    /// Adds the job that is filled in, and shows it. If that fails, nothing that was typed is lost.
+    func add() async {
+        problem = nil
+        do {
+            let job = try await service.ask(try draft.ask(Self.person, path: NewRender.searchPath()))
+            draft = NewRender()
+            await look()
+            open(job.job)
+        } catch { problem = NewRenderScreen.words(error) }
+    }
+
+    /// Changes one setting. A value that the service refuses changes nothing, and the reason is shown.
+    func set(_ name: String, to value: String) async {
+        await tell { keep(try await $0.ask(SettingsAsk(name: name, value: value))) }
+    }
+
+    private func keep(_ answer: SettingsAsk.Answer) {
+        var known = answer.settings.count > 1 ? [:] : settings
+        for setting in answer.settings { known[setting.name] = setting }
+        if settings != known { settings = known }
+    }
+
+    func answer(_ request: Int, allows: Bool) async {
+        await tell {
+            _ = try await $0.ask(AnswerRequestAsk(request: request, allows: allows, sender: Self.person))
+            requests.removeAll { $0.id == request }
+        }
     }
     func place(_ job: JobID, _ placement: Placement) async {
         await change { try await $0.ask(PriorityAsk(job: job, placement: placement, sender: Self.person)) }
@@ -189,10 +292,16 @@ public final class Queue {
     }
 
     private func change(_ work: (any Answering) async throws -> JobReport) async {
-        do {
-            let report = try await work(service)
-            problem = nil
+        await tell {
+            let report = try await work($0)
             if shown?.job == report.job { shown?.state = report.state }
+        }
+    }
+
+    private func tell(_ work: (any Answering) async throws -> Void) async {
+        do {
+            try await work(service)
+            problem = nil
         } catch let refusal as Problem {
             problem = refusal.message
         } catch {

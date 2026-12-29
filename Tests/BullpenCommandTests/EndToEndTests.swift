@@ -519,15 +519,50 @@ final class EndToEndTests: Sendable {
         struct Version: Decodable { let v: ProtocolVersion }
         for command in [
             ["status"], ["settings"], ["settings", "retries"], ["mac"], ["feedback"],
-            ["watch", ".", "--once"], ["service"],
+            ["watch", ".", "--once"], ["service"], ["agents"],
         ] {
             let result = try await bullpen(all: command + ["--json"])
             #expect(try result.json(Version.self).v == .current, "\(command)")
         }
     }
 
+    @Test("An agent learns the guide only after somebody agreed, and forgets it without a trace")
+    func agents() async throws {
+        struct Answer: Decodable { var agents: [Entry] }
+        struct Entry: Decodable { var agent, state, file: String }
+        let user = folder.appending(path: "user")
+        try FileManager.default.createDirectory(at: user, withIntermediateDirectories: true)
+        let mine = ["BULLPEN_USER_FOLDER": user.path]
+        func states() async throws -> [String] {
+            try await bullpen("agents", "--json", variables: mine).json(Answer.self).agents.map(\.state)
+        }
+        func names() throws -> [String] { try FileManager.default.subpathsOfDirectory(atPath: user.path) }
+        #expect(try await states() == ["off", "off"])
+        let unasked = try await bullpen("agents", "on", "codex", variables: mine)
+        #expect(unasked.code == 2 && unasked.aside.contains("--yes"), "\(unasked.aside)")
+        #expect(try names().isEmpty)
+        #expect(try await bullpen("agents", "on", "codex", "--yes", variables: mine).code == 0)
+        #expect(try await states() == ["off", "on"])
+        let file = user.appending(path: ".agents/skills/bullpen/SKILL.md")
+        #expect(
+            try await String(contentsOf: file, encoding: .utf8) == bullpen("guide", "--skill").output)
+        try "mine".write(to: file, atomically: true, encoding: .utf8)
+        #expect(try await bullpen("agents", "off", "codex", variables: mine).code == 1, "it has changes")
+        #expect(try await bullpen("agents", "off", "codex", "--even-edited", variables: mine).code == 0)
+        #expect(try names().isEmpty)
+    }
+
     @Test("Uninstalling asks about jobs first, then leaves only the rendered frames")
     func uninstall() async throws {
+        // What it added for agents goes too, and one with changes stays.
+        let user = folder.appending(path: "user")
+        try FileManager.default.createDirectory(at: user, withIntermediateDirectories: true)
+        let mine = ["BULLPEN_USER_FOLDER": user.path]
+        for agent in ["codex", "claude-code"] {
+            #expect(try await bullpen("agents", "on", agent, "--yes", variables: mine).code == 0)
+        }
+        try "mine".write(
+            to: user.appending(path: ".claude/skills/bullpen/SKILL.md"), atomically: true, encoding: .utf8)
         let add = ["add", "--cpu", "--memory", "1MB", "--frames", "1-2", "--to", "out"]
         let script = ["--", "./render.sh", "{frame}", "{into}"]
         #expect(try await bullpen(all: add + script).code == 0)
@@ -544,7 +579,14 @@ final class EndToEndTests: Sendable {
         #expect(refused.code == 1 && refused.aside.contains("1 job hasn't ended"), "\(refused.aside)")
         let other = try await bullpen("uninstall", "--cancel-jobs", "--as", "Somebody else")
         #expect(other.code == 4 && other.aside.contains("belongs to Script"), "\(other.aside)")
-        let done = try await bullpen("uninstall", "--cancel-jobs")
+        let done = try await bullpen("uninstall", "--cancel-jobs", variables: mine)
+        #expect(
+            done.output.contains("You added or changed the guide for agents yourself, so it stays:"),
+            "\(done.output)")
+        #expect(
+            try FileManager.default.subpathsOfDirectory(atPath: user.path).sorted() == [
+                ".claude", ".claude/skills", ".claude/skills/bullpen", ".claude/skills/bullpen/SKILL.md",
+            ])
         #expect(done.code == 0 && done.output.hasPrefix("Bullpen is uninstalled."), "\(done.aside)")
         #expect(!FileManager.default.fileExists(atPath: home))
         let out = try FileManager.default.contentsOfDirectory(atPath: folder.appending(path: "out").path)

@@ -50,7 +50,8 @@ enum Describe {
             return "\(style.good("Completed.")) \(style.dim("\(job.name)\(frames)\(took)."))"
         case .failed: return "\(style.bad("Failed.")) \(job.name): \(job.reason ?? "the log may say why")"
         case .cancelled:
-            return "\(style.warn("Cancelled.")) \(style.dim("\(job.name). Finished frames are kept."))"
+            return "\(style.warn("Cancelled.")) \(job.reason.map { "\($0)\n" } ?? "")"
+                + style.dim("\(job.name). Finished frames are kept.")
         case .needsApproval:
             let tests = job.details?.testFrames.map { "\($0)" } ?? ""
             return "\(style.warn("Needs approval.")) \(style.dim("The test frames of \(job.name) are ready"))"

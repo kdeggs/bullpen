@@ -14,7 +14,7 @@ struct QueueTests {
         await queue.look()
         #expect(queue.connection == .connected && queue.current == JobID(12))
         #expect(queue.next?.job == JobID(13))
-        #expect(queue.waiting.map(\.job) == [14, 15].map { JobID($0) }, "one that needs approval isn't next")
+        #expect(queue.waiting.map(\.job) == [JobID(15)] && queue.approvals.map(\.job) == [JobID(14)])
         #expect(queue.senders.map(\.name) == ["Claude Code", "Codex"])
 
         queue.pick(JobID(15))
@@ -119,7 +119,8 @@ struct QueueTests {
     func pace() async throws {
         let service = try busyQueue()
         let queue = Queue(service)
-        let window = Task { await queue.follow() }
+        let app = Task { await queue.follow() }
+        let window = Task { await queue.whileShown() }
         while queue.connection != .connected { try await Task.sleep(for: .milliseconds(10)) }
         for id in [13, 14, 15, 12, 13, 14, 15, 13] {
             queue.pick(JobID(id))
@@ -130,8 +131,222 @@ struct QueueTests {
         let before = looks()
         try await Task.sleep(for: .milliseconds(2500))
         #expect(looks() - before <= 4)
+        #expect(looks() > before, "it goes on while somebody looks")
         window.cancel()
         await window.value
+        // Without a window it looks now and then, for the menu bar item and notifications.
+        try await Task.sleep(for: .milliseconds(1200))
+        let hidden = looks()
+        try await Task.sleep(for: .milliseconds(2500))
+        #expect(looks() == hidden)
+        app.cancel()
+        await app.value
+    }
+
+    @Test("A request is shown beside its job, answered once, and gone afterwards")
+    func requests() async throws {
+        let service = try busyQueue()
+        let queue = Queue(service)
+        await queue.look()
+        let request = try #require(queue.requests.first)
+        #expect(queue.request == nil, "nobody has picked it")
+        queue.pick(request)
+        await queue.look()
+        #expect(queue.request?.id == 3 && queue.shown?.job == JobID(15))
+        service.state.withLock { $0.refusal = Problem(.notPossibleNow, "Not now") }
+        await queue.answer(3, allows: true)
+        #expect(queue.problem == "Not now" && queue.requests.count == 1)
+        service.state.withLock { $0.refusal = nil }
+        await queue.answer(3, allows: true)
+        #expect(queue.requests.isEmpty && queue.request == nil && queue.problem == nil)
+        #expect(service.state.withLock { $0.changes } == ["allow request 3"])
+        // Picking a job leaves the request.
+        queue.pick(JobID(14))
+        #expect(queue.pickedRequest == nil)
+        await queue.control(JobID(14), .cancel, why: "Changes requested: The moon is too bright")
+        #expect(
+            service.state.withLock { $0.changes }.last
+                == "cancel 14: Changes requested: The moon is too bright")
+    }
+
+    @Test("What would happen is told in order, and only as far as it is known")
+    func consequences() throws {
+        let status = try busyQueue().state.withLock { $0.status }
+        var request = try #require(status.requests?.first)
+        let steps = Consequences(request, in: status).steps
+        #expect(
+            steps.map(\.title) == [
+                "Opening shot pauses after its frame", "Title card renders",
+                "Opening shot goes on afterwards",
+            ])
+        #expect(steps[0].detail == "All 96 finished frames are kept.")
+        #expect(steps[2].detail?.contains(", instead of ") == true)
+        request.effect?.changes[0].finishThen = nil
+        #expect(Consequences(request, in: status).steps.count == 2, "nobody knows when the card is done")
+        (request.kind, request.effect, request.job, request.name) = (
+            .init(.cancel), nil, JobID(12), "Opening shot"
+        )
+        #expect(
+            Consequences(request, in: status).steps == [
+                .init(title: "Opening shot ends right away", detail: "All 96 finished frames are kept.")
+            ])
+    }
+
+    @Test("It tells what happened once, and nothing that was so before it looked")
+    func news() async throws {
+        let service = try busyQueue()
+        let queue = Queue(service)
+        var heard: [News] = []
+        queue.onNews = { heard += $0 }
+        await queue.look()
+        await queue.look()
+        #expect(heard.isEmpty, "the test frames and the request were there before")
+        func change(_ work: (inout StatusAsk.Answer) -> Void) async -> [String] {
+            heard = []
+            service.state.withLock { work(&$0.status) }
+            for _ in 0..<2 { await queue.look() }
+            return heard.map { "\($0.kind.rawValue): \($0.title)" }
+        }
+        #expect(
+            await change {
+                var job = $0.line.remove(at: 0)
+                (job.state, job.endedAt, job.framesDone) = (.finished, Date(), 1)
+                $0.ended.insert(job, at: 0)
+            } == ["finished: Logo, still is completed"])
+        #expect(
+            await change { ($0.line[1].reason, $0.line[1].needsAnswer) = ("The drive is full", true) } == [
+                "needs_you: Title card can't go on"
+            ])
+        #expect(
+            await change {
+                ($0.rendering[0].state, $0.rendering[0].reason) = (
+                    .needsApproval, "The test frames are ready"
+                )
+                $0.line.append($0.rendering.removeFirst())
+            } == ["first_frames: Opening shot is ready to review"])
+        // One that somebody cancels or pauses themselves is no news.
+        #expect(await change { ($0.line[1].state, $0.line[1].reason) = (.cancelled, nil) }.isEmpty)
+        let request = ChangeRequest(
+            id: 9, state: .open, kind: .init(.cancel), job: JobID(12), name: "Opening shot",
+            requestedBy: "Codex",
+            at: Date())
+        #expect(await change { $0.requests!.append(request) } == ["needs_you: Cancel Opening shot?"])
+        #expect(heard.first?.text == "Requested by Codex" && heard.first?.id == "request-9")
+    }
+
+    @Test("A new render is added as it was filled in, and nothing typed is lost if that fails")
+    func newRender() async throws {
+        let service = try busyQueue()
+        let queue = Queue(service)
+        await queue.look()
+        queue.screen = .new
+        await #expect(throws: NewRender.Incomplete.self) { _ = try await queue.preview() }
+        queue.draft.source = .command
+        (queue.draft.command, queue.draft.directory) = ("./render.sh 'shot 7'", "/tmp")
+        let preview = try await queue.preview()
+        #expect(preview.line?.last == .some(nil))
+        #expect(
+            NewRenderScreen.words(preview, queue.draft, queue.unfinished)
+                == "Waiting for Title card to finish")
+        queue.draft.priority = .first
+        #expect(
+            NewRenderScreen.words(try await queue.preview(), queue.draft, queue.unfinished)
+                == "Starts once Opening shot has finished its frame")
+        service.state.withLock { $0.refusal = Problem(.badRequest, "A name can have up to 200 characters") }
+        let draft = queue.draft
+        await queue.add()
+        #expect(queue.problem == "A name can have up to 200 characters" && queue.draft == draft)
+        #expect(queue.screen == .new)
+        service.state.withLock { $0.refusal = nil }
+        await queue.add()
+        #expect(service.state.withLock { $0.changes } == ["add ./render.sh 'shot 7'"])
+        #expect(queue.screen == .live && queue.current == JobID(77) && queue.draft == NewRender())
+    }
+
+    @Test("A preview of a long queue shows the start and where the new job is")
+    func nearby() {
+        func shown(_ count: Int, new: Int) -> [Int] {
+            let places = (1...count).map {
+                NewRenderScreen.Place(place: $0, name: "\($0)", detail: "", isNew: $0 == new)
+            }
+            return NewRenderScreen.nearby(places).map(\.place)
+        }
+        #expect(shown(7, new: 7) == Array(1...7))
+        #expect(shown(40, new: 40) == [1, 2, 3, 39, 40] && shown(40, new: 20) == [1, 2, 3, 19, 20, 21])
+        #expect(shown(40, new: 1) == [1, 2, 3])
+    }
+
+    @Test("What happened between two looks, or while the service was away, is told too")
+    func newsAfterAWhile() async throws {
+        let service = try busyQueue()
+        let queue = Queue(service)
+        var heard: [String] = []
+        queue.onNews = { heard += $0.map(\.title) }
+        await queue.look()
+        func job(_ number: Int, addedAt: Date) -> JobReport {
+            var job = JobReport(
+                job: JobID(number), name: "Job \(number)", state: .failed, submittedBy: "Codex",
+                addedAt: addedAt,
+                command: ["x"])
+            job.endedAt = Date()
+            return job
+        }
+        service.state.withLock {
+            $0.status.ended = [job(91, addedAt: Date()), job(3, addedAt: Date(timeIntervalSinceNow: -9e5))]
+        }
+        await queue.look()
+        #expect(heard == ["Job 91 failed"], "the other one is old, and only back in the list")
+        service.state.withLock { $0.unreachable = .notRunning }
+        await queue.look()
+        service.state.withLock {
+            $0.unreachable = nil
+            var done = $0.status.rendering.removeFirst()
+            (done.state, done.endedAt) = (.finished, Date())
+            $0.status.ended.insert(done, at: 0)
+        }
+        await queue.look()
+        #expect(heard == ["Job 91 failed", "Opening shot is completed"])
+    }
+
+    @Test("A button says what happens, and a notification has the same ones")
+    func buttons() {
+        func request(_ kind: ChangeRequest.Kind, _ placement: Placement? = nil) -> ChangeRequest {
+            ChangeRequest(
+                id: 1, state: .open, kind: kind, job: JobID(1), name: "Shot", placement: placement,
+                requestedBy: "Codex", at: Date())
+        }
+        let places: [(Placement, String)] = [
+            (.first, "Move ahead"), (.byHand(.next), "Move ahead"), (.byHand(.after(JobID(2))), "Move ahead"),
+            (.background, "Move to background"), (.byHand(.hold), "Put on hold"),
+            (.automatic, "Let Bullpen decide"),
+        ]
+        for (place, words) in places { #expect(Wording.allows(request(.move, place)) == words) }
+        #expect(Wording.allows(request(.init(.resumeReplacing))) == "Resume and replace")
+        #expect(Wording.allows(request(.init(rawValue: "new"))) == "Allow it")
+        let all =
+            places.map { request(.move, $0.0) } + ControlAsk.Action.allCases.map { request(.init($0)) }
+            + [request(.move), request(.init(rawValue: "new"))]
+        for one in all {
+            let category = Notifications.categories.first { $0.identifier == Notifications.category(of: one) }
+            #expect(category?.actions.map(\.title) == [Wording.allows(one), Wording.declines(one)])
+        }
+        #expect(all.allSatisfy { Wording.allows($0) != Wording.declines($0) })
+    }
+
+    @Test("The menu bar says how far the render is, or that it is paused")
+    func menuBar() async throws {
+        let service = try busyQueue()
+        let queue = Queue(service)
+        #expect(MenuLabel.words(for: queue) == nil)
+        await queue.look()
+        #expect(MenuLabel.words(for: queue) == "40%")
+        service.state.withLock {
+            var job = $0.status.rendering.removeFirst()
+            (job.state, job.startedAt) = (.paused, Date())
+            $0.status.line.insert(job, at: 0)
+        }
+        await queue.look()
+        #expect(MenuLabel.words(for: queue) == "Paused" && queue.paused?.job == JobID(12))
     }
 
     @Test("It follows the queue until its window is gone")

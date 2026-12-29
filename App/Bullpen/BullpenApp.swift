@@ -1,16 +1,51 @@
+import AppKit
 import BullpenScreens
 import SwiftUI
 
 /// The Mac app. Everything it shows comes from the background service, through the same socket the command uses.
 @main
 struct BullpenApp: App {
-    @State private var queue = Queue(Line())
+    @NSApplicationDelegateAdaptor private var delegate: Delegate
+    @State private var queue: Queue
+    @State private var notifications: Notifications?
+    @Environment(\.openWindow) private var openWindow
+
+    init() {
+        let queue = Queue(Line())
+        _queue = State(initialValue: queue)
+        // For as long as the app runs, so that the menu bar item and notifications work without a window.
+        Task { await queue.follow() }
+    }
 
     var body: some Scene {
         // One queue, so one window.
-        Window("Bullpen", id: "main") { MainWindow(queue: queue) }
-            .windowStyle(.hiddenTitleBar)
-            .defaultSize(width: 1360, height: 880)
-            .commands { QueueCommands(queue: queue) }
+        Window("Bullpen", id: "main") {
+            MainWindow(queue: queue).onAppear { listen() }
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1360, height: 880)
+        .commands { QueueCommands(queue: queue) }
+
+        MenuBarExtra {
+            MenuPanel(queue: queue) { open() }
+        } label: {
+            // Also there when the app starts without its window.
+            MenuLabel(queue: queue).onAppear { listen() }
+        }
+        .menuBarExtraStyle(.window)
     }
+
+    private func listen() {
+        if notifications == nil { notifications = Notifications(queue) { open() } }
+    }
+
+    private func open() {
+        openWindow(id: "main")
+        NSApplication.shared.activate()
+    }
+}
+
+/// Without a window, the menu bar item and the notifications go on.
+private final class Delegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 }

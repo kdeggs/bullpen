@@ -375,14 +375,17 @@ struct NewJobTests {
                     atPath: file.path, contents: Data(), attributes: [.posixPermissions: 0o755]))
         }
         let (apps, bin) = (folder.appending(path: "Applications").path, folder.appending(path: "bin").path)
-        #expect(NewJob.found(["blender", "-a"], path: bin, applications: [apps]) == ["blender", "-a"])
+        #expect(
+            CommandLineText.found(["blender", "-a"], path: bin, applications: [apps]) == ["blender", "-a"])
         try make("Applications/Blender.app/Contents/MacOS/Blender")
         let app = apps + "/Blender.app/Contents/MacOS/Blender"
-        #expect(NewJob.found(["blender", "-a"], path: bin, applications: [apps]) == [app, "-a"])
-        #expect(NewJob.found(["ffmpeg"], path: bin, applications: [apps]) == ["ffmpeg"])
+        #expect(CommandLineText.found(["blender", "-a"], path: bin, applications: [apps]) == [app, "-a"])
+        #expect(CommandLineText.found(["ffmpeg"], path: bin, applications: [apps]) == ["ffmpeg"])
         try make("bin/blender")
         #expect(
-            NewJob.found(["blender", "-a"], path: "/x:" + bin, applications: [apps]) == ["blender", "-a"])
+            CommandLineText.found(["blender", "-a"], path: "/x:" + bin, applications: [apps]) == [
+                "blender", "-a",
+            ])
     }
 
     @Test("A command with a place for the frame runs once for each frame")

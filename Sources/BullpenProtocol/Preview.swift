@@ -1,0 +1,30 @@
+import BullpenCore
+import Foundation
+
+/// Where a job would stand if it were added right now. It is checked the same way, and nothing is saved.
+public struct PreviewAsk: Ask {
+    public static let name = "preview"
+    public var job: AddAsk
+    public init(job: AddAsk) { self.job = job }
+
+    public struct Answer: Codable, Hashable, Sendable {
+        /// What the job would be called.
+        public var name: String
+        /// The whole queue with this job in it, what renders now first. The place without a number is the new job's.
+        /// Missing if the Mac can't be read.
+        public var line: [JobID?]?
+        public var startsNow: Bool?
+        /// The render that would pause for it after its frame.
+        public var pauses: JobID?
+        /// Why it would wait.
+        public var reason: String?
+        /// When it should be done. Missing if nobody can say it.
+        public var finish: ChangeRequest.Effect.Finish?
+        /// On the drive of its output folder.
+        public var freeDiskBytes: Int64?
+        public init(name: String, freeDiskBytes: Int64? = nil) {
+            self.name = name
+            self.freeDiskBytes = freeDiskBytes
+        }
+    }
+}

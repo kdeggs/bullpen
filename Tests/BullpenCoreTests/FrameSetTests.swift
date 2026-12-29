@@ -9,7 +9,8 @@ struct FrameSetTests {
         "Reads what people type",
         arguments: [
             ("1-240", "1-240", 240), ("7", "7", 1), ("1, 60, 120", "1,60,120", 3), ("5-7,1-4", "1-7", 7),
-            ("1-10x3", "1,4,7,10", 4), ("-5--3", "-5--3", 3), ("-2-2", "-2-2", 5), ("3,3,2-4", "2-4", 3),
+            ("1-10x3", "1,4,7,10", 4), (" 1 - 10 x 3 , 12 ", "1,4,7,10,12", 5), ("-5--3", "-5--3", 3),
+            ("-2-2", "-2-2", 5), ("3,3,2-4", "2-4", 3),
         ])
     func parses(text: String, plain: String, count: Int) throws {
         let set = try FrameSet(parsing: text)
@@ -22,7 +23,7 @@ struct FrameSetTests {
         "Refuses what isn't a frame list",
         arguments: [
             ("", FrameSet.ParseError.empty), (" , ", .empty), ("1,,2", .notAFrame("")),
-            ("a", .notAFrame("a")),
+            ("a", .notAFrame("a")), ("1 60 120", .notAFrame("1 60 120")), ("1-2 4", .notAFrame("1-2 4")),
             ("9-1", .backwards("9-1")), ("1-9x0", .notAFrame("1-9x0")), ("1.5", .notAFrame("1.5")),
             ("99999999999999999999", .notAFrame("99999999999999999999")),
             ("-600000-600000", .tooManyFrames(limit: 1_000_000)),
