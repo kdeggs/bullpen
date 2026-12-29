@@ -105,6 +105,12 @@ do {
             }
         }
     }
+    Task(priority: .utility) {
+        while true {
+            try? await Task.sleep(for: .seconds(3600))
+            if !(isOnTrial && versions.isOnTrial) { await engine.clearReplaced() }
+        }
+    }
     Task {
         // Often enough for a chart. Each look takes half a second of a small program.
         while true {

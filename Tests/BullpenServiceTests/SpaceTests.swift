@@ -285,4 +285,26 @@ final class SpaceTests {
         #expect(try store.frames(of: job.id).map(\.frame) == [1, 2, 3])
         #expect(try names() == ["2.png"])
     }
+
+    @Test("Replaced versions go to the Trash after the days that the owner chose, and never without that")
+    func keepDays() async throws {
+        let time = Shared(Date())
+        let engine = try Engine(store: store, mac: PretendMac(), clock: { time.withLock { $0 } }) { _ in
+            throw NeverHappened(what: "a job started")
+        }
+        let job = try job(2)
+        try await render(1, of: job)
+        time.withLock { $0 += 400 * 86400 }
+        await engine.clearReplaced(space())
+        #expect(try inTrash().isEmpty)
+        try await engine.set("keep-replaced", to: "14d")
+        await engine.clearReplaced(space())
+        #expect(try inTrash() == ["frame 1"] && names() == ["1.png", "2.png"])
+        // One that is newer stays.
+        try await render(2, of: job)
+        time.withLock { $0 = Date() + 13 * 86400 }
+        await engine.clearReplaced(space())
+        #expect(try inTrash().count == 1)
+        await #expect(throws: (any Error).self) { try await engine.set("keep-replaced", to: "0d") }
+    }
 }

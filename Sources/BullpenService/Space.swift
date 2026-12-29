@@ -59,7 +59,10 @@ struct Space: Sendable {
         case kept, gone
     }
 
-    func trash(_ job: JobRecord, onlyReplaced: Bool) async throws -> TrashAsk.Answer {
+    /// - Parameter date: Only versions that were replaced before.
+    func trash(
+        _ job: JobRecord, onlyReplaced: Bool, before date: Date = .distantFuture
+    ) async throws -> TrashAsk.Answer {
         guard job.state.hasEnded else {
             throw Problem(.notPossibleNow, "\(job.request.name) hasn't ended, so its frames stay")
         }
@@ -126,7 +129,7 @@ struct Space: Sendable {
                 (answer.framesKept, answer.reason) = (answer.framesKept + 1, try why(error))
             }
         }
-        let versions = try store.replaced().filter { $0.job == job.id }
+        let versions = try store.replaced().filter { $0.job == job.id && $0.at < date }
         guard !versions.isEmpty else { return answer }
         let known = try await work(in: place) { _ in try ReplacedFrames.all(in: place) }.get()
         let names = Dictionary(grouping: known, by: \.id)
@@ -188,5 +191,20 @@ struct Space: Sendable {
             throw error
         }
         return bytes
+    }
+}
+
+extension Engine {
+    /// Moves replaced versions to the Trash once they are older than the owner wants to keep them.
+    public func clearReplaced() async { await clearReplaced(Space(store: store)) }
+
+    func clearReplaced(_ space: Space) async {
+        guard let days = settings.keepsReplacedDays, let all = try? store.replaced() else { return }
+        let limit = clock().addingTimeInterval(-Double(days) * 86400)
+        for id in Set(all.filter { $0.at < limit }.map(\.job)).sorted() {
+            guard let job = try? store.job(id), (try? beginTrash(id)) != nil else { continue }
+            _ = try? await space.trash(job, onlyReplaced: true, before: limit)
+            endTrash(id)
+        }
     }
 }
