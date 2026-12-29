@@ -29,6 +29,10 @@ struct NewJob: ParsableArguments {
         name: .customLong("env"), help: "Pass on this variable of yours. Only PATH is passed on otherwise.")
     var variables: [String] = []
     @Option(name: .long, help: "A note for whoever picks up the job next.") var note: String?
+    @Option(
+        name: .long,
+        help: "Why it should go ahead of somebody else's job. The owner of this Mac reads it and decides.")
+    var why: String?
     @Flag(name: .long, help: "It mostly uses the CPU, so it can run beside a GPU job.") var cpu = false
     @Flag(name: .long, help: "It mostly uses the GPU. That is what Bullpen expects, except for ffmpeg.")
     var gpu = false
@@ -71,6 +75,7 @@ struct NewJob: ParsableArguments {
         ask.allowPauses = noPauses ? false : nil
         ask.replaces = replace ? true : nil
         ask.note = note
+        ask.why = why
         return ask
     }
 

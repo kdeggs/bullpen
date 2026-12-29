@@ -54,6 +54,8 @@ public struct JobReport: Codable, Hashable, Sendable {
     /// It goes on only when somebody does something: approves it, or resumes it. Anything else it waits for, such as
     /// power, a drive or its hours, ends by itself.
     public var needsAnswer: Bool?
+    /// The request that waits for the owner, right after a job was added that wants to go ahead of somebody else's.
+    public var request: Int?
     /// The jobs that have to end or take a break before this one can start. Only in the answer to `show`.
     public var behind: [JobID]?
     /// Only in the answer to `show`.

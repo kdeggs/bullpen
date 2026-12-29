@@ -8,6 +8,7 @@ import Foundation
 public actor Desk {
     private let engine: Engine
     private let store: Store
+    private let requests: Requests
     private let workshop: Workshop
     private let station: MacStation
     private let caller: ProcessIdentity?
@@ -30,6 +31,7 @@ public actor Desk {
     ) {
         self.engine = engine
         self.store = store
+        requests = Requests(engine: engine, store: store)
         self.workshop = workshop
         self.station = station
         self.caller = caller
@@ -175,11 +177,22 @@ public actor Desk {
         case ControlAsk.name: return try await reply(ControlAsk.self) { try await control($0) }
         case PriorityAsk.name:
             return try await reply(PriorityAsk.self) { ask in
-                let job = try changeable(ask.job, by: ask.sender, to: "change its place")
+                let job = try find(ask.job)
                 if case .byHand(.after(let other)) = ask.placement { _ = try find(other) }
-                try await mayStand(at: ask.placement, job.id, asking: ask.sender)
+                guard ask.sender.owns(job.request.sender) else {
+                    throw try requests.ask(.move, job, to: ask.placement, by: ask.sender, why: ask.why)
+                }
+                if let other = try await overtaken(by: job.id, at: ask.placement, asking: ask.sender) {
+                    throw try requests.ask(
+                        .move, job, to: ask.placement, ahead: other, by: ask.sender, why: ask.why)
+                }
                 try await engine.place(ask.job, ask.placement, byOwner: ask.sender.isPerson == true)
                 return try await report(ask.job)
+            }
+        case RequestsAsk.name: return try await reply(RequestsAsk.self) { _ in try await requests.list() }
+        case AnswerRequestAsk.name:
+            return try await reply(AnswerRequestAsk.self) { ask in
+                try await requests.answer(ask) { try await self.perform($0) }
             }
         case NoteAsk.name:
             return try await reply(NoteAsk.self) { ask in
@@ -274,6 +287,8 @@ public actor Desk {
                 earliest: finish.map(\.lowerBound).max(), latest: finish.map(\.upperBound).max(),
                 unknownJobs: max(0, others))
         }
+        let open = try requests.open().compactMap(requests.shown)
+        answer.requests = open.isEmpty ? nil : open
         return answer
     }
 
@@ -300,52 +315,60 @@ public actor Desk {
         return job
     }
 
-    /// An agent sorts its own jobs as it likes, and never past somebody else's.
-    private func mayStand(at placement: Placement, _ id: JobID?, asking sender: Sender) async throws {
+    /// The job of somebody else that this place would go ahead of. An agent sorts only its own jobs as it likes.
+    private func overtaken(by id: JobID?, at placement: Placement, asking sender: Sender) async throws
+        -> JobRecord?
+    {
         if case .byHand(.after(let other)) = placement { _ = try find(other) }
-        guard sender.isPerson != true else { return }
-        let other = try await engine.overtaken(by: id, at: placement) { !sender.owns($0.request.sender) }
-        if let other {
+        guard sender.isPerson != true else { return nil }
+        return try await engine.overtaken(by: id, at: placement) { !sender.owns($0.request.sender) }
+    }
+
+    /// Does what the owner has allowed.
+    private func perform(_ request: Store.RequestRecord) async throws {
+        let owner = Sender(name: "You", isPerson: true)
+        if let action = request.kind.action {
+            _ = try await control(ControlAsk(job: request.job, action: action, sender: owner))
+        } else if request.kind == .move, let placement = request.placement {
+            try await engine.place(request.job, placement, byOwner: true)
+        } else {
             throw Problem(
-                .needsApproval,
-                "That would go ahead of \(other.request.name), which belongs to \(other.request.sender.name). Only the owner of this Mac can allow it"
-            )
+                .notPossibleNow, "This version of Bullpen doesn't know what request \(request.id) asks for")
         }
     }
 
     private func control(_ ask: ControlAsk) async throws -> JobReport {
-        let words =
-            switch ask.action {
-            case .pause: "pause it"
-            case .resume, .resumeReplacing: "resume it"
-            case .cancel: "cancel it"
-            case .approve: "approve its test frames"
-            case .stopAfterFrame: "stop it"
-            }
-        let job = try changeable(ask.job, by: ask.sender, to: words)
-        func refuse(_ why: String) -> Problem { Problem(.notPossibleNow, "\(job.request.name) \(why)") }
+        let job = try find(ask.job)
+        guard ask.sender.owns(job.request.sender) else {
+            // What can't be done anyway needs nobody to decide.
+            if let problem = problem(with: ask.action, job) { throw problem }
+            throw try requests.ask(.init(ask.action), job, by: ask.sender, why: ask.why)
+        }
+        if let problem = problem(with: ask.action, job) { throw problem }
         switch ask.action {
-        case .pause:
-            guard !job.state.hasEnded else { throw refuse("has ended already") }
-            try await engine.pause(ask.job)
+        case .pause: try await engine.pause(ask.job)
         case .resume, .resumeReplacing:
-            guard job.state != .finished else { throw refuse("is finished already") }
-            guard !job.request.isTurn || !job.state.hasEnded else {
-                throw refuse("ran in a terminal of its own. Start it there again")
-            }
-            guard job.state != .needsApproval else { throw refuse("needs approval first") }
             try await engine.resume(ask.job, replacing: ask.action == .resumeReplacing)
-        case .cancel:
-            guard !job.state.hasEnded else { throw refuse("has ended already") }
-            try await engine.cancel(ask.job)
-        case .stopAfterFrame:
-            guard !job.state.hasEnded else { throw refuse("has ended already") }
-            try await engine.stop(ask.job)
-        case .approve:
-            guard job.state == .needsApproval else { throw refuse("has no test frames to approve") }
-            try await engine.approve(ask.job)
+        case .cancel: try await engine.cancel(ask.job)
+        case .stopAfterFrame: try await engine.stop(ask.job)
+        case .approve: try await engine.approve(ask.job)
         }
         return try await report(ask.job)
+    }
+
+    private func problem(with action: ControlAsk.Action, _ job: JobRecord) -> Problem? {
+        func refuse(_ why: String) -> Problem { Problem(.notPossibleNow, "\(job.request.name) \(why)") }
+        switch action {
+        case .pause, .cancel, .stopAfterFrame:
+            return job.state.hasEnded ? refuse("has ended already") : nil
+        case .resume, .resumeReplacing:
+            if job.state == .finished { return refuse("is finished already") }
+            if job.request.isTurn, job.state.hasEnded {
+                return refuse("ran in a terminal of its own. Start it there again")
+            }
+            return job.state == .needsApproval ? refuse("needs approval first") : nil
+        case .approve: return job.state == .needsApproval ? nil : refuse("has no test frames to approve")
+        }
     }
 
     // MARK: New jobs
@@ -395,9 +418,16 @@ public actor Desk {
             allowPauses: ask.allowPauses ?? true, note: ask.note)
         request.replaces = ask.replaces ?? false
         let placement = ask.placement ?? .automatic
-        try await mayStand(at: placement, nil, asking: ask.sender)
-        let job = try await engine.add(request, placement: placement)
-        return try await report(job.id, isDetailed: true)
+        let other = try await overtaken(by: nil, at: placement, asking: ask.sender)
+        // It can wait in its usual place until somebody has decided.
+        let job = try await engine.add(request, placement: other == nil ? placement : .automatic)
+        var report = try await report(job.id, isDetailed: true)
+        if let other {
+            report.request = try requests.keep(
+                .move, job, to: placement, ahead: other, by: ask.sender, why: ask.why
+            ).id
+        }
+        return report
     }
 
     private func check(waitsFor: [JobID]?) throws {
@@ -462,7 +492,13 @@ public actor Desk {
             throw Problem(.notPossibleNow, WaitReason.tooBig(needs: need, most: most).sentence())
         }
         let placement = ask.placement ?? .automatic
-        try await mayStand(at: placement, nil, asking: ask.sender)
+        if let other = try await overtaken(by: nil, at: placement, asking: ask.sender) {
+            // The script waits in its terminal, so it asks once it has a place.
+            throw Problem(
+                .needsApproval,
+                "That would go ahead of \(other.request.name), which belongs to \(other.request.sender.name). Take a turn "
+                    + "without a place first, and then ask for one with bullpen priority")
+        }
         let request = JobRecord.Request(
             name: ask.name ?? Self.name(for: ask.command), command: ask.command, directory: ask.directory,
             environment: [:], sender: ask.sender, workload: ask.workload ?? Self.workload(of: ask.command),

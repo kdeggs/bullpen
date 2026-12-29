@@ -51,7 +51,13 @@ The same agent in the same project counts as the same sender, so a job from an e
 
 ## Other people's jobs
 
-Never stop a render you didn't start, inside or outside Bullpen. To go ahead of one, or to change it, ask the user. Don't change `bullpen settings` unless the user asks for it.
+Never stop a render you didn't start, inside or outside Bullpen. Bullpen lets you change only your own jobs. If you ask for more, the owner of the Mac decides:
+
+```
+bullpen priority 14 first --why "The noon review needs this card. It takes about 25 minutes"
+```
+
+It returns at once with exit code `4` and the number of the request, and nothing changes until they answer. `bullpen requests` says how. Say why in one or two sentences, tell the user that you asked, and go on with something else. Never answer a request yourself, and don't change `bullpen settings` unless the user asks for it.
 
 ## When something doesn't work
 

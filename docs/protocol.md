@@ -34,6 +34,8 @@ Check `code` in programs and show `message` to people. If the service couldn't r
 | `add` | Put a job in the queue |
 | `control` | An `action`: `pause`, `resume`, `cancel`, `approve`, or `stop_after_frame`. `resume_replacing` resumes and lets files that are in the way make room |
 | `priority` | Give a job another place in line: `automatic`, `first`, `background`, `next`, `after:12` or `hold` |
+| `requests` | What waits for the owner of the Mac to decide, and how the last requests were answered |
+| `answer_request` | The owner's answer: `"allows": true` does what was asked for, once |
 | `note` | Change the note a job carries |
 | `settings` | List the settings, or change one with `name` and `value` |
 | `prepare_update` | Makes room for another version of the service: nothing starts, renders pause after their frame, and the answer lists in `waits_for` what still has to end. It holds for 15 seconds, so keep asking until the list is empty. `is_called_off` ends it at once |
@@ -60,6 +62,8 @@ A script goes on while the service restarts, and keeps its place. Connect again 
 ### Who is asking
 
 `add`, `control`, `priority`, `note` and `turn` carry a `sender`: a `name`, and the `project` folder if there is one. The same name in the same project counts as the same sender. Without a project, only the same `session` does. `"is_person": true` stands for the owner of the Mac, who may change every job. This prevents mistakes between agents of one person. It isn't a security barrier.
+
+`control` and `priority` about somebody else's job, or going ahead of one, are kept as a request. The service refuses with `needs_approval`, and `request` in the problem is its number. `why` tells the owner the reason. `add` puts the job in its usual place and names the request in the answer. A request ends when its job does. `status` lists the open ones in `requests`.
 
 ## Rules
 

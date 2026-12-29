@@ -87,6 +87,27 @@ struct WordingTests {
         #expect(closed(own: nil, [(0, seven), (60, seven)]).isEmpty, "this script isn't part of a job")
     }
 
+    @Test("Requests say who asks for what, why, and what became of it")
+    func requests() {
+        let now = Date()
+        var open = ChangeRequest(
+            id: 3, state: .open, kind: .move, job: JobID(14), name: "Title card", placement: .first,
+            ahead: JobID(12), aheadName: "Opening shot", requestedBy: "Codex",
+            why: "The noon review needs this card", at: now)
+        let time = Reading.day(now)
+        let waiting = [
+            "Waiting for approval", "  3    Move Title card ahead of Opening shot?", "       Codex, \(time)",
+            "       The noon review needs this card",
+        ].joined(separator: "\n")
+        #expect(RequestsCommand.text(.init(open: [open], answered: []), plain) == waiting)
+        (open.state, open.kind, open.why, open.answeredAt) = (.declined, .init(.pause), nil, now)
+        #expect(
+            RequestsCommand.text(.init(open: [], answered: [open]), plain)
+                == "Answered\n  3    Declined. Pause Title card?\n       Codex, \(time)")
+        #expect(
+            RequestsCommand.text(.init(open: [], answered: []), plain) == "Nothing waits for approval.")
+    }
+
     @Test("Everything a new session needs to pick up a job")
     func show() {
         let text = ShowCommand.text(
