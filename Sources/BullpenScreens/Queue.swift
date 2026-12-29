@@ -335,6 +335,12 @@ public final class Queue {
         }
     }
 
+    /// Other versions of a frame of the job on the Frames screen.
+    func versions(of frame: Int) async -> [VersionsAsk.Version] {
+        guard let job = frames.job else { return [] }
+        return (try? await service.ask(VersionsAsk(job: job, frame: frame)).versions) ?? []
+    }
+
     func rerender(_ some: FrameSet) async {
         guard let job = frames.job else { return }
         await change { try await $0.ask(RerenderAsk(job: job, frames: some, sender: Self.person)) }

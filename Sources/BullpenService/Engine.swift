@@ -1629,9 +1629,7 @@ public actor Engine {
             // A long job takes a moment, and the queue must not wait for it.
             let frames = await Task.detached(priority: .utility) { [size] in
                 Self.checked(
-                    known, duringReset, Set(marked.frames), scene: job.findings.version, loading: loading,
-                    size: size,
-                    in: folder)
+                    known, duringReset, Set(marked.frames), of: job, loading: loading, size: size, in: folder)
             }.value
             frameList = .init(version: version, frames: frames, framesLeft: known.count { !$0.isSeen })
         }
@@ -1657,8 +1655,10 @@ public actor Engine {
 
     private static func checked(
         _ known: [Store.SeenFrame], _ duringReset: FrameSet,
-        _ marked: Set<Int>, scene: String?, loading: Double, size: (Int, Int)?, in folder: String?
+        _ marked: Set<Int>, of job: JobRecord, loading: Double, size: (Int, Int)?, in folder: String?
     ) -> [FramesAsk.Frame] {
+        let scene = job.findings.version
+        let look = job.findings.scene?.look
         let resets = Set(duringReset.frames)
         let first = firstOnes(known.map(\.frame), loading: loading)
         let facts = known.map { one in
@@ -1675,6 +1675,7 @@ public actor Engine {
             let (one, facts) = pair
             let shown = shown(one.frame, in: folder)
             let isSceneKnown = scene != nil && one.frame.scene != nil
+            let own = job.look(of: one.frame.scene)
             let notChecked = (notMade[shown.frame] ?? []) + (isSceneKnown ? [] : [.olderScene])
             return FramesAsk.Frame(
                 frame: shown.frame, file: shown.file, seconds: shown.seconds, at: shown.at,
@@ -1683,7 +1684,7 @@ public actor Engine {
                 isAgain: one.frame.isAgain ? true : nil,
                 flags: flags[shown.frame], notChecked: notChecked.isEmpty ? nil : notChecked,
                 brightness: facts.look?.brightness,
-                change: change, isChecked: one.frame.isChecked)
+                change: change, look: own == look ? nil : own, isChecked: one.frame.isChecked)
         }
     }
 
@@ -1825,6 +1826,10 @@ public actor Engine {
         report.engine = job.findings.scene?.engine
         report.width = job.findings.scene?.width
         report.height = job.findings.scene?.height
+        // Without the file, its frames are shown as plain light, and the app says so.
+        report.look = job.findings.scene?.look.flatMap {
+            FileManager.default.fileExists(atPath: $0) ? $0 : nil
+        }
         report.workload = job.request.workload
         report.memoryNeeded = job.findings.memoryBytes ?? job.request.memoryBytes
         report.secondsPerFrame = summary.averageSeconds
@@ -1899,7 +1904,7 @@ public actor Engine {
             scene.noiseThreshold = facts.noiseThreshold
             scene.denoiser = facts.denoiser
             scene.shutter = facts.shutter
-            scene.color = facts.color
+            scene.color = facts.color ?? facts.lookName
             scene.uncheckedFiles = job.findings.uncheckedFiles.flatMap { $0.isEmpty ? nil : $0.count }
             if let now = job.findings.version {
                 scene.olderFrames = try store.frames(of: job.id, .fromOtherScene(than: now))

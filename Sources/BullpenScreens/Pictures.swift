@@ -1,5 +1,5 @@
+import BullpenPictures
 import Foundation
-import ImageIO
 import SwiftUI
 import Synchronization
 
@@ -12,6 +12,8 @@ final class Pictures: Sendable {
         var path: String
         var at: Date
         var side: Int
+        /// How the scene shows its light, from the report of the job.
+        var look: String?
     }
     struct Picture: Sendable {
         var image: CGImage
@@ -166,43 +168,30 @@ final class Pictures: Sendable {
     }
 
     /// The picture as it is in the file, pixel for pixel. One 4K frame takes 66 MB, so only the last one is kept.
-    func full(_ path: String, _ at: Date) async -> CGImage? {
+    func full(_ path: String, _ at: Date, look: String? = nil) async -> CGImage? {
         // The large view and the small one beside it want the same picture at the same moment.
         let task = last.withLock { last in
-            if let last, last.path == path, last.at == at { return last.image }
-            let task = Task { await slots.use { Self.open(path) } }
-            last = (path, at, task)
+            if let last, last.path == path, last.at == at, last.look == look { return last.image }
+            let task = Task { await slots.use { PictureFile.open(path, look: look) } }
+            last = (path, at, look, task)
             return task
         }
         let image = await task.value
         // It may be there the next time.
-        if image == nil { last.withLock { if $0?.path == path, $0?.at == at { $0 = nil } } }
+        if image == nil { last.withLock { if $0?.path == path, $0?.at == at, $0?.look == look { $0 = nil } } }
         return image
     }
-    private let last = Mutex<(path: String, at: Date, image: Task<CGImage?, Never>)?>(nil)
+    private let last = Mutex<(path: String, at: Date, look: String?, image: Task<CGImage?, Never>)?>(nil)
 
-    static func open(_ path: String) -> CGImage? {
-        let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
-        return CGImageSourceCreateWithURL(URL(filePath: path) as CFURL, nil)
-            .flatMap { CGImageSourceCreateImageAtIndex($0, 0, options) }
+    /// When a file was saved, which tells one version of it from the next.
+    static func saved(_ path: String) -> Date {
+        let facts = try? FileManager.default.attributesOfItem(atPath: path)
+        return facts?[.modificationDate] as? Date ?? .distantPast
     }
 
     static func decode(_ key: Key) -> Picture? {
-        let url = URL(filePath: key.path)
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-            let facts = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-            let width = facts[kCGImagePropertyPixelWidth] as? Int,
-            let height = facts[kCGImagePropertyPixelHeight] as? Int
-        else { return nil }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceThumbnailMaxPixelSize: min(key.side, max(width, height)),
-        ]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-            return nil
-        }
-        return Picture(
-            image: image, width: width, height: height,
-            bytes: (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize)
+        guard let found = PictureFile.open(key.path, side: key.side, look: key.look) else { return nil }
+        let bytes = (try? URL(filePath: key.path).resourceValues(forKeys: [.fileSizeKey]))?.fileSize
+        return Picture(image: found.image, width: found.width, height: found.height, bytes: bytes)
     }
 }

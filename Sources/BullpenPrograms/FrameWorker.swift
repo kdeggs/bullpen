@@ -21,6 +21,10 @@ public struct SceneFacts: Hashable, Sendable, Codable {
     /// How long the shutter is open, as a part of a frame. Missing without motion blur.
     public var shutter: Double?
     public var color: String?
+    /// For files that hold light and no view: a picture that says how the program shows that light, and what the view is
+    /// called.
+    public var look: String?
+    public var lookName: String?
     /// Where the scene would save its frames.
     public var folder: String?
     /// The scene and the files it links to.

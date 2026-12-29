@@ -51,6 +51,8 @@ public struct Workshop: Sendable {
             return JobRun(job.id, store: store, worker: worker, rules: rules)
         }
         if let command = try? BlenderCommand(job.request.command) {
+            var environment = environment
+            environment["BULLPEN_LOOKS"] = home.looks.path(percentEncoded: false)
             let worker = BlenderWorker(
                 command, driver: driver, directory: setup.directory, environment: environment, log: setup.log)
             return JobRun(job.id, store: store, worker: worker, rules: rules)

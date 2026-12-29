@@ -28,6 +28,8 @@ public struct BullpenHome: Hashable, Sendable {
     public var socket: String { Self.path(folder.appending(path: "bullpend.sock")) }
     /// What render programs print, one file for each job.
     public var logs: URL { folder.appending(path: "logs", directoryHint: .isDirectory) }
+    /// How scenes show their light, for frames that hold no view.
+    public var looks: URL { folder.appending(path: "looks", directoryHint: .isDirectory) }
     public var feedback: URL { folder.appending(path: "feedback", directoryHint: .isDirectory) }
     /// The service itself, and the version before with a copy of the queue while a new one is tried.
     public var versions: URL { folder.appending(path: "service", directoryHint: .isDirectory) }

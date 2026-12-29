@@ -20,7 +20,9 @@ struct FrameView: View {
     @Environment(\.palette) private var palette
 
     private var key: Pictures.Key? {
-        shownFrame.flatMap { frame in frame.file.map { .init(path: $0, at: frame.at, side: 2400) } }
+        shownFrame.flatMap { frame in
+            frame.file.map { .init(path: $0, at: frame.at, side: 2400, look: frame.look ?? job.look) }
+        }
     }
     private var shownFrame: JobReport.LatestFrame? { chosen ?? job.latestFrame }
     private var shape: Double {

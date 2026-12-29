@@ -9,6 +9,12 @@ struct FramesScreen: View {
     @AppStorage("overlay") private var overlay = Overlay.basic
     @AppStorage("grid") private var hasGrid = false
     @State private var isFull = false
+    @AppStorage("contactSheet") private var isSheet = false
+    /// What the frame on screen can be compared with, and what somebody chose of that.
+    /// `nil` until they are known.
+    @State private var versions: [VersionsAsk.Version]?
+    @State private var comparison: Comparison?
+    @State private var wipe = 0.5
     @State private var stripPlace = ScrollPosition(idType: Int.self)
     /// The middle of what is shown at 100%, as a part of the picture.
     @State private var spot = UnitPoint.center
@@ -28,10 +34,21 @@ struct FramesScreen: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity).background(palette.stage)
         } else if let job = queue.shown, list.job == job.job, job.framesTotal != nil || !list.all.isEmpty {
-            HStack(spacing: 0) {
-                stage(job).frame(maxWidth: .infinity, maxHeight: .infinity)
-                palette.line.frame(width: 1)
-                FrameFacts(job: job, queue: queue, spot: $spot).frame(width: 290)
+            if isSheet {
+                VStack(alignment: .leading, spacing: 10) {
+                    head(job)
+                    if let problem = queue.problem { Notice(text: problem) { queue.problem = nil } }
+                    ContactSheet(queue: queue, rendered: Reading.frames(job).map { "\($0) frames rendered" })
+                    { isSheet = false }
+                    HStack { marked(job) }
+                }
+                .padding(.horizontal, 16).padding(.vertical, 12).background(palette.stage)
+            } else {
+                HStack(spacing: 0) {
+                    stage(job).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    palette.line.frame(width: 1)
+                    FrameFacts(job: job, queue: queue, spot: $spot).frame(width: 290)
+                }
             }
         } else {
             VStack(spacing: 10) {
@@ -50,9 +67,29 @@ struct FramesScreen: View {
             head(job)
             if let problem = queue.problem { Notice(text: problem) { queue.problem = nil } }
             Group {
-                if isFull, let file = list.current?.file {
+                if let frame = list.current, let file = frame.file, let comparison,
+                    let version = comparison.version(in: versions ?? [])
+                {
+                    CompareView(
+                        one: (
+                            .init(path: version.file, at: version.at, side: 2400, look: version.look),
+                            Self.title(version)
+                        ),
+                        other: (
+                            .init(path: file, at: frame.at, side: 2400, look: frame.look ?? job.look),
+                            "This one, \(Reading.day(frame.at))"
+                        ), wipe: $wipe)
+                } else if comparison != nil, let frame = list.current {
+                    Text(
+                        versions == nil
+                            ? "Looking for other versions"
+                            : "Frame \(frame.frame) has no other version to compare with"
+                    )
+                    .foregroundStyle(palette.quietOnStage)
+                } else if isFull, let file = list.current?.file {
                     FullFrame(
-                        frame: list.current!.frame, path: file, at: list.current!.at, spot: $spot,
+                        frame: list.current!.frame, path: file, at: list.current!.at,
+                        look: list.current!.look ?? job.look, spot: $spot,
                         steps: steps)
                 } else {
                     FrameView(
@@ -95,13 +132,34 @@ struct FramesScreen: View {
             }
             return .handled
         }
+        // Rendered again, it has one version more.
+        .task(id: list.current.map { "\($0.frame) \($0.at)" }) {
+            versions = nil
+            // Not for every frame that somebody only passes.
+            guard let frame = list.current?.frame, (try? await Task.sleep(for: .milliseconds(120))) != nil
+            else {
+                return
+            }
+            let found = await queue.versions(of: frame)
+            if !Task.isCancelled { versions = found }
+        }
         .onAppear { isFocused = true }
         // After the search field, the keys are for the frames again.
         .onChange(of: queue.leftSearch) { isFocused = true }
     }
 
+    static func title(_ version: VersionsAsk.Version) -> String {
+        version.job == nil && version.name == nil
+            ? "Replaced \(Reading.day(version.at))"
+            : [
+                version.name, version.job.map { "job \($0)" },
+                version.at == .distantPast ? nil : Reading.day(version.at),
+            ].compactMap(\.self)
+                .joined(separator: ", ")
+    }
+
     static func latest(_ frame: FramesAsk.Frame) -> JobReport.LatestFrame {
-        .init(frame: frame.frame, file: frame.file, seconds: frame.seconds, at: frame.at)
+        .init(frame: frame.frame, file: frame.file, seconds: frame.seconds, at: frame.at, look: frame.look)
     }
 
     // MARK: Above the picture
@@ -117,6 +175,14 @@ struct FramesScreen: View {
                     Button("\(filter.title) \(count)") { queue.frames.filter = filter }
                         .buttonStyle(PlainButton(isOn: list.filter == filter))
                         .accessibilityAddTraits(list.filter == filter ? .isSelected : [])
+                }
+            }
+            HStack(spacing: 4) {
+                Spacer().frame(width: 10)
+                ForEach([false, true], id: \.self) { sheet in
+                    Button(sheet ? "Contact sheet" : "Single frame") { isSheet = sheet }
+                        .buttonStyle(PlainButton(isOn: isSheet == sheet))
+                        .accessibilityAddTraits(isSheet == sheet ? .isSelected : [])
                 }
             }
             Choice(
@@ -141,28 +207,59 @@ struct FramesScreen: View {
             }
             Button("Composition grid") { hasGrid.toggle() }.buttonStyle(PlainButton(isOn: hasGrid)).disabled(
                 isFull)
+            if comparison != nil {
+                Button("Close comparison") { comparison = nil }.buttonStyle(PlainButton(isOn: true))
+                Text("A/B wipe").foregroundStyle(palette.quietOnStage).accessibilityHidden(true)
+                Slider(value: $wipe, in: 0...1).controlSize(.small).frame(maxWidth: 220).accessibilityLabel(
+                    "A/B wipe")
+            } else {
+                Menu("Compare") {
+                    ForEach(Comparison.choices(versions ?? []), id: \.comparison) { choice in
+                        Button(choice.title) { (comparison, isFull) = (choice.comparison, false) }
+                    }
+                    Divider()
+                    Button("Choose a picture") {
+                        if let file = Self.choosePicture() { (comparison, isFull) = (.file(file), false) }
+                    }
+                }
+                .menuStyle(.button).buttonStyle(PlainButton()).fixedSize()
+            }
             Button("100%") { isFull.toggle() }.buttonStyle(PlainButton(isOn: isFull))
                 .help(
                     "One pixel of the file is one pixel of the screen. Drag to move, or press Shift and an arrow"
                 )
-            Spacer()
-            if let again = job.details?.framesAgain {
-                Text("\(Words.count(again.count, "frame")) will render again").foregroundStyle(
-                    palette.quietOnStage)
-            }
-            let marked = list.marked
-            if !marked.isEmpty {
-                Button("Re-render marked (\(marked.count))") { Task { await queue.rerender(marked) } }
-                    .buttonStyle(PlainButton(isOn: true))
-            }
+            marked(job)
         }
+    }
+
+    @ViewBuilder private func marked(_ job: JobReport) -> some View {
+        Spacer()
+        if let again = job.details?.framesAgain {
+            Text("\(Words.count(again.count, "frame")) will render again").foregroundStyle(
+                palette.quietOnStage)
+        }
+        let marked = list.marked
+        if !marked.isEmpty {
+            Button("Re-render marked (\(marked.count))") { Task { await queue.rerender(marked) } }
+                .buttonStyle(PlainButton(isOn: true))
+        }
+    }
+
+    private static func choosePicture() -> String? {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.message = "Choose a picture to compare the frame with"
+        return panel.runModal() == .OK ? panel.url?.path(percentEncoded: false) : nil
     }
 
     private var strip: some View {
         ScrollView(.horizontal) {
             LazyHStack(spacing: 6) {
                 ForEach(list.shown) { frame in
-                    StripFrame(frame: frame, isPicked: frame.frame == list.picked, hasKeys: isFocused) {
+                    StripFrame(
+                        frame: frame, look: queue.shown?.look, isPicked: frame.frame == list.picked,
+                        hasKeys: isFocused
+                    ) {
                         queue.frames.pick(frame.frame)
                         isFocused = true
                     }
@@ -293,6 +390,7 @@ private struct WhichJob: View {
 struct StripFrame: View {
     static let side = 160
     let frame: FramesAsk.Frame
+    let look: String?
     let isPicked: Bool
     /// Whether the arrow keys go from frame to frame.
     let hasKeys: Bool
@@ -300,8 +398,11 @@ struct StripFrame: View {
     @State private var picture: Pictures.Picture?
     @Environment(\.palette) private var palette
 
-    private var key: Pictures.Key? { frame.file.map { .init(path: $0, at: frame.at, side: Self.side) } }
-    private var words: String {
+    private var key: Pictures.Key? {
+        frame.file.map { .init(path: $0, at: frame.at, side: Self.side, look: frame.look ?? look) }
+    }
+    private var words: String { Self.words(frame) }
+    static func words(_ frame: FramesAsk.Frame) -> String {
         ([
             "Frame \(frame.frame)", frame.seconds.map { "rendered in \(Words.clock($0))" },
             frame.isMarked == true ? "marked" : nil, frame.isAgain == true ? "rendered again" : nil,
@@ -353,6 +454,7 @@ struct FullFrame: View {
     let frame: Int
     let path: String
     let at: Date
+    var look: String?
     @Binding var spot: UnitPoint
     /// How far somebody has gone with the keys.
     struct Steps: Equatable { var (x, y) = (0, 0) }
@@ -368,12 +470,12 @@ struct FullFrame: View {
             spoken(movable(size), size)
         }
         .clipped()
-        .task(id: "\(path)\(at)") {
+        .task(id: "\(path)\(at)\(look ?? "")") {
             // The picture before belongs to another frame.
             (image, isGone) = (nil, false)
             // Whoever goes through many frames quickly wants to see the last one, and not wait for all the others.
             guard (try? await Task.sleep(for: .milliseconds(60))) != nil else { return }
-            let new = await Pictures.shared.full(path, at)
+            let new = await Pictures.shared.full(path, at, look: look)
             guard !Task.isCancelled else { return }
             (image, isGone) = (new, new == nil)
         }
@@ -490,6 +592,11 @@ struct FrameFacts: View {
                     }
                     .padding(.bottom, 10)
                     rows(frame)
+                    if let file = frame.file {
+                        heading("Histogram")
+                        HistogramView(
+                            key: .init(path: file, at: frame.at, side: 2400, look: frame.look ?? job.look))
+                    }
                     heading("Automatic checks")
                     ForEach(Self.checks(frame, job, isSeen: frame.brightness != nil), id: \.name) { check in
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -503,7 +610,11 @@ struct FrameFacts: View {
                     }
                     if let file = frame.file {
                         heading("Frame \(frame.frame) at 100%")
-                        FullFrame(frame: frame.frame, path: file, at: frame.at, spot: $spot).frame(
+                        FullFrame(
+                            frame: frame.frame, path: file, at: frame.at, look: frame.look ?? job.look,
+                            spot: $spot
+                        )
+                        .frame(
                             height: 160)
                         VStack(alignment: .leading, spacing: 8) {
                             Button("Show in Finder") {
@@ -554,10 +665,25 @@ struct FrameFacts: View {
                 [scene?.bitDepth.map { "\($0)-bit" }, scene?.format.map(Reading.format)].compactMap(\.self)
                     .joined(separator: " "),
             ].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: ", "))
+        Row("Color", Self.color(job, frame))
         Row("Saved", Reading.day(frame.at))
         Row("Samples", scene?.samples.map { "\($0)" })
         Row("Average brightness", frame.brightness.map { Wording.percent($0 * 100) })
         Row("Tries", frame.tries > 1 ? "\(frame.tries)" : nil)
+    }
+
+    /// Files that hold light have no colors of their own, so it says whose these are.
+    static func color(_ job: JobReport, _ frame: FramesAsk.Frame) -> String? {
+        let scene = job.details?.scene
+        guard let file = frame.file, ["exr", "hdr"].contains((file as NSString).pathExtension.lowercased())
+        else {
+            return scene?.color
+        }
+        if frame.look != nil { return "As an earlier version of the scene showed it" }
+        if job.look != nil {
+            return scene?.color.map { "\($0), as the scene shows it" } ?? "As the scene shows it"
+        }
+        return "Plain light, without the view of the scene"
     }
 
     struct Check: Equatable {

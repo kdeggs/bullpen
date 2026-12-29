@@ -52,7 +52,9 @@ struct RemovalTests {
             $0.startedAt = Date()
             $0.findings.program = program
         }
-        for name in ["logs/job-1.log", "feedback/1.json", "service.log"] { try write("home/\(name)") }
+        for name in [
+            "logs/job-1.log", "feedback/1.json", "looks/0a1b_-2.5.png", "looks/tmp8_x.png", "service.log",
+        ] { try write("home/\(name)") }
         try write("out/0001.png")
         return "\(store.id)-job\(job.id)"
     }

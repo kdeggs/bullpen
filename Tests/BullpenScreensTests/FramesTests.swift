@@ -1,5 +1,6 @@
 import AppKit
 import BullpenCore
+import BullpenPictures
 import BullpenProtocol
 import CoreGraphics
 import Foundation
@@ -212,6 +213,64 @@ struct FramesTests {
         #expect(middle.redComponent < 0.1, "the white one came late")
     }
 
+    @Test("The histogram counts the pixels of the picture, and letterboxes don't press it flat")
+    func histogram() throws {
+        let context = CGContext(
+            data: nil, width: 100, height: 100, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        // Black bars, then two halves of one color each, one twice as large as the other.
+        context.setFillColor(red: 0, green: 0, blue: 0, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 100, height: 100))
+        context.setFillColor(red: 0.5, green: 0.25, blue: 0.75, alpha: 1)
+        context.fill(CGRect(x: 0, y: 20, width: 100, height: 40))
+        context.setFillColor(red: 0.5, green: 0.9, blue: 0.25, alpha: 1)
+        context.fill(CGRect(x: 0, y: 60, width: 100, height: 20))
+        let image = try #require(context.makeImage())
+        let histogram = try #require(Histogram(image))
+        func peaks(_ values: [Double]) -> [Int] { values.indices.filter { values[$0] > 0 } }
+        #expect(peaks(histogram.red) == [0, 32] && histogram.red[32] == 1)
+        #expect(peaks(histogram.green) == [0, 16, 57] && abs(histogram.green[16] - 2.0 / 3) < 0.01)
+        #expect(peaks(histogram.blue) == [0, 16, 47] && abs(histogram.blue[16] - 1.0 / 3) < 0.01)
+        // The bars count, too, although they would press the curves flat.
+        #expect(histogram.words == "60% dark, 20% medium, 20% bright", "\(histogram.words)")
+    }
+
+    @Test("A comparison goes along from frame to frame, and says so where there is nothing to compare")
+    func comparison() {
+        func version(_ day: Double, _ job: Int?) -> VersionsAsk.Version {
+            .init(
+                file: "/\(day)", at: Date(timeIntervalSince1970: day * 86400), job: job.map { JobID($0) },
+                name: job.map { "Shot \($0)" })
+        }
+        let versions = [version(5, 3), version(4, nil), version(3, nil), version(2, 1)]
+        let choices = Comparison.choices(versions)
+        #expect(choices.map(\.comparison) == [.replaced, .job(JobID(3), "Shot 3"), .job(JobID(1), "Shot 1")])
+        #expect(Comparison.replaced.version(in: versions)?.file == "/4.0")
+        #expect(Comparison.job(JobID(1), "").version(in: versions)?.file == "/2.0")
+        #expect(
+            Comparison.job(JobID(9), "").version(in: versions) == nil
+                && Comparison.replaced.version(in: []) == nil)
+        #expect(FramesScreen.title(versions[0]).hasPrefix("Shot 3, job 3"))
+        #expect(FramesScreen.title(versions[1]).hasPrefix("Replaced"))
+        let gone = Comparison.file("/none/still.png").version(in: [])
+        #expect(gone.map(FramesScreen.title) == "still.png", "nobody knows when it was saved")
+    }
+
+    @Test("The arrows go through the contact sheet row by row")
+    func sheet() {
+        #expect(
+            ContactSheet.columns(in: 1232, size: 96) == 11 && ContactSheet.columns(in: 50, size: 320) == 1)
+        var list = list((1...30).map { frame($0) })
+        list.pick(15)
+        list.move(by: 11)
+        #expect(list.picked == 26)
+        list.move(by: 11)
+        #expect(list.picked == 30)
+        list.move(by: -11)
+        #expect(list.picked == 19)
+    }
+
     @Test(
         "Timecodes",
         arguments: [(809, 24.0, "00:00:33:17"), (0, 25, "00:00:00:00"), (90_061, 25, "01:00:02:11")])
@@ -421,7 +480,7 @@ struct FramesTests {
 
         let source = try #require(CGImageSourceCreateWithURL(file as CFURL, nil))
         let truth = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
-        let opened = try #require(Pictures.open(file.path))
+        let opened = try #require(PictureFile.open(file.path))
         #expect(opened.width == 211 && opened.height == 119)
         for spot in [UnitPoint.center, .topLeading, .bottomTrailing, UnitPoint(x: 0.2, y: 0.9)] {
             let part = FullFrame.part(of: opened, around: spot, 60, 40)

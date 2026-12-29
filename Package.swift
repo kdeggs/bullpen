@@ -19,6 +19,7 @@ let package = Package(
         .target(name: "BullpenProtocol", dependencies: ["BullpenCore"]),
         .target(name: "BullpenPrograms", dependencies: ["BullpenCore", "BullpenMac"]),
         .target(name: "BullpenMac"),
+        .target(name: "BullpenPictures"),
         .target(name: "BullpenFrames", dependencies: ["BullpenCore"]),
         .target(
             name: "BullpenService",
@@ -33,7 +34,8 @@ let package = Package(
             // The skill for agents and the guide are the same text.
             resources: [.embedInCode("Resources/SKILL.md")]),
         .target(
-            name: "BullpenScreens", dependencies: ["BullpenCore", "BullpenProtocol", "BullpenSetup"],
+            name: "BullpenScreens",
+            dependencies: ["BullpenCore", "BullpenPictures", "BullpenProtocol", "BullpenSetup"],
             resources: [.copy("Fonts")]),
         .target(
             name: "BullpenCommand",
@@ -49,6 +51,7 @@ let package = Package(
         .testTarget(name: "BullpenProtocolTests", dependencies: ["BullpenProtocol"]),
         .testTarget(name: "BullpenProgramsTests", dependencies: ["BullpenPrograms"]),
         .testTarget(name: "BullpenMacTests", dependencies: ["BullpenMac"]),
+        .testTarget(name: "BullpenPicturesTests", dependencies: ["BullpenPictures"]),
         .testTarget(name: "BullpenFramesTests", dependencies: ["BullpenCore", "BullpenFrames"]),
         .testTarget(
             name: "BullpenCommandTests",

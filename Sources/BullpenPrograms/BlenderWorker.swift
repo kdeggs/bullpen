@@ -27,6 +27,8 @@ public actor BlenderWorker: FrameWorker {
         var denoiser: String?
         var shutter: Double?
         var color: String?
+        var look: String?
+        var lookName: String?
     }
     private struct Request: Encodable {
         var `do`: String
@@ -162,6 +164,7 @@ public actor BlenderWorker: FrameWorker {
         facts.denoiser = event.denoiser
         facts.shutter = event.shutter
         facts.color = event.color
+        (facts.look, facts.lookName) = (event.look, event.lookName)
         facts.folder = event.folder
         facts.files = event.files ?? []
         facts.frames = asked

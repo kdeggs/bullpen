@@ -1,0 +1,158 @@
+import BullpenCore
+import BullpenProtocol
+import SwiftUI
+
+/// All frames at once, small, to see at a glance which ones stand out.
+struct ContactSheet: View {
+    let queue: Queue
+    /// How many of them there are.
+    let rendered: String?
+    /// Goes back to one frame.
+    let open: () -> Void
+    @AppStorage("sheetSize") private var size = 96.0
+    @State private var columns = 1
+    @FocusState private var isFocused: Bool
+    @Environment(\.palette) private var palette
+
+    static let sizes = 96.0...320.0
+    private static let gap = 8.0
+    private var list: FrameList { queue.frames }
+
+    static func columns(in width: Double, size: Double) -> Int { max(1, Int((width + gap) / (size + gap))) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(
+                    [rendered, "Click to mark a frame", "Double-click to open it"].compactMap(\.self).joined(
+                        separator: ". ")
+                ).foregroundStyle(palette.quietOnStage)
+                Spacer()
+                Text("Thumbnail size").foregroundStyle(palette.quietOnStage).accessibilityHidden(true)
+                Slider(value: $size, in: Self.sizes).frame(width: 130).controlSize(.small)
+                    .accessibilityLabel("Thumbnail size")
+            }
+            GeometryReader { place in
+                ScrollViewReader { reader in
+                    ScrollView {
+                        LazyVGrid(
+                            columns: Array(
+                                repeating: GridItem(.flexible(), spacing: Self.gap),
+                                count: Self.columns(in: place.size.width - 8, size: size)),
+                            spacing: 10
+                        ) {
+                            ForEach(list.shown) { frame in
+                                SheetFrame(
+                                    frame: frame, isPicked: frame.frame == list.picked && isFocused,
+                                    side: size > 160 ? 400 : StripFrame.side, look: queue.shown?.look,
+                                    mark: { mark(frame.frame) },
+                                    open: {
+                                        queue.frames.pick(frame.frame)
+                                        open()
+                                    })
+                            }
+                        }
+                        .padding(4)
+                    }
+                    .onChange(of: list.picked) { if let picked = list.picked { reader.scrollTo(picked) } }
+                }
+                .onChange(of: [place.size.width, size], initial: true) {
+                    columns = Self.columns(in: place.size.width - 8, size: size)
+                }
+            }
+            .overlay {
+                if list.shown.isEmpty {
+                    Text(list.all.isEmpty ? "No frame is finished yet" : "No frames here")
+                        .foregroundStyle(palette.quietOnStage)
+                }
+            }
+        }
+        .focusable().focusEffectDisabled().focused($isFocused)
+        .onMoveCommand { direction in
+            switch direction {
+            case .left: queue.frames.move(by: -1)
+            case .right: queue.frames.move(by: 1)
+            case .up: queue.frames.move(by: -columns)
+            case .down: queue.frames.move(by: columns)
+            @unknown default: break
+            }
+        }
+        .onKeyPress(.return) {
+            open()
+            return .handled
+        }
+        .onKeyPress("m") {
+            if let picked = list.picked { mark(picked) }
+            return .handled
+        }
+        .onAppear { isFocused = true }
+        .onChange(of: queue.leftSearch) { isFocused = true }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Contact sheet")
+    }
+
+    private func mark(_ number: Int) {
+        guard let frame = list.all.first(where: { $0.frame == number }) else { return }
+        queue.frames.pick(number)
+        isFocused = true
+        Task { await queue.mark(number, frame.isMarked != true) }
+    }
+}
+
+private struct SheetFrame: View {
+    let frame: FramesAsk.Frame
+    let isPicked: Bool
+    let side: Int
+    let look: String?
+    let mark: () -> Void
+    let open: () -> Void
+    @State private var picture: Pictures.Picture?
+    @Environment(\.palette) private var palette
+
+    private var key: Pictures.Key? {
+        frame.file.map { .init(path: $0, at: frame.at, side: side, look: frame.look ?? look) }
+    }
+
+    var body: some View {
+        let label = frame.isMarked == true ? "Marked" : frame.flags?.first?.short
+        VStack(spacing: 3) {
+            Color.hex(0x101111).aspectRatio(16 / 9, contentMode: .fit)
+                .overlay {
+                    if let picture = picture ?? key.flatMap(Pictures.shared.known) {
+                        Image(decorative: picture.image, scale: 1).resizable().scaledToFit()
+                    }
+                }
+                .clipped()
+                .overlay(alignment: .bottomLeading) {
+                    if let label {
+                        Text(label).font(.text(11, .semibold)).foregroundStyle(Color.hex(0x1a1206))
+                            .padding(.horizontal, 6).padding(.vertical, 2).background(palette.amber)
+                    }
+                }
+                .overlay {
+                    if label != nil { Rectangle().stroke(palette.amber, lineWidth: 2) }
+                    if isPicked {
+                        Rectangle().inset(by: label == nil ? 0 : 3).stroke(palette.text, lineWidth: 2)
+                    }
+                }
+            HStack {
+                Text("\(frame.frame)")
+                Spacer(minLength: 0)
+                Text(frame.seconds.map { Words.clock($0) } ?? "")
+                    .foregroundStyle(isSlow ? palette.amber : palette.quietOnStage)
+            }
+            .font(.small).lineLimit(1)
+        }
+        .contentShape(.rect)
+        .gesture(TapGesture(count: 2).onEnded(open).exclusively(before: TapGesture().onEnded(mark)))
+        .task(id: key) { if let key, let new = await Pictures.shared.picture(key) { picture = new } }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(StripFrame.words(frame))
+        .accessibilityAddTraits(isPicked ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction(.default, open)
+        .accessibilityAction(
+            named: frame.isMarked == true ? "Take the mark away" : "Mark for re-render", mark)
+    }
+
+    private var isSlow: Bool { frame.flags?.contains { $0.kind == .slow } == true }
+}

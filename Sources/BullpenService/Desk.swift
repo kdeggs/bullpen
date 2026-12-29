@@ -205,6 +205,10 @@ public actor Desk {
             return try await reply(FramesAsk.self) { ask in
                 try await engine.frames(of: ask.job, since: ask.since)
             }
+        case VersionsAsk.name:
+            return try await reply(VersionsAsk.self) { ask in
+                .init(versions: try await FrameVersions(store: store).list(try find(ask.job), ask.frame))
+            }
         case FindAsk.name: return try await reply(FindAsk.self) { try await find($0.text) }
         case PreviewAsk.name:
             return try await reply(PreviewAsk.self) { ask in

@@ -45,6 +45,8 @@ public struct JobReport: Codable, Hashable, Sendable {
     public var engine: String?
     public var width: Int?
     public var height: Int?
+    /// A picture that says how the scene shows its light, if the frames hold light and no view, such as OpenEXR.
+    public var look: String?
     public var workload: Workload?
     /// How much memory Bullpen keeps free for it before it starts.
     public var memoryNeeded: Int64?
@@ -106,7 +108,10 @@ extension JobReport {
         public var file: String?
         public var seconds: Double?
         public var at: Date
-        public init(frame: Int, file: String?, seconds: Double?, at: Date) {
+        /// As in the report of the job, if this one was rendered with another look.
+        public var look: String?
+        public init(frame: Int, file: String?, seconds: Double?, at: Date, look: String? = nil) {
+            self.look = look
             self.frame = frame
             self.file = file
             self.seconds = seconds

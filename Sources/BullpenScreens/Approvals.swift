@@ -209,7 +209,7 @@ struct ReviewScreen: View {
                         queue.pickedFrame = frame.frame
                     } label: {
                         VStack(alignment: .leading, spacing: 5) {
-                            SmallFrame(frame: frame).frame(width: 208, height: 117).clipped()
+                            SmallFrame(frame: frame, look: job.look).frame(width: 208, height: 117).clipped()
                                 .overlay { if isShown { Rectangle().stroke(palette.text, lineWidth: 2) } }
                             HStack {
                                 Text("Frame \(frame.frame)").font(.strong)
@@ -269,9 +269,12 @@ struct ReviewScreen: View {
 
 private struct SmallFrame: View {
     let frame: JobReport.LatestFrame
+    let look: String?
     @State private var picture: Pictures.Picture?
 
-    private var key: Pictures.Key? { frame.file.map { .init(path: $0, at: frame.at, side: 480) } }
+    private var key: Pictures.Key? {
+        frame.file.map { .init(path: $0, at: frame.at, side: 480, look: look) }
+    }
 
     var body: some View {
         ZStack {
