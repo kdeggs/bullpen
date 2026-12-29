@@ -46,7 +46,8 @@ Call `bullpen checkpoint` between two frames. It returns at once, or after a qui
 1. `bullpen status` lists the jobs, and `bullpen show <job>` has the note, command, folder and progress.
 2. `bullpen resume <job>` goes on with a job that is paused, failed or cancelled. Finished frames aren't rendered again.
 3. `bullpen check <folder>` finds damaged, empty, jumping or slow frames, whoever rendered them. `bullpen rerender <job> 95,143` renders only those again. A flag is a hint, not a verdict: ask the user before you render a frame again only because it looks unusual.
-4. Leave a note for the next session: `bullpen note <job> "Night version. Check frame 88"`.
+4. `bullpen export <folder> --fps 24 --format h264:1080p` makes a video from finished frames, and `--then './done.sh {state} {folder}'` on a job runs something once it has ended.
+5. Leave a note for the next session: `bullpen note <job> "Night version. Check frame 88"`.
 
 The same agent in the same project counts as the same sender, so a job from an earlier session is yours.
 

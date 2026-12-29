@@ -79,6 +79,7 @@ Planned for the first release: comparing frames, playing them, and exporting vid
 | Follow a render that's already running | `bullpen watch <folder>` |
 | See the queue, or one job | `bullpen status`, `bullpen show <job>` |
 | Wait for a job in a script | `bullpen wait <job> --timeout 9m` |
+| Make a video from finished frames | `bullpen export <folder> --fps 24 --format h264:1080p` |
 | See how the Mac is doing | `bullpen mac` |
 | Change how the Mac is shared | `bullpen settings` |
 

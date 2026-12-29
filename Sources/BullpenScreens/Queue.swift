@@ -42,6 +42,9 @@ public final class Queue {
     }
     /// The frames of the job that is shown, on the Frames screen.
     var frames = FrameList()
+    /// The videos that somebody makes from the frames of a job, on the Frames screen.
+    var exporting: VideoExporting?
+    let playback = Playback()
     /// What somebody has filled in for a new job. It stays while they look at another screen.
     var draft = NewRender()
     private(set) var presets: [Preset] = []
@@ -63,6 +66,7 @@ public final class Queue {
         didSet {
             guard screen != oldValue else { return }
             macReadAt = nil
+            if oldValue == .frames { playback.close() }
             // Elsewhere the app goes on with whatever renders.
             if oldValue == .frames, isHeldByFrames { (picked, isHeldByFrames) = (nil, false) }
         }
@@ -195,7 +199,11 @@ public final class Queue {
         (pickedRequest, pickedFound) = (nil, nil)
         // Whoever picks the render that is running wants to go on with the next one afterwards.
         (picked, isHeldByFrames) = (job == rendering.first?.job ? nil : job, false)
-        if frames.job != job { frames = FrameList(order: frames.order) }
+        if frames.job != job {
+            frames = FrameList(order: frames.order)
+            playback.close()
+            if exporting?.isRunning != true { exporting = nil }
+        }
         if shown?.job != job {
             shown = everyJob.first { $0.job == job } ?? found?.jobs.first { $0.job == job }
             frameTimes = []
@@ -336,6 +344,18 @@ public final class Queue {
     }
 
     /// Other versions of a frame of the job on the Frames screen.
+    /// The facts beside a paused playback are those of the frame that it shows.
+    func followPlayback() {
+        guard playback.isReady, !playback.isPlaying, frames.picked != playback.shown else { return }
+        frames.pick(playback.shown)
+    }
+    /// Goes to the frame that somebody picks, for example in the strip.
+    func followPick() async {
+        guard playback.isReady, let picked = frames.picked, picked != playback.shown else { return }
+        playback.pause()
+        await playback.go(toFrame: picked)
+    }
+
     func versions(of frame: Int) async -> [VersionsAsk.Version] {
         guard let job = frames.job else { return [] }
         return (try? await service.ask(VersionsAsk(job: job, frame: frame)).versions) ?? []

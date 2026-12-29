@@ -737,6 +737,50 @@ final class EndToEndTests: Sendable {
         #expect(try await bullpen("settings", "frames-go-to", "somewhere").code == 2)
     }
 
+    @Test("Videos come from any folder of frames, without the service, and every mistake is named")
+    func export() async throws {
+        let shot = folder.appending(path: "shot")
+        try FileManager.default.createDirectory(at: shot, withIntermediateDirectories: true)
+        let picture = "/System/Library/CoreServices/DefaultDesktop.heic"
+        let sips = Process()
+        sips.executableURL = URL(filePath: "/usr/bin/sips")
+        sips.arguments = [
+            "-s", "format", "png", "-z", "90", "160", picture, "--out", shot.path + "/a_0001.png",
+        ]
+        (sips.standardOutput, sips.standardError) = (FileHandle.nullDevice, FileHandle.nullDevice)
+        try sips.run()
+        sips.waitUntilExit()
+        for frame in [2, 3, 5, 6] {
+            try FileManager.default.copyItem(
+                at: shot.appending(path: "a_0001.png"), to: shot.appending(path: "a_000\(frame).png"))
+        }
+        let nowhere = ["BULLPEN_HOME": "/tmp/bullpen-none"]
+        func export(_ words: String...) async throws -> Result {
+            try await bullpen(all: ["export", "shot"] + words, variables: nowhere)
+        }
+        #expect(try await export().aside.contains("--fps 24"))
+        #expect(try await export("--fps", "24").aside.contains("Frame 4 is missing"))
+        #expect(try await export("--fps", "24", "--format", "avi").code == 2)
+        #expect(try await export("--fps", "24", "--audio", "shot/a_0001.png").aside.contains("has no audio"))
+        let done = try await export("--fps", "24", "--missing", "repeat", "--format", "h264, prores:720p")
+        #expect(done.code == 0 && done.output.contains("stands in for 4"), "\(done.aside)")
+        #expect(
+            done.output.contains("H.264, 160 × 90, 6 frames, 0.2 s") && done.output.contains("1280 × 720"))
+        #expect(FileManager.default.fileExists(atPath: folder.appending(path: "shot-prores-720p.mov").path))
+        #expect(try await export("--fps", "24", "--frames", "1-3").aside.contains("is there already"))
+        let made = try await export(
+            "--fps", "24", "--frames", "1-3", "--to", "videos", "--name", "x", "--json")
+        #expect(
+            made.output.contains("\"frames\" : 3") && made.output.contains("\"videos\""), "\(made.output)")
+        let whole = try Data(contentsOf: shot.appending(path: "a_0003.png"))
+        try whole.prefix(whole.count / 2).write(to: shot.appending(path: "a_0003.png"))
+        #expect(
+            try await export("--fps", "24", "--missing", "repeat", "--name", "y").aside.contains(
+                "a_0003.png is cut short"))
+        try Data("x".utf8).write(to: shot.appending(path: "b_0001.png"))
+        #expect(try await export("--fps", "24").aside.contains("--sequence"))
+    }
+
     @Test("A preset is saved once and used by name")
     func presets() async throws {
         #expect(try await bullpen("presets").output.hasPrefix("No presets yet."))

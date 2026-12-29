@@ -79,7 +79,7 @@ struct NewRenderScreen: View {
     // MARK: What to render
 
     private var source: some View {
-        Section(title: "Source") {
+        FormSection(title: "Source") {
             Pick(
                 options: NewRender.Source.allCases.map { ($0, $0.title) }, chosen: $queue.draft.source,
                 name: "Source")
@@ -132,7 +132,7 @@ struct NewRenderScreen: View {
     }
 
     private var output: some View {
-        Section(title: "Output") {
+        FormSection(title: "Output") {
             FileField(
                 title: "Output folder", text: $queue.draft.folder,
                 hint: draft.hasUsualPlace
@@ -154,7 +154,7 @@ struct NewRenderScreen: View {
     }
 
     private var ending: some View {
-        Section(title: "When the job ends") {
+        FormSection(title: "When the job ends") {
             Field(
                 title: "Run this command", text: $queue.draft.then,
                 hint: "None, or such as ./done.sh {state} {folder}")
@@ -177,7 +177,7 @@ struct NewRenderScreen: View {
     // MARK: When
 
     private var priority: some View {
-        Section(title: "Priority") {
+        FormSection(title: "Priority") {
             Pick(
                 options: NewRender.Priority.allCases.map { ($0, $0.title) }, chosen: $queue.draft.priority,
                 name: "Priority")
@@ -455,7 +455,7 @@ private struct PresetMenu: View {
 
 // MARK: - Parts of a form
 
-private struct Section<Content: View>: View {
+struct FormSection<Content: View>: View {
     let title: String
     @ViewBuilder let content: Content
     @Environment(\.palette) private var palette
@@ -515,7 +515,7 @@ private struct WideButton: ButtonStyle {
     }
 }
 
-private struct Field: View {
+struct Field: View {
     let title: String
     @Binding var text: String
     var hint = ""
@@ -541,7 +541,7 @@ private struct Field: View {
 }
 
 /// A path to type, choose or drop.
-private struct FileField: View {
+struct FileField: View {
     enum Kind {
         case file(String)
         case folder(String)

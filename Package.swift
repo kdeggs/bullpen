@@ -20,6 +20,7 @@ let package = Package(
         .target(name: "BullpenPrograms", dependencies: ["BullpenCore", "BullpenMac"]),
         .target(name: "BullpenMac"),
         .target(name: "BullpenPictures"),
+        .target(name: "BullpenVideo", dependencies: ["BullpenFrames", "BullpenPictures"]),
         .target(name: "BullpenFrames", dependencies: ["BullpenCore"]),
         .target(
             name: "BullpenService",
@@ -35,12 +36,13 @@ let package = Package(
             resources: [.embedInCode("Resources/SKILL.md")]),
         .target(
             name: "BullpenScreens",
-            dependencies: ["BullpenCore", "BullpenPictures", "BullpenProtocol", "BullpenSetup"],
+            dependencies: ["BullpenCore", "BullpenPictures", "BullpenProtocol", "BullpenSetup", "BullpenVideo"],
             resources: [.copy("Fonts")]),
         .target(
             name: "BullpenCommand",
             dependencies: [
-                "BullpenCore", "BullpenFrames", "BullpenMac", "BullpenProtocol", "BullpenSetup",
+                "BullpenCore", "BullpenFrames", "BullpenMac", "BullpenPictures", "BullpenProtocol", "BullpenSetup",
+                "BullpenVideo",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ]),
         .executableTarget(name: "bullpen", dependencies: ["BullpenCommand"]),
@@ -52,6 +54,7 @@ let package = Package(
         .testTarget(name: "BullpenProgramsTests", dependencies: ["BullpenPrograms"]),
         .testTarget(name: "BullpenMacTests", dependencies: ["BullpenMac"]),
         .testTarget(name: "BullpenPicturesTests", dependencies: ["BullpenPictures"]),
+        .testTarget(name: "BullpenVideoTests", dependencies: ["BullpenVideo"]),
         .testTarget(name: "BullpenFramesTests", dependencies: ["BullpenCore", "BullpenFrames"]),
         .testTarget(
             name: "BullpenCommandTests",

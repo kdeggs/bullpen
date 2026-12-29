@@ -99,6 +99,18 @@ struct ScreenshotTests {
                     wipe: .constant(0.46)
                 ).modifier(Looks()), isDark: isDark, size: CGSize(width: 1000, height: 563))
         }
+        if let job = queue.shown, let file = queue.frames.current?.file {
+            var job = job
+            job.folder = (file as NSString).deletingLastPathComponent
+            let export = VideoExporting(job)
+            (export.lines[1].isOn, export.lines[2].isOn) = (true, true)
+            // The pictures of this test are few, so the rest is missing.
+            await export.lookAtFrames()
+            (export.name, export.target) = ("opening", "~/Movies/opening")
+            try await draw(
+                "export-\(look)", ExportScreen(export: export) {}.modifier(Looks()), isDark: isDark,
+                size: CGSize(width: 1360, height: 980))
+        }
         queue.screen = .new
         (queue.draft.scene, queue.draft.frames) = ("~/Movies/shot07.blend", "1-240")
         (queue.draft.testFrames, queue.draft.folder) = ("1, 120, 240", "~/Movies/shot07/frames")
