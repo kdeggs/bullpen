@@ -38,6 +38,7 @@ Check `code` in programs and show `message` to people. If the service couldn't r
 | `mark` | Mark frames to render again later |
 | `frames` | Every finished frame of a job, with what the automatic checks found |
 | `presets` | Saved options for jobs. A `preset` with `options` saves one, and without them deletes it |
+| `plugins` | [Plug-ins](plugins.md) for render programs. `add` copies one from a folder, with `replaces` in place of an older version, and `remove` names one to delete. Both need the owner as `sender`. `only_looks` says what `add` would do |
 | `find` | Jobs by name, sender, folder, command or number, and finished frames by number |
 | `preview` | Where the same job would stand if it were added now. Nothing is saved |
 | `control` | An `action`: `pause`, `resume`, `cancel`, `approve`, or `stop_after_frame`. `resume_replacing` resumes and lets files that are in the way make room |

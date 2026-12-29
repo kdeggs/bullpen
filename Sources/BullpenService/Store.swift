@@ -26,7 +26,7 @@ public final class Store: @unchecked Sendable {
     }
 
     /// The version of the tables. A newer Bullpen adds steps to `prepare`, and never changes an old one.
-    private static let version = 9
+    private static let version = 10
 
     /// - Parameter patience: How long an earlier service may take to let go of the queue.
     public init(folder: URL, patience: Duration = .seconds(5)) throws {
@@ -148,6 +148,8 @@ public final class Store: @unchecked Sendable {
                 try database.run("ALTER TABLE frame ADD COLUMN stamp TEXT")
             }
             if current < 9 { try database.run("ALTER TABLE replaced ADD COLUMN scene TEXT") }
+            // 10 changes no table. A version that knows no plug-ins would run their jobs as one piece, over the frames
+            // that are finished, so it mustn't open the queue.
             // Only makes a question faster, so older versions don't have to know.
             try database.run("CREATE INDEX IF NOT EXISTS eventKind ON event (kind, number)")
             try database.run("PRAGMA user_version = \(version)")
@@ -253,6 +255,7 @@ public final class Store: @unchecked Sendable {
         return last.first {
             $0.request.command == job.request.command && $0.request.directory == job.request.directory
                 && $0.request.frameCommand == job.request.frameCommand
+                && $0.request.plugin == job.request.plugin
         }
     }
 

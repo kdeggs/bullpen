@@ -26,6 +26,10 @@ final class PretendService: Answering {
         /// Numbers of further lines in every log.
         var frameLines: [Int] = []
         var presets: [Preset] = []
+        var plugins: [PluginReport] = []
+        /// What the folder has in it that somebody chooses.
+        var newPlugin = PluginReport(
+            name: "Sample", version: "1.1", programs: ["sampler"], gpu: true, folder: "/tmp/sample")
         var frames: [FramesAsk.Frame] = []
         var space = SpaceAsk.Answer(jobs: [])
         /// Of every frame with an odd number.
@@ -36,6 +40,9 @@ final class PretendService: Answering {
         var asked: [String] = []
         var changes: [String] = []
     }
+    /// A plug-in that is installed already, if a test wants one.
+    static let sample = PluginReport(
+        name: "Sample", version: "1.0", programs: ["sampler"], gpu: true, folder: "/tmp/plugins/Sample")
     let state: Mutex<State>
     init(_ state: State = State()) { self.state = Mutex(state) }
 
@@ -117,6 +124,27 @@ final class PretendService: Answering {
                     if let options = ask.options { state.presets.append(.init(name: name, options: options)) }
                 }
                 answer = PresetsAsk.Answer(presets: state.presets)
+            case let ask as PluginsAsk:
+                if let refusal = state.refusal { throw refusal }
+                let new = state.newPlugin
+                let old = state.plugins.first { $0.name == new.name }
+                if ask.onlyLooks == true {
+                    answer = PluginsAsk.Answer(plugins: state.plugins, plugin: new, replaced: old)
+                } else {
+                    if let folder = ask.add {
+                        state.changes.append(
+                            "add plug-in \(folder)" + (ask.replaces == true ? ", replacing" : "")
+                                + (ask.sender?.isPerson == true ? "" : ", not the owner"))
+                        state.plugins = state.plugins.filter { $0.name != new.name } + [new]
+                    }
+                    if let name = ask.remove {
+                        state.changes.append(
+                            "remove plug-in \(name)" + (ask.sender?.isPerson == true ? "" : ", not the owner")
+                        )
+                        state.plugins.removeAll { $0.name == name }
+                    }
+                    answer = PluginsAsk.Answer(plugins: state.plugins)
+                }
             case let ask as LogAsk:
                 answer = LogAsk.Answer(
                     lines: [

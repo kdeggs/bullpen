@@ -1,0 +1,8 @@
+{
+  "format": 1,
+  "name": "Sample",
+  "version": "1.0",
+  "programs": ["sampler"],
+  "driver": ["./driver.py"],
+  "gpu": false
+}

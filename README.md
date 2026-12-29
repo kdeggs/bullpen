@@ -46,7 +46,7 @@ open ~/Applications/Bullpen.app
 
 The first time a job needs a folder such as Documents, macOS asks whether Bullpen may open it.
 
-To take it off again, run `bullpen uninstall`. It removes the service, the command, the app, the queue with its history, and the settings. Rendered frames stay.
+To take it off again, run `bullpen uninstall`. It removes the service, the command, the app, the queue with its history, the plug-ins, and the settings. Rendered frames stay.
 
 ## What works today
 
@@ -66,6 +66,8 @@ Going between frames, resuming and retrying need an image sequence and a way to 
 ```bash
 bullpen add --frames 1-240 --to frames -- ./render.sh --frame {frame} --out {into}
 ```
+
+For a program that takes long to load a scene, a [plug-in](docs/plugins.md) keeps it open and renders the same way.
 
 Planned for the first release: comparing frames, playing them, and exporting video.
 

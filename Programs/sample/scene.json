@@ -1,0 +1,10 @@
+{
+  "width": 160,
+  "height": 90,
+  "first": 1,
+  "last": 24,
+  "fps": 24,
+  "samples": 8,
+  "seconds": 0.5,
+  "folder": "frames"
+}

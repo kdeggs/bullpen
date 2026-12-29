@@ -19,6 +19,8 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         public var folder: String?
         public var frames: FrameSet?
         public var frameCommand: [String]?
+        /// The name of the plug-in that renders it. It stays the same, whatever is added or removed later.
+        public var plugin: String?
         public var testFrames: FrameSet?
         public var firstFrames: FrameSet?
         /// Every nth frame comes before the ones in between.

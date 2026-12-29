@@ -370,6 +370,20 @@ struct CallerTests {
         #expect(name(nil) == nil)
     }
 
+    @Test("Plug-ins are listed with what they render, and a new version names the one before")
+    func plugins() {
+        let style = Style(isColored: false)
+        let one = PluginReport(name: "Sample", version: "1.0", programs: ["a", "b"], gpu: true, folder: "/p")
+        var two = one
+        two.version = "2.0"
+        #expect(PluginsCommand.text([], style).hasPrefix("No plug-ins yet."))
+        #expect(PluginsCommand.text([one], style) == "Sample 1.0\n  It renders a and b frame by frame")
+        #expect(
+            PluginsCommand.added(one, replaced: nil, style)
+                == "Added Sample 1.0. It renders a and b frame by frame.")
+        #expect(PluginsCommand.added(two, replaced: one, style).hasPrefix("Sample 2.0 has replaced 1.0."))
+    }
+
     @Test("Every folder of a repository is the same project")
     func project() throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "bullpen-\(UUID().uuidString)")

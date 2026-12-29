@@ -46,6 +46,52 @@ struct SettingsTests {
         #expect(kind.next(after: value, up: false) == down)
     }
 
+    @Test("A plug-in is added as the owner after a look at it, and what the service refuses is shown")
+    func plugins() async throws {
+        let service = try busyQueue()
+        service.state.withLock { $0.plugins = [PretendService.sample] }
+        let queue = Queue(service)
+        queue.screen = .settings
+        await queue.look()
+        #expect(queue.plugins.map(\.version) == ["1.0"])
+        let found = try #require(await queue.look(atPlugin: "/tmp/sample"))
+        #expect(service.state.withLock { $0.changes }.isEmpty, "looking changes nothing")
+        let ask = PluginsBox.Ask.add(
+            try #require(found.plugin), from: "/tmp/sample", replacing: found.replaced)
+        #expect(ask.title == "Replace Sample 1.0 with 1.1?" && ask.action == "Replace plug-in")
+        #expect(
+            ask.detail.contains("a program that will run on this Mac") && ask.detail.contains("/tmp/sample"))
+        await queue.add(
+            plugin: "/tmp/sample", replaces: found.replaced != nil, expects: try #require(found.plugin))
+        #expect(queue.plugins.map(\.version) == ["1.1"])
+        await queue.remove(plugin: "Sample")
+        #expect(queue.plugins.isEmpty)
+        #expect(
+            service.state.withLock { $0.changes } == [
+                "add plug-in /tmp/sample, replacing", "remove plug-in Sample",
+            ])
+        service.state.withLock { $0.refusal = Problem(.badRequest, "plugin.json has no name") }
+        #expect(await queue.look(atPlugin: "/tmp/sample") == nil)
+        #expect(queue.problem == "plugin.json has no name")
+    }
+
+    @Test("A command that a plug-in takes gets the fields of a render, and keeps them after a job was added")
+    func pluginCommand() async throws {
+        let service = try busyQueue()
+        service.state.withLock { $0.plugins = [PretendService.sample] }
+        let queue = Queue(service)
+        queue.screen = .new
+        await queue.look()
+        (queue.draft.source, queue.draft.directory) = (.command, "/tmp")
+        queue.draft.command = "/opt/bin/Sampler shot.json"
+        #expect(queue.draft.hasFrames && queue.draft.plugin?.name == "Sample")
+        queue.draft.command = "other shot.json"
+        #expect(!queue.draft.hasFrames)
+        queue.draft.command = "sampler shot.json"
+        await queue.add()
+        #expect(queue.draft.command.isEmpty && queue.draft.plugins.count == 1)
+    }
+
     @Test("Each kind of notification is on until somebody turns it off")
     func notifications() {
         #expect(Notifications.isOn(nil) && Notifications.isOn(true) && !Notifications.isOn(false))

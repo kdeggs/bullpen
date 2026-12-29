@@ -63,6 +63,8 @@ struct NewRender: Equatable {
     var place = Placement.byHand(.next)
     var waitsFor: JobID?
     var allowsPauses = true
+    /// Programs in these render frame by frame, too.
+    var plugins: [PluginReport] = []
     /// From a preset or a job file, for options that have no field here.
     var further = JobOptions()
     /// From there too, for the fields about frames. A command in one piece has no such fields and still gets all of these.
@@ -88,7 +90,16 @@ struct NewRender: Equatable {
     struct Incomplete: Error, Equatable { var sentence: String }
 
     /// Whether the job renders frame by frame, so that it can be split, resumed and paused.
-    var hasFrames: Bool { source == .blender || hasFrameCommand || isBlenderCommand }
+    var hasFrames: Bool {
+        source == .blender || hasFrameCommand || isBlenderCommand || plugin != nil
+    }
+    /// The plug-in that renders the command. A command for one frame needs none.
+    var plugin: PluginReport? {
+        guard source == .command, !hasFrameCommand, let words = try? CommandLineText.words(command) else {
+            return nil
+        }
+        return plugins.first { $0.takes(words) }
+    }
     private var hasFrameCommand: Bool { source == .command && command.contains("{frame") }
     /// Blender with options of its own. The scene knows its frames and its folder.
     private var isBlenderCommand: Bool {

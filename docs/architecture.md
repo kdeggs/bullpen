@@ -25,7 +25,7 @@ flowchart LR
 | `BullpenCore` | Jobs, scheduling, forecasts | In progress |
 | `BullpenProtocol` | Messages between service and clients | In progress |
 | `BullpenService` | Database, processes, storage, recovery | In progress |
-| `BullpenPrograms` | Blender, ffmpeg and any command | In progress |
+| `BullpenPrograms` | Blender, plug-ins and any command. One worker talks to the drivers of Blender and of [plug-ins](plugins.md) in the same way | In progress |
 | `BullpenMac` | Mac readings | In progress |
 | `BullpenFrames` | Reading and checking frames | In progress |
 | `BullpenPictures` | Opening frames, with the colors of their scene, and finding sequences in a folder | In progress |

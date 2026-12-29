@@ -176,6 +176,7 @@ public actor Desk {
         case LogAsk.name: return try await reply(LogAsk.self) { try log($0) }
         case AddAsk.name: return try await reply(AddAsk.self) { try await add($0) }
         case PresetsAsk.name: return try await reply(PresetsAsk.self) { try presets($0) }
+        case PluginsAsk.name: return try await reply(PluginsAsk.self) { try await plugins($0) }
         case SpaceAsk.name:
             return try await reply(SpaceAsk.self) { _ in
                 try await space.list(keep: await engine.spaceToKeep)
@@ -573,7 +574,8 @@ public actor Desk {
                 throw Problem(.badRequest, "A command for one frame needs an output folder")
             }
         }
-        if blender == nil, ask.frameCommand == nil {
+        let plugin = ask.frameCommand == nil ? workshop.plugins.plugin(for: ask.command) : nil
+        if blender == nil, ask.frameCommand == nil, plugin == nil {
             for (value, name) in [
                 (ask.frames, "a frame range"), (ask.testFrames, "test frames"),
                 (ask.firstFrames, "first frames"),
@@ -592,10 +594,11 @@ public actor Desk {
             name: ask.name ?? Self.name(for: ask.command), command: ask.command, directory: ask.directory,
             environment: ask.environment, sender: ask.sender, folder: ask.folder,
             frames: ask.frames ?? blender?.frames, frameCommand: ask.frameCommand, testFrames: ask.testFrames,
-            firstFrames: ask.firstFrames, workload: ask.workload ?? Self.workload(of: ask.command),
+            firstFrames: ask.firstFrames, workload: ask.workload ?? workload(of: ask.command),
             memoryBytes: ask.memoryBytes, expectedSeconds: ask.expectedSeconds, waitsFor: ask.waitsFor ?? [],
             allowPauses: ask.allowPauses ?? true, note: ask.note)
         request.replaces = ask.replaces ?? false
+        request.plugin = plugin?.name
         if let every = ask.everyNth {
             guard 2...10_000 ~= every else {
                 throw Problem(.badRequest, "Every nth frame takes a number from 2 to 10,000, such as 10")
@@ -713,6 +716,11 @@ public actor Desk {
         return last(script ?? command.first ?? "job")
     }
 
+    /// A plug-in knows its programs.
+    private func workload(of command: [String]) -> Workload {
+        workshop.plugins.plugin(for: command).map { $0.usesGPU ? .gpu : .cpu } ?? Self.workload(of: command)
+    }
+
     /// Careful by default: a job counts as a GPU job unless it is known not to be one.
     static func workload(of command: [String]) -> Workload {
         let program = command.first?.split(separator: "/").last.map { $0.lowercased() } ?? ""
@@ -744,7 +752,7 @@ public actor Desk {
         }
         let request = JobRecord.Request(
             name: ask.name ?? Self.name(for: ask.command), command: ask.command, directory: ask.directory,
-            environment: [:], sender: ask.sender, workload: ask.workload ?? Self.workload(of: ask.command),
+            environment: [:], sender: ask.sender, workload: ask.workload ?? workload(of: ask.command),
             memoryBytes: ask.memoryBytes, expectedSeconds: ask.expectedSeconds, waitsFor: ask.waitsFor ?? [],
             allowPauses: ask.allowPauses ?? true, isTurn: true)
         let (id, _) = try await engine.turn(request, placement: placement, caller: caller)
@@ -760,7 +768,7 @@ public actor Desk {
         guard let caller, let holder = await engine.holder(of: ask.job), let table = ProcessTable.now(),
             table.isRunning(holder), table.members(of: holder.pid).contains(where: { $0.identity == caller })
         else { return needsTurn }
-        let workload = ask.workload ?? Self.workload(of: ask.command)
+        let workload = ask.workload ?? workload(of: ask.command)
         if let process = ask.process {
             let program = table.descendants(of: caller.pid).first { $0.pid == process }?.identity ?? caller
             if workload == .gpu { await engine.stepRuns(of: ask.job, caller: caller, program: program) }
@@ -836,6 +844,71 @@ public actor Desk {
             }
         }
         return .init(presets: try store.presets())
+    }
+
+    private func plugins(_ ask: PluginsAsk) async throws -> PluginsAsk.Answer {
+        let plugins = workshop.plugins
+        @Sendable func uses(_ name: String, _ job: JobRecord) -> Bool {
+            job.request.plugin.map { PluginStore.isSame($0, name) } ?? false
+        }
+        func answer(_ one: Plugin?, _ replaced: Plugin? = nil) -> PluginsAsk.Answer {
+            .init(
+                plugins: plugins.all().map(\.report), plugin: one?.report, replaced: replaced?.report)
+        }
+        guard ask.add == nil || ask.remove == nil else {
+            throw Problem(.badRequest, "Add one plug-in or remove one, not both at once")
+        }
+        if ask.onlyLooks == true {
+            guard let folder = ask.add else { return answer(nil) }
+            let (plugin, replaced) = try await plugins.look(at: folder)
+            return answer(plugin, replaced)
+        }
+        if let folder = ask.add {
+            guard ask.sender?.isPerson == true else {
+                throw Problem(
+                    .needsApproval,
+                    "A plug-in is a program that runs under the account of the owner of this Mac, so only they can add it: "
+                        + "in Settings of the app, or in Terminal with  bullpen plugins add "
+                        + CommandLineText.quoted([folder]))
+            }
+            let running = await engine.withPrograms()
+            let (plugin, replaced) = try await plugins.add(
+                folder, replacing: ask.replaces == true, expecting: ask.expects
+            ) { [store] old in
+                // Copying takes a while. A program is on record before it runs, so this also sees one that has started
+                // since then.
+                let jobs = try store.queue().filter {
+                    uses(old.name, $0) && (running.contains($0.id) || $0.findings.program != nil)
+                }
+                guard let job = jobs.first else { return }
+                throw Problem(
+                    .notPossibleNow,
+                    "\(job.request.name) renders with \(old.name) \(old.version) right now. Pause it first:  "
+                        + "bullpen pause \(job.id)")
+            }
+            let waiting = try store.queue().filter { uses(plugin.name, $0) }
+            await engine.lookAgain(at: waiting.map(\.id))
+            return answer(plugin, replaced)
+        }
+        if let name = ask.remove {
+            guard ask.sender?.isPerson == true else {
+                throw Problem(
+                    .needsApproval,
+                    "Only the owner of this Mac can remove a plug-in: in Settings of the app, or in Terminal with  "
+                        + "bullpen plugins remove \(CommandLineText.quoted([name]))")
+            }
+            return answer(
+                try plugins.remove(name) { name in
+                    let jobs = try store.queue().filter { uses(name, $0) }
+                    guard !jobs.isEmpty else { return }
+                    let list = jobs.map { "\($0.id)" }.joined(separator: ", ")
+                    throw Problem(
+                        .notPossibleNow,
+                        "\(jobs.count == 1 ? "Job \(list) still needs" : "Jobs \(list) still need") \(name). "
+                            + "It can go once \(jobs.count == 1 ? "that job has" : "those jobs have") ended")
+                })
+        }
+        return answer(nil)
     }
 
     private static let mostFound = 30
@@ -921,5 +994,14 @@ public actor Desk {
         report.hold = hold
         report.gpuResetAt = await engine.gpuResetAt
         return report
+    }
+}
+
+extension Plugin {
+    var report: PluginReport {
+        let path = folder.path(percentEncoded: false)
+        return PluginReport(
+            name: name, version: version, programs: programs, gpu: usesGPU,
+            folder: path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path)
     }
 }

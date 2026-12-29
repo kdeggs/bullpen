@@ -720,6 +720,8 @@ public actor Engine {
             await performance.close()
         } catch let failure as ChildProcess.LaunchFailure {
             outcome = failure.mayPass ? .blocked(failure.sentence) : .failed(failure.sentence)
+        } catch let missing as NotThere {
+            outcome = .blocked(missing.sentence)
         } catch {
             outcome = .failed("\(error)")
         }
@@ -845,6 +847,15 @@ public actor Engine {
         }.sorted { ($0.value.began, $0.key) < ($1.value.began, $1.key) }
         let places = max(0, limits.graphicsJobs - (rendering.count - able.count))
         return able.dropFirst(places).contains { $0.key == id }
+    }
+
+    /// Jobs whose programs run or stand still right now.
+    func withPrograms() -> Set<JobID> { Set(active.keys).union(leftOver.keys) }
+
+    /// What some jobs waited for may be there now, so they don't wait for the next look.
+    func lookAgain(at jobs: [JobID]) async {
+        for id in jobs { blocked[id]?.until = .distantPast }
+        await decide()
     }
 
     /// Asked by a job between two frames.
@@ -2365,7 +2376,9 @@ extension JobRecord {
     var frames: FrameSet? { request.frames ?? findings.scene?.frames }
     /// Whether one frame can be rendered by itself.
     var canSplit: Bool {
-        !request.isTurn && (request.frameCommand != nil || (try? BlenderCommand(request.command)) != nil)
+        !request.isTurn
+            && (request.frameCommand != nil || request.plugin != nil
+                || (try? BlenderCommand(request.command)) != nil)
     }
     /// The end of a sentence, if nothing can happen between two frames of this job.
     var whyNoPause: String? {

@@ -30,6 +30,8 @@ public struct BullpenHome: Hashable, Sendable {
     public var logs: URL { folder.appending(path: "logs", directoryHint: .isDirectory) }
     /// How scenes show their light, for frames that hold no view.
     public var looks: URL { folder.appending(path: "looks", directoryHint: .isDirectory) }
+    /// One folder for each plug-in, copied from where its owner has it.
+    public var plugins: URL { folder.appending(path: "plugins", directoryHint: .isDirectory) }
     public var feedback: URL { folder.appending(path: "feedback", directoryHint: .isDirectory) }
     /// The service itself, and the version before with a copy of the queue while a new one is tried.
     public var versions: URL { folder.appending(path: "service", directoryHint: .isDirectory) }

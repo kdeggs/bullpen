@@ -12,3 +12,4 @@ Choices that are hard to reverse, with their reasons. To change one, add a new r
 | [0006](0006-one-owner-for-each-program.md) | One owner for each program, on record before it runs |
 | [0007](0007-a-new-version-is-tried-first.md) | A new version of the service is tried before it stays |
 | [0008](0008-blender-writes-down-its-own-look.md) | Blender writes down how it shows light |
+| [0009](0009-plug-ins-are-drivers.md) | A plug-in is a program that answers one question at a time |
