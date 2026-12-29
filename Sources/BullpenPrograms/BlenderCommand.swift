@@ -29,6 +29,9 @@ public struct BlenderCommand: Hashable, Sendable {
     /// The frames asked for with `-f`. With `-a`, the scene decides.
     public let frames: FrameSet?
 
+    /// Whether the command says where its frames go. Blender reads that only before it starts to render.
+    public let namesOutput: Bool
+
     private let before: [String]
     private let after: [String]
 
@@ -44,6 +47,7 @@ public struct BlenderCommand: Hashable, Sendable {
         var place: Int?
         var kept: [String] = []
         var isBackground = false
+        var namesOutput = false
         var rest = command.dropFirst()
         while let option = rest.popFirst() {
             switch option {
@@ -64,12 +68,14 @@ public struct BlenderCommand: Hashable, Sendable {
             case _ where Self.takesValue.contains(option):
                 guard let value = rest.popFirst() else { throw .missingValue(option) }
                 kept += [option, value]
+                if place == nil, ["-o", "--render-output"].contains(option) { namesOutput = true }
             default:
                 kept.append(option)
             }
         }
         guard let place else { throw .noFramesAsked }
         self.frames = frames
+        self.namesOutput = namesOutput
         before = (isBackground ? [] : ["-b"]) + kept[..<place]
         after = Array(kept[place...])
     }

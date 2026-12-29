@@ -50,6 +50,15 @@ struct BlenderCommandTests {
                 == FrameSet(parsing: "1,5"))
     }
 
+    @Test("Knows whether the command says where its frames go")
+    func output() throws {
+        #expect(try BlenderCommand(["blender", "-b", "a.blend", "-o", "/out/####", "-a"]).namesOutput)
+        #expect(
+            try BlenderCommand(["blender", "-b", "a.blend", "--render-output", "//x", "-f", "1"]).namesOutput)
+        #expect(try !BlenderCommand(["blender", "-b", "a.blend", "-a", "-o", "/out/####"]).namesOutput)
+        #expect(try !BlenderCommand(["blender", "-b", "a.blend", "-P", "-o", "-a"]).namesOutput)
+    }
+
     @Test("Says what is wrong with a command it can't split")
     func problems() {
         #expect(throws: BlenderCommand.Problem.relativeFrame("+2")) { try driven("blender -b a.blend -f +2") }

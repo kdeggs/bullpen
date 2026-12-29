@@ -35,6 +35,24 @@ public struct Settings: Hashable, Sendable {
         }
     }
 
+    /// Where the frames of a job go that names no folder.
+    public enum Place: Hashable, Sendable {
+        /// Where the scene saves them. A command for one frame has none, so it needs a folder.
+        case scene
+        /// In `Renders`, next to the scene or in the folder of the job.
+        case project
+        case folder(String)
+    }
+    /// How the folder of such a job is called.
+    public enum FolderName: String, Hashable, Sendable, CaseIterable {
+        case name
+        case date = "name-date"
+        /// With the next number that is free, such as `opening_v003`.
+        case version = "name-version"
+    }
+
+    public var place = Place.scene
+    public var folderName = FolderName.name
     public var limits = Limits()
     public var order = LineOrder.automatic
     public var whileInUse = WhileInUse.oneJob
@@ -55,6 +73,75 @@ public struct Settings: Hashable, Sendable {
     static let longRender: Double = 60 * 60
     /// Somebody counts as using the Mac until nobody has touched it for this long.
     static let inUse: Double = 5 * 60
+}
+
+// MARK: - Where frames go
+
+extension Settings {
+    /// The folder that holds the folders of jobs. `nil` if the scene says where its frames go.
+    ///
+    /// - Parameter project: The folder of the scene, or the one that the job runs in.
+    func home(project: String) -> String? {
+        switch place {
+        case .scene: nil
+        case .project: (project as NSString).appendingPathComponent("Renders")
+        case .folder(let path): path
+        }
+    }
+
+    /// - Parameter taken: What is in that folder already, and what other jobs will make there.
+    func folder(
+        for name: String, in home: String, taken: Set<String>, now: Date, _ calendar: Calendar = .current
+    )
+        -> String
+    {
+        // A slash or a colon would mean another folder, and a dot in front hides it.
+        let clean = String(name.map { "/:".contains($0) || $0.isNewline ? "-" : $0 }.drop { $0 == "." })
+        let name = clean.allSatisfy(\.isWhitespace) ? "render" : clean
+        let folder: String
+        switch folderName {
+        case .name: folder = name
+        case .date:
+            let day = calendar.dateComponents([.year, .month, .day], from: now)
+            func two(_ number: Int?) -> String { String(format: "%02d", number ?? 0) }
+            folder = "\(name)_\(day.year ?? 0)-\(two(day.month))-\(two(day.day))"
+        case .version:
+            let last =
+                taken.compactMap { other -> Int? in
+                    guard other.lowercased().hasPrefix(name.lowercased() + "_v") else { return nil }
+                    // A longer number isn't a version that anybody counts from.
+                    return Int(other.dropFirst(name.count + 2)).flatMap { 0..<1_000_000_000 ~= $0 ? $0 : nil }
+                }.max() ?? 0
+            folder = "\(name)_v\(String(format: "%03d", last + 1))"
+        }
+        return (home as NSString).appendingPathComponent(folder)
+    }
+}
+
+/// The place that the owner has chosen for the frames of a job that names no folder.
+struct UsualPlace: Sendable {
+    var settings: Settings
+    var home: String
+    var name: String
+    /// What is in the folder already.
+    var found: Set<String>
+
+    /// Two jobs that are added at the same moment get different versions if nothing comes between this and the moment
+    /// that the job is in the queue.
+    func folder(beside jobs: [JobRecord], now: Date) -> String {
+        // However somebody has typed it. Most drives make no difference between capitals and small letters.
+        func place(_ folder: String) -> String {
+            let path = ((folder as NSString).appendingPathComponent("x") as NSString)
+                .deletingLastPathComponent
+                .lowercased()
+            return path.hasPrefix("/private/") ? String(path.dropFirst(8)) : path
+        }
+        let whole = place(home)
+        let taken = jobs.compactMap { $0.request.folder as NSString? }.filter {
+            place($0.deletingLastPathComponent) == whole
+        }.map(\.lastPathComponent)
+        return settings.folder(for: name, in: home, taken: found.union(taken), now: now)
+    }
 }
 
 // MARK: - What they mean right now
@@ -174,6 +261,49 @@ extension Settings {
                 return true
             }),
         Key(
+            name: "frames-go-to", title: "Frames go to",
+            hint: "scene, project, or a folder such as ~/Renders",
+            typed: {
+                switch $0.place {
+                case .scene: "scene"
+                case .project: "project"
+                case .folder(let path): path
+                }
+            },
+            shown: {
+                switch $0.place {
+                case .scene: "As the scene says"
+                case .project: "Renders, next to the project"
+                case .folder(let path): (path as NSString).abbreviatingWithTildeInPath
+                }
+            },
+            set: { settings, text in
+                let path = (text as NSString).expandingTildeInPath
+                switch text.lowercased() {
+                case "scene": settings.place = .scene
+                case "project": settings.place = .project
+                case _ where path.hasPrefix("/"):
+                    settings.place = .folder((path as NSString).standardizingPath)
+                default: return false
+                }
+                return true
+            }),
+        Key(
+            name: "folder-names", title: "Name of the folder", hint: "name, name-date or name-version",
+            typed: { $0.folderName.rawValue },
+            shown: {
+                switch $0.folderName {
+                case .name: "The name of the job"
+                case .date: "Name and date"
+                case .version: "Name and version"
+                }
+            },
+            set: { settings, text in
+                guard let choice = FolderName(rawValue: text) else { return false }
+                settings.folderName = choice
+                return true
+            }),
+        Key(
             name: "rerender-flagged", title: "Render flagged frames again", hint: "on or off",
             typed: { $0.rerendersFlagged ? "on" : "off" }, shown: { $0.rerendersFlagged ? "Once" : "Off" },
             set: { settings, text in
@@ -264,7 +394,9 @@ extension Settings {
 
     mutating func set(_ name: String, to text: String) throws(Problem) {
         let key = try Self.key(name)
-        guard key.set(&self, text.trimmingCharacters(in: .whitespaces).lowercased()) else {
+        let text = text.trimmingCharacters(in: .whitespaces)
+        // A folder keeps its capitals.
+        guard key.set(&self, text.contains("/") ? text : text.lowercased()) else {
             throw Problem(.badRequest, "\(name) takes \(key.hint)")
         }
     }

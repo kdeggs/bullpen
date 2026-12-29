@@ -191,6 +191,12 @@ public final class Store: @unchecked Sendable {
                 guard var record = try rows.first.map(Self.job) else { return nil }
                 let old = record
                 try change(&record)
+                // In the same step as the end, so that a crash loses neither.
+                if record.state.hasEnded != old.state.hasEnded {
+                    let isDue =
+                        record.state.hasEnded && record.request.afterwards != nil && record.startedAt != nil
+                    record.findings.isCommandDue = isDue ? true : nil
+                }
                 try database.run(
                     """
                     UPDATE job SET state = ?, request = ?, placement = ?, placedAt = ?, startedAt = ?,
@@ -232,6 +238,11 @@ public final class Store: @unchecked Sendable {
         try jobs(
             "WHERE state IN ('finished', 'failed', 'cancelled') ORDER BY endedAt DESC, id DESC LIMIT ?",
             [.integer(Int64(limit))])
+    }
+
+    /// Jobs that have ended, and whose command for that hasn't run yet.
+    func jobsWithCommandDue() throws -> [JobRecord] {
+        try jobs("WHERE json_extract(findings, '$.isCommandDue') IS NOT NULL ORDER BY id")
     }
 
     /// The last job that ran the same command in the same folder.

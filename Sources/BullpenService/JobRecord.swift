@@ -27,6 +27,8 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         public var restInBackground: Bool?
         /// A second folder for every finished frame.
         public var copyTo: String?
+        /// What runs once when the job ends.
+        public var afterwards: [String]?
         public var workload: Workload
         public var memoryBytes: Int64?
         public var expectedSeconds: Double?
@@ -72,6 +74,8 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         public var again: Again?
         /// New versions of a cancelled job whose move had begun. If it is finished later, they are what is there.
         var unfinished: [Int: FrameRecord]?
+        /// The job has ended, and its command for that hasn't run yet.
+        var isCommandDue: Bool?
         /// Whether it started once more after it had ended.
         var wentOn: Bool?
         /// Whether the owner wanted flagged frames sent back when the job ended.

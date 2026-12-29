@@ -98,6 +98,9 @@ public struct AddAsk: Ask {
     public var restInBackground: Bool?
     /// A second folder. Every finished frame is copied there, and each copy is read back.
     public var copyTo: String?
+    /// Runs once when the job ends, whichever way, in the folder of the job. `{job}`, `{name}`, `{state}`, `{folder}` and
+    /// `{reason}` in it say what became of the job, and so do the variables `BULLPEN_JOB`, `BULLPEN_STATE` and so on.
+    public var afterwards: [String]?
     public var workload: Workload?
     public var memoryBytes: Int64?
     public var expectedSeconds: Double?

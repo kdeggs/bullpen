@@ -21,7 +21,7 @@ final class PretendService: Answering {
             ("gpu-jobs", "1"), ("memory-free", "8GB"), ("disk-free", "50GB"), ("in-use", "one-job"),
             ("hours", "22:00-07:00"), ("battery", "20%"), ("retries", "3"), ("reset-wait", "2m"),
             ("order", "automatic"), ("quick-job", "5m"), ("quick-share", "10m"), ("rerender-flagged", "off"),
-            ("keep-replaced", "14d"),
+            ("keep-replaced", "14d"), ("frames-go-to", "project"), ("folder-names", "name-version"),
         ].map { .init(name: $0, title: $0, value: $1, text: $1) }
         /// Numbers of further lines in every log.
         var frameLines: [Int] = []

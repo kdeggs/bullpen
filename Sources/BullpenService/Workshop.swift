@@ -31,10 +31,15 @@ public struct Workshop: Sendable {
         home.logs.appending(path: "job-\(job.id).log").path(percentEncoded: false)
     }
 
-    public func stage(_ job: JobRecord) throws -> any Performance {
+    func environment(of job: JobRecord) -> [String: String] {
         var environment = surroundings.merging(job.request.environment) { $1 }
         environment["BULLPEN_JOB"] = "\(job.id)"
         if !home.isUsual { environment["BULLPEN_HOME"] = home.path }
+        return environment
+    }
+
+    public func stage(_ job: JobRecord) throws -> any Performance {
+        let environment = environment(of: job)
         let setup = ChildProcess.Setup(
             command: job.request.command, directory: job.request.directory, environment: environment,
             log: log(of: job))

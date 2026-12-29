@@ -29,6 +29,8 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 - Re-rendering of chosen or marked frames. No other frame changes, and each stays until its new version is whole. A setting sends flagged frames back once.
 - Disk space by job, room for how many more frames, and a review of old ones, which go to the Trash and never disappear at once.
 - The energy that the GPU used for a render, as an estimate, if the render had it for itself.
+- A command of your own when a job ends, with what became of the job: `bullpen add --then`, presets, job files and New render.
+- A usual place for frames: as the scene says, next to the project or in one folder, with the name, the day or the next version as the name of the folder.
 - Recent issues: crashes, failed frames, GPU resets, drives that are full or missing, a hot Mac and low memory, each with the job it hit and its log.
 - Requests: changing somebody else's job, or going ahead of it, waits for the owner. `bullpen requests` lists them, with what each one would change.
 - One guide for AI agents, as a skill for Claude Code and Codex and from `bullpen guide`. A switch in the app, or `bullpen agents`, adds it and removes it without a trace.
