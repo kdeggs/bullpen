@@ -46,8 +46,14 @@ public struct Versions: Sendable {
     public var executable: String { Self.path(program.appending(path: "bullpend")) }
     public var hasProgram: Bool { FileManager.default.isExecutableFile(atPath: executable) }
 
-    /// Whether a service was ever installed here.
-    public var isThere: Bool { Self.exists(home.versions) }
+    /// Whether a service was ever installed here. A folder of this name alone says nothing, because it can be anybody's.
+    public var isThere: Bool {
+        Self.folders.contains { name in
+            Self.files.contains { file in
+                Self.exists(home.versions.appending(path: name).appending(path: file))
+            }
+        }
+    }
     /// Whether nobody knows yet if the version that was installed last works.
     public var isOnTrial: Bool { Self.exists(queue) }
     /// Whether the queue isn't how it was before a version was tried, or may not be.

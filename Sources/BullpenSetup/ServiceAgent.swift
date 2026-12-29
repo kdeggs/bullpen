@@ -102,12 +102,8 @@ public struct ServiceAgent: Sendable {
             try versions.swap()
             try await start(from: program, patience)
         } catch {
-            try await unload()
-            try versions.undo()
-            guard wasInstalled, versions.hasProgram else {
-                try? FileManager.default.removeItem(at: file)
-                throw error
-            }
+            try await undo(versions)
+            guard wasInstalled, versions.hasProgram else { throw error }
             try await start(.seconds(60))
             throw Failure(
                 description:
@@ -129,6 +125,10 @@ public struct ServiceAgent: Sendable {
     private func undoUnlessItWorks(_ versions: Versions) async throws {
         guard versions.isUnsettled else { return }
         if await about()?.isOnTrial == true { return try versions.confirm() }
+        try await undo(versions)
+    }
+
+    private func undo(_ versions: Versions) async throws {
         try await unload()
         // Before the mark is gone that says it.
         if versions.isFirst { try? FileManager.default.removeItem(at: file) }

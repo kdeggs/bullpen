@@ -30,6 +30,8 @@ struct UninstallCommand: AsyncParsableCommand {
             throw Self.failure("Bullpen is being installed or uninstalled already")
         }
         defer { withExtendedLifetime(claim) {} }
+        // An install that never worked is undone now, and then nothing tells any more that this folder is Bullpen's.
+        let hadService = Versions(home: home).isThere
         // The jobs that count are the ones from before a version that doesn't work.
         try await agent.settle(under: claim)
         let (versions, origin) = (Versions(home: home), agent.origin)
@@ -55,9 +57,10 @@ struct UninstallCommand: AsyncParsableCommand {
         }
         var ask = RemovalAsk(
             sender: sender.sender, givesUpJobs: cancelJobs, expectsQueue: isInstalled, onlyLooks: true)
+        ask.hadService = hadService
         let found = try Self.remove(ask, with: service)
         if let problem = found.problem { throw problem }
-        guard isInstalled || found.hasQueue || home.isUsual || versions.isThere else {
+        guard isInstalled || found.hasQueue || home.isUsual || hadService else {
             return Out.line("Bullpen isn't installed for \(home.path.tilde).")
         }
         try agent.checkAccess()
