@@ -5,6 +5,7 @@ import SwiftUI
 /// The Mac app. Everything it shows comes from the background service, through the same socket the command uses.
 @main
 struct BullpenApp: App {
+    @NSApplicationDelegateAdaptor private var delegate: Delegate
     @State private var queue: Queue
     @State private var notifications: Notifications?
     @Environment(\.openWindow) private var openWindow
@@ -42,4 +43,9 @@ struct BullpenApp: App {
         openWindow(id: "main")
         NSApplication.shared.activate()
     }
+}
+
+/// Without a window, the menu bar item and the notifications go on.
+private final class Delegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 }

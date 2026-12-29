@@ -5,8 +5,11 @@ public enum CommandLineText {
     /// The words as one line that a shell reads back as the same words.
     public static func quoted(_ command: [String]) -> String {
         command.map { word in
+            // A shell writes `{a,b}` out as two words, and looks up a program for `=name`.
+            let isWrittenOut = word.contains("{") && (word.contains(",") || word.contains(".."))
             let isPlain =
-                !word.isEmpty && word.allSatisfy { $0.isLetter || $0.isNumber || "-_./=:,+@%{}".contains($0) }
+                !word.isEmpty && !isWrittenOut && !word.hasPrefix("=")
+                && word.allSatisfy { $0.isLetter || $0.isNumber || "-_./=:,+@%{}".contains($0) }
             return isPlain ? word : "'" + word.replacing("'", with: "'\\''") + "'"
         }.joined(separator: " ")
     }
@@ -30,6 +33,8 @@ public enum CommandLineText {
         var words: [String] = []
         var word: String?
         var quote: Character?
+        /// Since an open brace that isn't quoted.
+        var brace: String?
         var rest = line[...]
         while let sign = rest.popFirst() {
             switch (quote, sign) {
@@ -37,21 +42,31 @@ public enum CommandLineText {
             case ("'", _): word = (word ?? "") + String(sign)
             case ("\"", "\\"):
                 guard let next = rest.popFirst() else { throw .openQuote }
+                if next.isNewline { continue }
                 word = (word ?? "") + ("\\\"$`".contains(next) ? String(next) : "\\" + String(next))
             case (_?, "$"), (_?, "`"): throw .needsShell(sign)
             case (_?, _): word = (word ?? "") + String(sign)
             case (nil, "'"), (nil, "\""): (quote, word) = (sign, word ?? "")
             case (nil, "\\"):
                 guard let next = rest.popFirst() else { throw .openQuote }
-                word = (word ?? "") + String(next)
+                // One command over several lines.
+                if !next.isNewline { word = (word ?? "") + String(next) }
+            case (nil, _)
+            where sign.isNewline && !(words.isEmpty && word == nil) && !rest.allSatisfy(\.isWhitespace):
+                throw .needsShell("\u{21B5}")
             case (nil, _) where sign.isWhitespace:
                 if let done = word { words.append(done) }
-                word = nil
+                (word, brace) = (nil, nil)
+            case (nil, "=") where word == nil: throw .needsShell(sign)
+            case (nil, ",") where brace != nil, (nil, ".") where brace?.last == ".":
+                throw .needsShell("{")
             case (nil, _) where "|&;<>()$`*?[#".contains(sign): throw .needsShell(sign)
             case (nil, "~")
             where word == nil && (rest.isEmpty || rest.first == "/" || rest.first!.isWhitespace):
                 word = NSHomeDirectory()
-            case (nil, _): word = (word ?? "") + String(sign)
+            case (nil, _):
+                word = (word ?? "") + String(sign)
+                brace = sign == "{" ? "" : sign == "}" ? nil : brace.map { $0 + String(sign) }
             }
         }
         guard quote == nil else { throw .openQuote }

@@ -51,6 +51,8 @@ struct NewRenderTests {
         (own.source, own.directory) = (.command, "/usr/share")
         own.command = #"./render.sh --name "a 'b' c" --out \$x '' "#
         drafts.append(own)
+        own.command = "./render.sh 'out.{png,exr}' '{1..3}' '=ls' \\\n  --name \"two \\\nlines\""
+        drafts.append(own)
         own.command = "./render.sh --frame {frame} --out {into}"
         (own.frames, own.folder) = ("1,5,9", "/tmp/out here")
         return drafts + [own]
@@ -79,7 +81,8 @@ struct NewRenderTests {
         #expect(found("/shot/0001.png") == ["/shot/%04d.png", "1"])
         #expect(found("/shot 2/v2_take3_00120.exr") == ["/shot 2/v2_take3_%05d.exr", "120"])
         #expect(found("/50%/7.png") == ["/50%%/%01d.png", "7"])
-        #expect(found("/shot/title.png") == nil)
+        #expect(found("/shot/title.png") == nil && found("/shot/title.jp2") == nil)
+        #expect(found("/shot/a_0001.jp2") == ["/shot/a_%04d.jp2", "1"])
     }
 
     @Test("What is missing is said in words")
@@ -104,6 +107,11 @@ struct NewRenderTests {
         #expect(
             problem { ($0.source, $0.command, $0.directory) = (.command, "r {frame}", "/tmp") }
                 == "Say which frames to render")
+        #expect(problem { ($0.scene, $0.frames) = ("/a.blend", "1 60 120") } != nil)
+        #expect(
+            problem {
+                ($0.source, $0.firstPicture, $0.video) = (.ffmpeg, "/tmp/0001.png", "/bin/sh")
+            } == "There is a file with the name of the video already. Choose another name")
         #expect(problem { $0.source = .ffmpeg } == "Choose the first picture of an image sequence")
     }
 
@@ -112,7 +120,8 @@ struct NewRenderTests {
         arguments: [
             "a b  c", #"a 'b c' "d e""#, #"a\ b \'"#, #""a \"b\" \\ \n""#, "'' \"\"", "a'b'\"c\"d",
             "~ ~/x a~ ~x{y}",
-            "--out={into} {frame}", "a=~/b", "é 'ü'",
+            "--out={into} {frame}", "a=~/b", "é 'ü'", "a \\\n b\\\nc",
+            "'{a,b}' {frame},1 a..b \\{a,b\\} \\=x",
         ])
     func words(_ line: String) throws {
         // `~x` names another account, which a shell looks up.
@@ -122,7 +131,10 @@ struct NewRenderTests {
 
     @Test(
         "What only a shell can do is refused",
-        arguments: ["a | b", "a > b", "a $HOME", "\"$x\"", "a `b`", "*.png", "a; b", "'a", "a\\"])
+        arguments: [
+            "a | b", "a > b", "a $HOME", "\"$x\"", "a `b`", "*.png", "a; b", "out.{png,exr}", "x{1..3}",
+            "=ls", "a\nb", "'a", "a\\",
+        ])
     func refused(_ line: String) {
         #expect(throws: CommandLineText.Problem.self) { _ = try CommandLineText.words(line) }
     }

@@ -65,6 +65,7 @@ struct AgentsBox: View {
         switch state {
         case .off: "New sessions don't know Bullpen"
         case .on: "New sessions know how to use Bullpen"
+        case .byHand: "On, with a guide that was added by hand"
         case .outdated: "On, with the guide of another version"
         case .edited: "On, with your changes to the guide"
         case .foreign: "There is a guide already, not from Bullpen"

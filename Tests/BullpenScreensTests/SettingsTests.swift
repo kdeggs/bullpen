@@ -30,7 +30,8 @@ struct SettingsTests {
             ("memory-free", "8.5GB", "9GB", "8GB"), ("memory-free", "0GB", "1GB", nil),
             ("disk-free", "55GB", "60GB", "50GB"), ("quick-job", "5m", "6m", "4m"),
             ("quick-job", "90s", "2m", "1m"),
-            ("quick-job", "1h", "61m", "59m"), ("quick-share", "0s", "1m", nil),
+            ("quick-job", "1h", "61m", "59m"), ("quick-job", "30s", "1m", nil), ("gpu-jobs", "9", nil, "8"),
+            ("quick-share", "0s", "1m", nil),
         ] as [(String, String, String?, String?)])
     func steps(_ name: String, _ value: String, _ up: String?, _ down: String?) {
         let kind: NumberSetting =
@@ -46,10 +47,8 @@ struct SettingsTests {
     }
 
     @Test("Each kind of notification is on until somebody turns it off")
-    func notifications() throws {
-        let defaults = try #require(UserDefaults(suiteName: "bullpen-\(UUID().uuidString)"))
-        #expect(News.Kind.allCases.allSatisfy { Notifications.isOn($0, in: defaults) })
-        defaults.set(false, forKey: Notifications.key(.finished))
-        #expect(!Notifications.isOn(.finished, in: defaults) && Notifications.isOn(.needsYou, in: defaults))
+    func notifications() {
+        #expect(Notifications.isOn(nil) && Notifications.isOn(true) && !Notifications.isOn(false))
+        #expect(Set(News.Kind.allCases.map(Notifications.key)).count == News.Kind.allCases.count)
     }
 }

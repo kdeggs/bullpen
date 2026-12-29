@@ -176,8 +176,10 @@ public actor Desk {
         case AddAsk.name: return try await reply(AddAsk.self) { try await add($0) }
         case PreviewAsk.name:
             return try await reply(PreviewAsk.self) { ask in
-                try await engine.preview(
-                    try request(ask.job), at: try real(ask.job.placement ?? .automatic))
+                let (request, placement) = (try request(ask.job), try real(ask.job.placement ?? .automatic))
+                // Until the owner allows a place ahead of others, it waits in its usual one.
+                let other = try await overtaken(by: nil, at: placement, asking: ask.job.sender)
+                return try await engine.preview(request, at: other == nil ? placement : .automatic)
             }
         case ControlAsk.name: return try await reply(ControlAsk.self) { try await control($0) }
         case PriorityAsk.name:

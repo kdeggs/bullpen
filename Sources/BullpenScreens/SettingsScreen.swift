@@ -228,7 +228,8 @@ struct NumberSetting {
         let steps = now / step
         let next = (up ? steps.rounded(.down) + 1 : steps.rounded(.up) - 1) * step
         let target = min(range.upperBound, max(range.lowerBound, next))
-        return target == now ? nil : write(target)
+        // A value that somebody typed can be past the end already.
+        return (up ? target > now : target < now) ? write(target) : nil
     }
 }
 

@@ -90,7 +90,7 @@ struct UninstallCommand: AsyncParsableCommand {
         }
         for line in Self.words(for: report, home: home) { Out.line(line) }
         if !guidesKept.isEmpty {
-            Out.line("\nYou have changed the guide for agents, so it stays:")
+            Out.line("\nYou added or changed the guide for agents yourself, so it stays:")
             for file in guidesKept { Out.line("  \(file.tilde)") }
         }
         // Another folder is a second Bullpen that shares the programs with the usual one.
@@ -109,15 +109,16 @@ struct UninstallCommand: AsyncParsableCommand {
         others.first { InstalledPrograms(service: $0.program).map(programs.contains) == true }
     }
 
-    /// Returns the ones that the owner has changed. A second Bullpen leaves those alone that it didn't add.
+    /// Returns the ones that the owner has added or changed. A second Bullpen leaves those alone that it didn't add.
     private static func removeGuides(_ home: BullpenHome) throws -> [String] {
         let guide = AgentsCommand.guide
         return try AgentGuide.Agent.allCases.filter { home.isUsual || guide.hasAdded($0) }.compactMap {
             agent in
             switch guide.state(of: agent) {
-            case .on, .outdated: try guide.turnOff(agent)
-            case .edited: return guide.file(for: agent).path(percentEncoded: false)
-            case .off, .foreign: break
+            // Without the file, the folders that were made for it are still there.
+            case .on, .outdated, .off: try guide.turnOff(agent)
+            case .edited, .byHand: return guide.file(for: agent).path(percentEncoded: false)
+            case .foreign: break
             }
             return nil
         }

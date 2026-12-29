@@ -175,7 +175,8 @@ struct ReviewScreen: View {
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 9) {
                         AppIcon(path: AppIcon.path(of: job.program), size: 22)
-                        Text("\(job.name), \(Words.count(max(1, frames.count), "test frame"))").font(.title)
+                        Text("\(job.name), \(Words.count(job.framesDone ?? frames.count, "test frame"))")
+                            .font(.title)
                             .lineLimit(1).accessibilityAddTraits(.isHeader)
                     }
                     let rest = (job.framesTotal ?? 0) - (job.framesDone ?? 0)
@@ -296,8 +297,9 @@ struct ReviewPanel: View {
             VStack(alignment: .leading, spacing: 0) {
                 let frames = job.details?.testResults ?? []
                 if let average = job.details?.timing?.averageSeconds {
-                    Text("Average of \(Words.count(max(1, frames.count), "test frame"))").foregroundStyle(
-                        palette.quiet)
+                    Text("Average of \(Words.count(job.framesDone ?? frames.count, "test frame"))")
+                        .foregroundStyle(
+                            palette.quiet)
                     HStack(alignment: .bottom, spacing: 8) {
                         Flap(text: Words.clock(average), size: 50, height: 64, width: 110)
                         Text("per frame").foregroundStyle(palette.quiet).padding(.bottom, 4)
@@ -336,8 +338,12 @@ struct ReviewPanel: View {
                     .padding(8)
                     .background(palette.button, in: .rect(cornerRadius: 6))
                     .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(palette.line) }
-                Text("The job ends, and \(job.submittedBy) reads this. The test frames are kept.")
-                    .font(.small).foregroundStyle(palette.quiet)
+                Text(
+                    "The job ends, and this is kept with it"
+                        + (job.submittedBy == "You" ? "" : " for \(job.submittedBy)")
+                        + ". The test frames are kept too."
+                )
+                .font(.small).foregroundStyle(palette.quiet)
                 Button("End job and request changes") {
                     Task { await queue.control(job.job, .cancel, why: "Changes requested: \(changes)") }
                 }

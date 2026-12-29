@@ -80,7 +80,7 @@ struct AgentsCommand: AsyncParsableCommand {
         @Flag(name: .long, help: "Replace a guide that you wrote or changed.") var replace = false
         func run() async throws {
             let file = guide.file(for: agent).path(percentEncoded: false).tilde
-            if !yes, guide.state(of: agent) != .on {
+            if !yes, ![.on, .byHand].contains(guide.state(of: agent)) {
                 guard isatty(STDIN_FILENO) == 1 else {
                     throw ValidationError("Nobody is here to ask. To add \(file) anyway, use --yes")
                 }
@@ -121,6 +121,7 @@ struct AgentsCommand: AsyncParsableCommand {
         switch state {
         case .off: "off"
         case .on: "on"
+        case .byHand: "on, added by hand"
         case .outdated: "on, from another version"
         case .edited: "on, and changed by you"
         case .foreign: "there is one, not from Bullpen"

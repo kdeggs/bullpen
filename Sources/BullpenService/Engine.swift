@@ -1684,10 +1684,7 @@ public actor Engine {
         try past(like: job)?(&job)
         defer { progress[id] = nil }
         var answer = PreviewAsk.Answer(name: request.name, freeDiskBytes: freeSpace(request.folder))
-        guard let ask = try planned(adding: job) else {
-            answer.reason = hold.map { WaitReason.mac($0).sentence { "job \($0)" } }
-            return answer
-        }
+        guard let ask = try planned(adding: job, evenOnHold: true) else { return answer }
         let decision = Scheduler.decide(ask.snapshot)
         let rendering = active.filter { $0.value.mustRender }.keys.sorted().filter {
             !decision.line.contains($0)
@@ -1695,11 +1692,14 @@ public actor Engine {
         answer.line = (rendering + decision.line.filter { !rendering.contains($0) }).map {
             $0 == id ? nil : $0
         }
-        answer.startsNow = decision.start.contains(id)
-        answer.pauses = decision.breaks.first { $0.value == id }?.key
-        answer.reason = decision.waiting[id]?.sentence { other in
+        // The order is the same while nothing can start.
+        answer.startsNow = hold == nil && decision.start.contains(id)
+        answer.pauses = hold == nil ? decision.breaks.first { $0.value == id }?.key : nil
+        answer.reason = (hold.map { .mac($0) } ?? decision.waiting[id])?.sentence { other in
             (try? store.job(other))?.request.name ?? "job \(other)"
         }
+        // How long most of these last, nobody knows.
+        guard try planned(adding: job) != nil else { return answer }
         let plan = await Task.detached(priority: .utility) { ask.plan() }.value
         answer.finish = plan.finish[id].map { .init(earliest: $0.lowerBound, latest: $0.upperBound) }
         return answer
@@ -1719,9 +1719,11 @@ public actor Engine {
     /// - Parameters:
     ///   - move: A job that stands somewhere else than it does, to see what that would change.
     ///   - new: A job that isn't in the queue, to see what it would change there.
-    private func planned(moving move: (job: JobID, to: Placement)? = nil, adding new: JobRecord? = nil) throws
-        -> Planned?
-    {
+    ///   - evenOnHold: Also while nothing can start. Then only the order in it means something.
+    private func planned(
+        moving move: (job: JobID, to: Placement)? = nil, adding new: JobRecord? = nil,
+        evenOnHold: Bool = false
+    ) throws -> Planned? {
         guard let reading = lastReading else { return nil }
         let now = clock()
         var start = now
@@ -1729,7 +1731,7 @@ public actor Engine {
         case .recoveringFromGPUReset(let until): start = max(start, until)
         case nil: break
         // Nobody knows for how long.
-        default: return nil
+        default: guard evenOnHold else { return nil }
         }
         let queue = try store.queue() + (new.map { [$0] } ?? [])
         var facts = queue.compactMap { self.facts(for: $0, reading, now: now) }

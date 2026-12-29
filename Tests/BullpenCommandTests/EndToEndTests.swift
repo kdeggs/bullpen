@@ -580,7 +580,9 @@ final class EndToEndTests: Sendable {
         let other = try await bullpen("uninstall", "--cancel-jobs", "--as", "Somebody else")
         #expect(other.code == 4 && other.aside.contains("belongs to Script"), "\(other.aside)")
         let done = try await bullpen("uninstall", "--cancel-jobs", variables: mine)
-        #expect(done.output.contains("You have changed the guide for agents, so it stays:"), "\(done.output)")
+        #expect(
+            done.output.contains("You added or changed the guide for agents yourself, so it stays:"),
+            "\(done.output)")
         #expect(
             try FileManager.default.subpathsOfDirectory(atPath: user.path).sorted() == [
                 ".claude", ".claude/skills", ".claude/skills/bullpen", ".claude/skills/bullpen/SKILL.md",

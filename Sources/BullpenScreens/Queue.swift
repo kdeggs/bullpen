@@ -42,6 +42,8 @@ public final class Queue {
     /// Hears about what somebody may want to know, also without a window.
     @ObservationIgnored public var onNews: (@MainActor ([News]) -> Void)?
 
+    /// The last answer that was looked through for news, and when it was asked for. It outlasts a service that is away.
+    @ObservationIgnored private var told: (status: StatusAsk.Answer, at: Date)?
     private let service: any Answering
     private var requestsReadAt: ContinuousClock.Instant?
     private var macReadAt: ContinuousClock.Instant?
@@ -101,6 +103,7 @@ public final class Queue {
 
     /// Shows a request beside the job it is about.
     func pick(_ request: ChangeRequest) {
+        screen = .live
         pick(request.job)
         pickedRequest = request.id
     }
@@ -150,9 +153,11 @@ public final class Queue {
 
     /// Asks for everything that is on screen once.
     func look() async {
+        let began = Date()
         do {
             let status = try await service.ask(StatusAsk())
-            let news = News.between(self.status, status)
+            let news = News.between(told, status)
+            told = (status, began)
             if self.status != status { self.status = status }
             if !news.isEmpty { onNews?(news) }
             connection = .connected

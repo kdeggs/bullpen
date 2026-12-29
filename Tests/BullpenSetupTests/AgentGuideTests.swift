@@ -85,6 +85,31 @@ final class AgentGuideTests {
         #expect(try everything() == before)
     }
 
+    @Test("The same text that somebody else put there stays, also behind a link to their own files")
+    func byHand() throws {
+        try write(AgentGuide.text, to: "checkout/skills/bullpen/SKILL.md")
+        try FileManager.default.createDirectory(
+            at: user.appending(path: ".claude/skills"), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            at: user.appending(path: ".claude/skills/bullpen"),
+            withDestinationURL: user.appending(path: "checkout/skills/bullpen"))
+        let before = try everything()
+        #expect(guide.state(of: .claudeCode) == .byHand)
+        try guide.turnOn(.claudeCode)
+        #expect(!guide.hasAdded(.claudeCode))
+        #expect(throws: ServiceAgent.Failure.self) { try guide.turnOff(.claudeCode, removingEdited: true) }
+        #expect(try everything() == before)
+    }
+
+    @Test("Without the file, turning it off still removes the folders that were made for it")
+    func deleted() throws {
+        try guide.turnOn(.codex)
+        try FileManager.default.removeItem(at: guide.file(for: .codex))
+        #expect(guide.state(of: .codex) == .off && guide.hasAdded(.codex))
+        try guide.turnOff(.codex)
+        #expect(try everything().isEmpty && !guide.hasAdded(.codex))
+    }
+
     @Test("A guide that can't be added leaves nothing behind")
     func failure() throws {
         try write("a file, not a folder", to: ".agents")

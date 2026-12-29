@@ -113,8 +113,7 @@ struct NewRender: Equatable {
     private func options() throws -> Options {
         guard hasFrames else { return Options() }
         func set(_ text: String, _ field: String) throws -> FrameSet? {
-            let text = text.filter { !$0.isWhitespace }
-            guard !text.isEmpty else { return nil }
+            guard !text.allSatisfy(\.isWhitespace) else { return nil }
             guard let frames = try? FrameSet(parsing: text), !frames.isEmpty else {
                 throw Incomplete(sentence: "\(field) takes numbers such as 1-240, 1, 60, 120 or 1-100x10")
             }
@@ -151,6 +150,10 @@ struct NewRender: Equatable {
             }
             guard !video.isEmpty else { throw Incomplete(sentence: "Choose where to save the video") }
             let video = Self.whole(video)
+            guard !FileManager.default.fileExists(atPath: video) else {
+                throw Incomplete(
+                    sentence: "There is a file with the name of the video already. Choose another name")
+            }
             // Never over a file that is there. Players expect this pixel format.
             var words = ["ffmpeg", "-n", "-framerate", frameRate, "-start_number", number, "-i", pattern]
             if !audio.isEmpty { words += ["-i", Self.whole(audio)] }
@@ -172,13 +175,16 @@ struct NewRender: Equatable {
     /// `shot/0012.png` belongs to `shot/%04d.png` and starts at 12.
     static func sequence(_ picture: String) -> (pattern: String, number: String)? {
         let name = (picture as NSString).lastPathComponent
-        guard let digits = name.matches(of: /\d+/).last?.range else { return nil }
+        // Not the 2 of `jp2`.
+        let stem = (name as NSString).deletingPathExtension
+        guard let digits = stem.matches(of: /\d+/).last?.range, let number = Int(stem[digits]) else {
+            return nil
+        }
         let folder = (picture as NSString).deletingLastPathComponent
         // A percent sign means something to ffmpeg.
         func plain(_ text: some StringProtocol) -> String { String(text).replacing("%", with: "%%") }
-        let pattern =
-            plain(name[..<digits.lowerBound]) + "%0\(name[digits].count)d" + plain(name[digits.upperBound...])
-        guard let number = Int(name[digits]) else { return nil }
+        let ending = name.dropFirst(stem[..<digits.upperBound].count)
+        let pattern = plain(stem[..<digits.lowerBound]) + "%0\(stem[digits].count)d" + plain(ending)
         return (plain(folder) + "/" + pattern, "\(number)")
     }
 

@@ -22,23 +22,24 @@ public struct News: Hashable, Sendable {
     public var id: String { request.map { "request-\($0.id)" } ?? "\(kind.rawValue)-\(job)" }
 
     /// What is new from one look at the queue to the next. Nothing at the first look, because all of it is old then.
-    static func between(_ old: StatusAsk.Answer?, _ new: StatusAsk.Answer) -> [News] {
-        guard let old else { return [] }
+    static func between(_ last: (status: StatusAsk.Answer, at: Date)?, _ new: StatusAsk.Answer) -> [News] {
+        guard let (old, at) = last else { return [] }
         let before = Dictionary(
             (old.rendering + old.line + old.ended).map { ($0.job, $0) },
             uniquingKeysWith: { first, _ in first })
         var news: [News] = []
         for job in new.rendering + new.line + new.ended {
-            // One nobody has seen yet can be old, such as one from before that comes back into the list.
-            guard let last = before[job.job] else { continue }
+            let last = before[job.job]
+            // One that wasn't there is new, or it is an old one that comes back into the list of the last few.
+            guard last != nil || job.addedAt >= at else { continue }
             func add(_ kind: Kind, _ title: String, _ text: String?) {
                 news.append(.init(kind: kind, title: title, text: text ?? "", job: job.job))
             }
             switch job.state {
-            case .finished where !last.hasEnded:
+            case .finished where last?.hasEnded != true:
                 add(.finished, "\(job.name) is completed", job.framesTotal.map { Words.count($0, "frame") })
-            case .failed where !last.hasEnded: add(.needsYou, "\(job.name) failed", job.reason)
-            case .needsApproval where last.state != .needsApproval:
+            case .failed where last?.hasEnded != true: add(.needsYou, "\(job.name) failed", job.reason)
+            case .needsApproval where last?.state != .needsApproval:
                 add(
                     .firstFrames, "\(job.name) is ready to review",
                     job.framesDone.map {
@@ -46,7 +47,7 @@ public struct News: Hashable, Sendable {
                     })
             case .paused, .waiting:
                 // Somebody who pauses a job knows that they did. A reason means that something else did.
-                if job.needsAnswer == true, last.needsAnswer != true, let reason = job.reason {
+                if job.needsAnswer == true, last?.needsAnswer != true, let reason = job.reason {
                     add(.needsYou, "\(job.name) can't go on", reason)
                 }
             default: break

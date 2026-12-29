@@ -18,6 +18,8 @@ public struct AgentGuide: Sendable {
 
     public enum State: String, Codable, Sendable {
         case off, on
+        /// The same text, and Bullpen didn't put it there. It can be part of the owner's own files, so it stays.
+        case byHand = "by_hand"
         /// From another version of Bullpen, and otherwise untouched.
         case outdated
         /// Bullpen wrote it, and the owner has changed it since.
@@ -54,7 +56,7 @@ public struct AgentGuide: Sendable {
         let file = file(for: agent)
         // One that can't be read is somebody else's.
         guard let digest = digest(of: file) else { return Self.exists(file) ? .foreign : .off }
-        if digest == Self.digest(Self.text) { return .on }
+        if digest == Self.digest(Self.text) { return hasAdded(agent) ? .on : .byHand }
         guard let record = records()[agent.rawValue] else { return .foreign }
         return record.digests.contains(digest) ? .outdated : .edited
     }
@@ -67,7 +69,7 @@ public struct AgentGuide: Sendable {
     /// - Parameter replacing: Whether one that the owner wrote or changed may go.
     public func turnOn(_ agent: Agent, replacing: Bool = false) throws {
         let (file, state) = (file(for: agent), state(of: agent))
-        if state == .on { return }
+        if state == .on || state == .byHand { return }
         if state == .edited || state == .foreign, !replacing {
             throw ServiceAgent.Failure(
                 description: state == .edited
@@ -113,7 +115,7 @@ public struct AgentGuide: Sendable {
         case .edited:
             throw ServiceAgent.Failure(
                 description: "You have changed this guide, so it stays: \(file.path(percentEncoded: false))")
-        case .foreign:
+        case .foreign, .byHand:
             throw ServiceAgent.Failure(
                 description: "Bullpen didn't add this guide, so it stays: \(file.path(percentEncoded: false))"
             )

@@ -489,6 +489,10 @@ struct DeskTests {
         await #expect(throws: Problem(.noSuchJob, "There is no job 99")) {
             _ = try await preview { $0.placement = .byHand(.after(JobID(99))) }
         }
+        // An agent's job waits in its usual place until the owner allows another one.
+        #expect(
+            try await client.ask(PreviewAsk(job: add("title", from: codex) { $0.placement = .first })).line
+                == [opening, closing, nil])
         #expect(try store.everyJob().map(\.id) == [opening, closing])
         // It is what happens when the job is added.
         let added = try await client.ask(add("title", from: person)).job

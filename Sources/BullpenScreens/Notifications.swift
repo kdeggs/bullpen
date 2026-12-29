@@ -8,9 +8,8 @@ import Foundation
 public final class Notifications: NSObject {
     /// Each kind can be turned off by itself.
     static func key(_ kind: News.Kind) -> String { "notify-\(kind.rawValue)" }
-    nonisolated static func isOn(_ kind: News.Kind, in defaults: UserDefaults = .standard) -> Bool {
-        defaults.object(forKey: "notify-\(kind.rawValue)") as? Bool ?? true
-    }
+    /// - Parameter saved: What the settings have for it. Nothing until somebody turns it off.
+    static func isOn(_ saved: Any?) -> Bool { saved as? Bool ?? true }
 
     private let queue: Queue
     private let center = UNUserNotificationCenter.current()
@@ -22,25 +21,12 @@ public final class Notifications: NSObject {
         self.open = open
         super.init()
         center.delegate = self
-        // The buttons say what they do, so each kind of request has its own.
-        let actions = ControlAsk.Action.allCases.map { ChangeRequest.Kind($0) } + [.move]
-        center.setNotificationCategories(
-            Set(
-                actions.map { kind in
-                    let request = ChangeRequest(
-                        id: 0, state: .open, kind: kind, job: JobID(0), name: "", requestedBy: "", at: Date())
-                    return UNNotificationCategory(
-                        identifier: kind.rawValue,
-                        actions: [
-                            .init(identifier: "allow", title: Wording.allows(request)),
-                            .init(identifier: "decline", title: Wording.declines(request)),
-                        ], intentIdentifiers: [])
-                }))
+        center.setNotificationCategories(Self.categories)
         queue.onNews = { [weak self] news in self?.tell(news) }
     }
 
     private func tell(_ news: [News]) {
-        let wanted = news.filter { Self.isOn($0.kind) }
+        let wanted = news.filter { Self.isOn(UserDefaults.standard.object(forKey: Self.key($0.kind))) }
         guard !wanted.isEmpty else { return }
         Task {
             guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return }
@@ -48,11 +34,34 @@ public final class Notifications: NSObject {
         }
     }
 
+    /// The buttons say what they do, so each kind of request has its own.
+    static var categories: Set<UNNotificationCategory> {
+        let actions = ControlAsk.Action.allCases.map { (ChangeRequest.Kind($0), Placement?.none) }
+        let places: [Placement] = [.first, .background, .automatic, .byHand(.hold)]
+        let all = actions + places.map { (.move, $0) } + [(.move, nil), (.init(rawValue: "unknown"), nil)]
+        return Set(
+            all.map { kind, placement in
+                let request = ChangeRequest(
+                    id: 0, state: .open, kind: kind, job: JobID(0), name: "", placement: placement,
+                    requestedBy: "", at: Date())
+                return UNNotificationCategory(
+                    identifier: category(of: request),
+                    actions: [
+                        .init(identifier: "allow", title: Wording.allows(request)),
+                        .init(identifier: "decline", title: Wording.declines(request)),
+                    ], intentIdentifiers: [])
+            })
+    }
+    /// Requests with the same buttons share one.
+    static func category(of request: ChangeRequest) -> String {
+        Wording.allows(request) + "/" + Wording.declines(request)
+    }
+
     static func request(for news: News) -> UNNotificationRequest {
         let content = UNMutableNotificationContent()
         (content.title, content.body) = (news.title, news.text)
         content.userInfo = ["job": news.job.number, "request": news.request?.id ?? 0]
-        if let request = news.request { content.categoryIdentifier = request.kind.rawValue }
+        if let request = news.request { content.categoryIdentifier = category(of: request) }
         return UNNotificationRequest(identifier: news.id, content: content, trigger: nil)
     }
 }

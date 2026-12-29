@@ -11,7 +11,7 @@ public struct PreviewAsk: Ask {
         /// What the job would be called.
         public var name: String
         /// The whole queue with this job in it, what renders now first. The place without a number is the new job's.
-        /// Missing while nothing can start.
+        /// Missing if the Mac can't be read.
         public var line: [JobID?]?
         public var startsNow: Bool?
         /// The render that would pause for it after its frame.

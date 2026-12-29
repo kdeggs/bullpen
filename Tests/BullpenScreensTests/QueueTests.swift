@@ -276,6 +276,63 @@ struct QueueTests {
         #expect(shown(40, new: 1) == [1, 2, 3])
     }
 
+    @Test("What happened between two looks, or while the service was away, is told too")
+    func newsAfterAWhile() async throws {
+        let service = try busyQueue()
+        let queue = Queue(service)
+        var heard: [String] = []
+        queue.onNews = { heard += $0.map(\.title) }
+        await queue.look()
+        func job(_ number: Int, addedAt: Date) -> JobReport {
+            var job = JobReport(
+                job: JobID(number), name: "Job \(number)", state: .failed, submittedBy: "Codex",
+                addedAt: addedAt,
+                command: ["x"])
+            job.endedAt = Date()
+            return job
+        }
+        service.state.withLock {
+            $0.status.ended = [job(91, addedAt: Date()), job(3, addedAt: Date(timeIntervalSinceNow: -9e5))]
+        }
+        await queue.look()
+        #expect(heard == ["Job 91 failed"], "the other one is old, and only back in the list")
+        service.state.withLock { $0.unreachable = .notRunning }
+        await queue.look()
+        service.state.withLock {
+            $0.unreachable = nil
+            var done = $0.status.rendering.removeFirst()
+            (done.state, done.endedAt) = (.finished, Date())
+            $0.status.ended.insert(done, at: 0)
+        }
+        await queue.look()
+        #expect(heard == ["Job 91 failed", "Opening shot is completed"])
+    }
+
+    @Test("A button says what happens, and a notification has the same ones")
+    func buttons() {
+        func request(_ kind: ChangeRequest.Kind, _ placement: Placement? = nil) -> ChangeRequest {
+            ChangeRequest(
+                id: 1, state: .open, kind: kind, job: JobID(1), name: "Shot", placement: placement,
+                requestedBy: "Codex", at: Date())
+        }
+        let places: [(Placement, String)] = [
+            (.first, "Move ahead"), (.byHand(.next), "Move ahead"), (.byHand(.after(JobID(2))), "Move ahead"),
+            (.background, "Move to background"), (.byHand(.hold), "Put on hold"),
+            (.automatic, "Let Bullpen decide"),
+        ]
+        for (place, words) in places { #expect(Wording.allows(request(.move, place)) == words) }
+        #expect(Wording.allows(request(.init(.resumeReplacing))) == "Resume and replace")
+        #expect(Wording.allows(request(.init(rawValue: "new"))) == "Allow it")
+        let all =
+            places.map { request(.move, $0.0) } + ControlAsk.Action.allCases.map { request(.init($0)) }
+            + [request(.move), request(.init(rawValue: "new"))]
+        for one in all {
+            let category = Notifications.categories.first { $0.identifier == Notifications.category(of: one) }
+            #expect(category?.actions.map(\.title) == [Wording.allows(one), Wording.declines(one)])
+        }
+        #expect(all.allSatisfy { Wording.allows($0) != Wording.declines($0) })
+    }
+
     @Test("The menu bar says how far the render is, or that it is paused")
     func menuBar() async throws {
         let service = try busyQueue()

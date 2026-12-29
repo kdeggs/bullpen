@@ -92,11 +92,20 @@ enum Wording {
     static func allows(_ request: ChangeRequest) -> String {
         switch request.kind.action {
         case .pause: "Pause it"
-        case .resume, .resumeReplacing: "Resume it"
+        case .resume: "Resume it"
+        case .resumeReplacing: "Resume and replace"
         case .cancel: "Cancel the job"
         case .stopAfterFrame: "Stop after this frame"
         case .approve: "Approve and render the rest"
-        case nil: request.kind == .move ? "Move ahead" : "Allow it"
+        case nil where request.kind != .move: "Allow it"
+        case nil:
+            switch request.placement {
+            case .first?, .byHand(.next)?, .byHand(.after)?: "Move ahead"
+            case .background?: "Move to background"
+            case .byHand(.hold)?: "Put on hold"
+            case .automatic?: "Let Bullpen decide"
+            case nil: "Allow it"
+            }
         }
     }
     static func declines(_ request: ChangeRequest) -> String {

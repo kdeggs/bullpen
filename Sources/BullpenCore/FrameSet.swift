@@ -92,23 +92,24 @@ extension FrameSet {
         var found: [ClosedRange<Int>] = []
         var total = 0
         for piece in text.split(separator: ",", omittingEmptySubsequences: false) {
-            let part = String(piece.filter { !$0.isWhitespace })
+            let part = piece.trimmingPrefix(while: \.isWhitespace)
             if part.isEmpty {
                 throw text.allSatisfy({ $0.isWhitespace || $0 == "," }) ? .empty : .notAFrame(String(piece))
             }
-            guard let match = part.wholeMatch(of: /(-?\d+)(?:-(-?\d+)(?:x(\d+))?)?/),
+            // Spaces may stand around a sign, but two numbers with only a space between them aren't one.
+            guard let match = part.wholeMatch(of: /(-?\d+)\s*(?:-\s*(-?\d+)\s*(?:x\s*(\d+)\s*)?)?/),
                 let start = Self.frameNumber(match.1)
-            else { throw .notAFrame(part) }
+            else { throw .notAFrame(String(part)) }
             guard let endText = match.2 else {
                 found.append(start...start)
                 total += 1
                 continue
             }
-            guard let end = Self.frameNumber(endText) else { throw .notAFrame(part) }
-            guard start <= end else { throw .backwards(part) }
+            guard let end = Self.frameNumber(endText) else { throw .notAFrame(String(part)) }
+            guard start <= end else { throw .backwards(String(part)) }
             var step = 1
             if let stepText = match.3 {
-                guard let value = Int(stepText), value > 0 else { throw .notAFrame(part) }
+                guard let value = Int(stepText), value > 0 else { throw .notAFrame(String(part)) }
                 step = value
             }
             total += (end - start) / step + 1
