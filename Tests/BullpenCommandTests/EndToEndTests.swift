@@ -735,7 +735,8 @@ final class EndToEndTests: Sendable {
         #expect(running.code == 3 && running.aside.contains("wasn't installed"), "\(running.aside)")
         #expect(try await bullpen("show", "2").code == 0, "nothing has changed")
         service.terminate()
-        service.waitUntilExit()
+        // `waitUntilExit` can wait forever once the test has moved on to another thread.
+        while service.isRunning { try await Task.sleep(for: .milliseconds(20)) }
         let refused = try await bullpen("uninstall")
         #expect(refused.code == 1 && refused.aside.contains("1 job hasn't ended"), "\(refused.aside)")
         let other = try await bullpen("uninstall", "--cancel-jobs", "--as", "Somebody else")
