@@ -130,6 +130,9 @@ public actor Engine {
     private var timings: [JobID: FrameTiming] = [:]
     private var summaries: [JobID: (changes: Int, summary: Store.FrameSummary)] = [:]
     private var frontSince: [JobID: Date] = [:]
+    /// Requests whose answer is being carried out.
+    private var answering: Set<Int> = []
+    private var effects: (decision: Int, known: [String: ChangeRequest.Effect]) = (0, [:])
     /// Counts programs that went away.
     private var changes = 0
     private var isDeciding = false
@@ -1615,8 +1618,22 @@ public actor Engine {
         return await task.value
     }
 
-    /// What another place for a job would change, by comparing two runs of the scheduler.
+    /// Every client has a desk of its own, and all of them share the queue. Returns false while another answer is under way.
+    func beginAnswer(_ request: Int) -> Bool { answering.insert(request).inserted }
+    func endAnswer(_ request: Int) { answering.remove(request) }
+
+    /// What another place for a job would change, by comparing two runs of the scheduler. Clients ask all the time, so it
+    /// is worked out once after each decision.
     func effect(of placement: Placement, on job: JobID) async throws -> ChangeRequest.Effect {
+        if effects.decision != decisions { effects = (decisions, [:]) }
+        let (decision, key) = (decisions, "\(job) \(placement)")
+        if let known = effects.known[key] { return known }
+        let found = try await workOutEffect(of: placement, on: job)
+        if decision == decisions { effects.known[key] = found }
+        return found
+    }
+
+    private func workOutEffect(of placement: Placement, on job: JobID) async throws -> ChangeRequest.Effect {
         let now = try await finishPlan()
         let ask = try planned(moving: (job, placement))
         let then = await Task.detached(priority: .utility) { ask?.plan() ?? FinishPlan() }.value

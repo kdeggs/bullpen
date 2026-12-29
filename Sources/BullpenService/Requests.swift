@@ -20,7 +20,8 @@ struct Requests: Sendable {
     ) throws -> Problem {
         try check(kind, job.id, to: placement, by: sender, why: why)
         let request = try keep(kind, job, to: placement, ahead: ahead, by: sender, why: why)
-        let whose = ahead ?? job
+        // Going ahead of somebody is what needs the owner only if the job is the sender's own.
+        let whose = sender.owns(job.request.sender) ? ahead ?? job : job
         return Problem(
             .needsApproval,
             "\(whose.request.name) belongs to \(whose.request.sender.name), so the owner of this Mac decides. "

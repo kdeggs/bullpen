@@ -14,8 +14,6 @@ public actor Desk {
     private let caller: ProcessIdentity?
     /// Turns that this client holds or waits for. They end with it.
     private var turns: Set<JobID> = []
-    /// Requests whose answer is being carried out.
-    private var answering: Set<Int> = []
     /// Scripts of this client that run inside another job.
     private var steps: Set<UUID> = []
     /// The scripts of those turns, once they run.
@@ -183,26 +181,35 @@ public actor Desk {
                 guard !job.state.hasEnded else {
                     throw Problem(.notPossibleNow, "\(job.request.name) has ended already")
                 }
-                if case .byHand(.after(let other)) = ask.placement { _ = try find(other) }
+                let placement = try real(ask.placement)
                 guard ask.sender.owns(job.request.sender) else {
-                    throw try requests.ask(.move, job, to: ask.placement, by: ask.sender, why: ask.why)
-                }
-                if let other = try await overtaken(by: job.id, at: ask.placement, asking: ask.sender) {
+                    // The question names the first one it would pass, whoever that belongs to.
+                    let other = try await engine.overtaken(by: job.id, at: placement) { _ in true }
                     throw try requests.ask(
-                        .move, job, to: ask.placement, ahead: other, by: ask.sender, why: ask.why)
+                        .move, job, to: placement, ahead: other, by: ask.sender, why: ask.why)
                 }
-                try await engine.place(ask.job, ask.placement, byOwner: ask.sender.isPerson == true)
+                if let other = try await overtaken(by: job.id, at: placement, asking: ask.sender) {
+                    throw try requests.ask(
+                        .move, job, to: placement, ahead: other, by: ask.sender, why: ask.why)
+                }
+                try await engine.place(ask.job, placement, byOwner: ask.sender.isPerson == true)
                 return try await report(ask.job)
             }
         case RequestsAsk.name: return try await reply(RequestsAsk.self) { _ in try await requests.list() }
         case AnswerRequestAsk.name:
             return try await reply(AnswerRequestAsk.self) { ask in
                 // One at a time, so that two answers at the same moment do it once.
-                guard answering.insert(ask.request).inserted else {
+                guard await engine.beginAnswer(ask.request) else {
                     throw Problem(.notPossibleNow, "Request \(ask.request) is being answered already")
                 }
-                defer { answering.remove(ask.request) }
-                return try await requests.answer(ask) { try await self.perform($0) }
+                do {
+                    let answer = try await requests.answer(ask) { try await self.perform($0) }
+                    await engine.endAnswer(ask.request)
+                    return answer
+                } catch {
+                    await engine.endAnswer(ask.request)
+                    throw error
+                }
             }
         case NoteAsk.name:
             return try await reply(NoteAsk.self) { ask in
@@ -325,11 +332,16 @@ public actor Desk {
         return job
     }
 
+    /// Behind a job that has ended is the top of the line, so that is what is kept, and what a request says.
+    private func real(_ placement: Placement) throws -> Placement {
+        guard case .byHand(.after(let other)) = placement else { return placement }
+        return try find(other).state.hasEnded ? .byHand(.next) : placement
+    }
+
     /// The job of somebody else that this place would go ahead of. An agent sorts only its own jobs as it likes.
     private func overtaken(by id: JobID?, at placement: Placement, asking sender: Sender) async throws
         -> JobRecord?
     {
-        if case .byHand(.after(let other)) = placement { _ = try find(other) }
         guard sender.isPerson != true else { return nil }
         return try await engine.overtaken(by: id, at: placement) { !sender.owns($0.request.sender) }
     }
@@ -427,7 +439,7 @@ public actor Desk {
             memoryBytes: ask.memoryBytes, expectedSeconds: ask.expectedSeconds, waitsFor: ask.waitsFor ?? [],
             allowPauses: ask.allowPauses ?? true, note: ask.note)
         request.replaces = ask.replaces ?? false
-        let placement = ask.placement ?? .automatic
+        let placement = try real(ask.placement ?? .automatic)
         let other = try await overtaken(by: nil, at: placement, asking: ask.sender)
         if other != nil { try requests.check(.move, nil, to: placement, by: ask.sender, why: ask.why) }
         // It can wait in its usual place until somebody has decided.
@@ -502,7 +514,7 @@ public actor Desk {
             // The script would wait in its terminal for something that can't happen.
             throw Problem(.notPossibleNow, WaitReason.tooBig(needs: need, most: most).sentence())
         }
-        let placement = ask.placement ?? .automatic
+        let placement = try real(ask.placement ?? .automatic)
         if let other = try await overtaken(by: nil, at: placement, asking: ask.sender) {
             // The script waits in its terminal, so it asks once it has a place.
             throw Problem(

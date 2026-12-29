@@ -365,6 +365,81 @@ struct DeskTests {
         try await close()
     }
 
+    @Test("A request that has come true, or can't any more, is over")
+    func requestsThatAreOver() async throws {
+        let client = try client()
+        let job = try await client.ask(add("opening") { $0.placement = .byHand(.hold) }).job
+        func ask(_ action: ControlAsk.Action) async throws {
+            await #expect(throws: Problem.self) {
+                try await client.ask(ControlAsk(job: job, action: action, sender: codex))
+            }
+        }
+        func open() throws -> [String] { try store.openRequests().map(\.kind.rawValue) }
+        try await ask(.pause)
+        try await ask(.resume)
+        _ = try await client.ask(ControlAsk(job: job, action: .pause, sender: me))
+        #expect(try open() == ["resume"], "it is paused already")
+        // Resuming a paused job isn't starting a cancelled one again.
+        _ = try await client.ask(ControlAsk(job: job, action: .cancel, sender: person))
+        #expect(try open().isEmpty)
+        for name in ["closing", "mine"] { _ = try await client.ask(add(name)) }
+        let title = try await client.ask(add("title", from: codex)).job
+        for placement in [Placement.first, .byHand(.next)] {
+            await #expect(throws: Problem.self) {
+                try await client.ask(PriorityAsk(job: title, placement: placement, sender: codex))
+            }
+        }
+        _ = try await client.ask(PriorityAsk(job: title, placement: .first, sender: person))
+        #expect(try store.openRequests().map(\.placement) == [.byHand(.next)])
+        try await close()
+    }
+
+    @Test("Behind a job that has ended is the top of the queue, and the question says so")
+    func behindTheEnded() async throws {
+        let client = try client()
+        _ = try await client.ask(add("rendering"))
+        _ = try await client.ask(add("closing"))
+        let own = try await client.ask(add("own", from: codex)).job
+        let title = try await client.ask(add("title", from: codex)).job
+        _ = try await client.ask(ControlAsk(job: own, action: .cancel, sender: codex))
+        await #expect(throws: Problem.self) {
+            try await client.ask(PriorityAsk(job: title, placement: .byHand(.after(own)), sender: codex))
+        }
+        let more = try await client.ask(add("more", from: codex) { $0.placement = .byHand(.after(own)) })
+        #expect(more.request != nil)
+        let mine = try await client.ask(add("mine")).job
+        await #expect(throws: Problem.self) {
+            try await client.ask(PriorityAsk(job: mine, placement: .byHand(.next), sender: codex))
+        }
+        #expect(
+            try #require(try await client.ask(StatusAsk()).requests).map(Reading.question) == [
+                "Move title to the top of the queue, ahead of closing?",
+                "Move more to the top of the queue, ahead of closing?",
+                "Move mine to the top of the queue, ahead of closing?",
+            ])
+        try await close()
+    }
+
+    @Test("Two answers at the same moment, from two clients, give one result", .timeLimit(.minutes(1)))
+    func twoAnswers() async throws {
+        let (one, two) = (try client(), try client())
+        for round in 0..<20 {
+            let job = try await one.ask(add("\(round)") { $0.placement = .byHand(.hold) }).job
+            let problem = await #expect(throws: Problem.self) {
+                try await one.ask(PriorityAsk(job: job, placement: .background, sender: codex))
+            }
+            let request = try #require(problem?.request)
+            async let allowed = try? one.ask(AnswerRequestAsk(request: request, allows: true, sender: person))
+            async let declined = try? two.ask(
+                AnswerRequestAsk(request: request, allows: false, sender: person))
+            let answers = await [allowed, declined].compactMap(\.self)
+            #expect(answers.count == 1)
+            let isMoved = try store.job(job)?.placement == .background
+            #expect(try store.request(request)?.state == (isMoved ? .allowed : .declined))
+        }
+        try await close()
+    }
+
     @Test("A render that has room beside it isn't said to pause")
     func effectBeside() async throws {
         let client = try client()

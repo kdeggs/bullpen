@@ -139,7 +139,7 @@ public final class Store: @unchecked Sendable {
             try database.together {
                 let rows = try database.run("SELECT * FROM job WHERE id = ?", [Self.value(id)])
                 guard var record = try rows.first.map(Self.job) else { return nil }
-                let old = record.state
+                let old = record
                 try change(&record)
                 try database.run(
                     """
@@ -153,7 +153,7 @@ public final class Store: @unchecked Sendable {
                         record.reason.map { .text($0) } ?? .null, .integer(record.isApproved ? 1 : 0),
                         .text(try Self.json(record.findings)), Self.value(id),
                     ])
-                if old != record.state { try Self.endRequests(about: record, was: old, in: database) }
+                try Self.endRequests(about: record, was: old, in: database)
                 return record
             }
         }
@@ -401,30 +401,34 @@ public final class Store: @unchecked Sendable {
         }
     }
 
-    /// A request is about one run of a job. When that is over, nobody has to decide any more, and an answer must not reach
-    /// the next run.
-    private static func endRequests(about job: JobRecord, was old: JobRecord.State, in database: Database)
-        throws
-    {
-        let (id, now) = (value(job.id), value(Date()))
-        func end(_ which: String, _ values: [Database.Value]) throws {
+    /// A request is about a job as it was when somebody asked. Once that is over, or the change is there already, nobody has
+    /// to decide any more, and an answer must not reach what came after.
+    private static func endRequests(about job: JobRecord, was old: JobRecord, in database: Database) throws {
+        guard old.state != job.state || old.placement != job.placement else { return }
+        func end(_ which: String, _ values: Database.Value...) throws {
             try database.run(
                 "UPDATE request SET state = 'expired', answeredAt = ? WHERE state = 'open' AND \(which)",
-                [now] + values)
+                [value(Date())] + values)
         }
-        let resumes = [ControlAsk.Action.resume, .resumeReplacing].map { "'\($0.rawValue)'" }.joined(
-            separator: ", ")
-        if job.state.hasEnded {
-            // Resuming is about a job that has ended, as long as something is left of it.
-            try end("job = ?" + (job.state == .finished ? "" : " AND kind NOT IN (\(resumes))"), [id])
-            // Nobody goes ahead of it any more, and behind it there is no place.
+        func end(_ actions: ControlAsk.Action...) throws {
+            for action in actions { try end("job = ? AND kind = ?", value(job.id), .text(action.rawValue)) }
+        }
+        if job.state.hasEnded, !old.state.hasEnded {
+            // Nobody goes ahead of it any more either, and behind it there is no place.
             try end(
-                "(ahead = ? OR placement = ?)", [id, .text(Placement.byHand(.after(job.id)).description)])
-        } else if old.hasEnded || old == .paused {
-            try end("job = ? AND kind IN (\(resumes))", [id])
+                "(job = ? OR ahead = ? OR placement = ?)", value(job.id), value(job.id),
+                .text(Placement.byHand(.after(job.id)).description))
         }
-        if old == .needsApproval {
-            try end("job = ? AND kind = '\(ControlAsk.Action.approve.rawValue)'", [id])
+        let couldResume = old.state.hasEnded || old.state == .paused || old.placement == .byHand(.hold)
+        let canResume = job.state.hasEnded || job.state == .paused || job.placement == .byHand(.hold)
+        if couldResume, !canResume { try end(.resume, .resumeReplacing) }
+        if job.state == .paused { try end(.pause) }
+        if old.state == .needsApproval, job.state != .needsApproval { try end(.approve) }
+        if old.placement != job.placement {
+            try end(
+                "job = ? AND kind = ? AND placement = ?", value(job.id),
+                .text(ChangeRequest.Kind.move.rawValue),
+                .text(job.placement.description))
         }
     }
 
