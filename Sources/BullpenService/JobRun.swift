@@ -498,8 +498,6 @@ public actor JobRun {
                 if before > 0 || attempt > 1 { try forgetTries(of: frame) }
                 return
             } catch let failure as FrameFailure {
-                // On record, so it also counts across pauses, trials and restarts.
-                try store.change(id) { $0.findings.failedTries = [frame: attempt] }
                 if case .failed = failure {} else { isOpen = false }
                 reason = failure.sentence
                 if !isInterrupted {
@@ -516,6 +514,9 @@ public actor JobRun {
                 throw Stop(outcome: .blocked(problem.description))
             }
             try await cleanUp(name, in: placer)
+            // On record, so it also counts across pauses, trials and restarts. Not if somebody stopped the frame or the
+            // drive was the reason, because then `cleanUp` ends the run.
+            try store.change(id) { $0.findings.failedTries = [frame: attempt] }
         }
         try store.record(
             FrameRecord(

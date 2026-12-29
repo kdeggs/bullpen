@@ -35,6 +35,10 @@ struct GPUResetWaitTests {
         var settings = Settings()
         settings.limits.graphicsJobs = gpuJobs
         return try Engine(store: store, mac: mac, settings: settings, clock: clock) { [counter, made] job in
+            if job.isWhole {
+                return CommandRun(
+                    .init(command: ["/bin/sleep", "600"], directory: "/", environment: [:], log: "/dev/null"))
+            }
             let one = PretendJob(job.request.name, frames: 5, isHeld: true, counter: counter)
             made.withLock { $0[job.request.name] = one }
             return one
@@ -94,6 +98,75 @@ struct GPUResetWaitTests {
         #expect(try await state(first.id, engine) == .rendering)
         #expect(try await state(second.id, engine) == .pausedForJob)
         for id in [first.id, second.id] { try await engine.cancel(id) }
+    }
+
+    @Test(
+        "Jobs that can't pause, or refuse to, keep their places when the limit goes down",
+        arguments: [true, false])
+    func unableToPause(_ isWhole: Bool) async throws {
+        defer { remove() }
+        let engine = try engine(gpuJobs: 2)
+        let first = try await engine.add(request("first"))
+        let one = try await running("first")
+        pass(1)
+        let other = try await engine.add(
+            request("other") {
+                if isWhole { ($0.command, $0.frames) = (["make"], nil) } else { $0.allowPauses = false }
+            })
+        try await waitUntil("both render") { await engine.usingTheGPU().0.count == 2 }
+        try await engine.set("gpu-jobs", to: "1")
+        await one.finishFrame()
+        try await waitUntil("the first one pauses") { try await state(first.id, engine) != .rendering }
+        #expect(try await state(other.id, engine) == .rendering)
+        for id in [first.id, other.id] { try await engine.cancel(id) }
+        try await waitUntil("all is over") { await !engine.isBusy }
+    }
+
+    @Test("A script that runs through the wait starts nothing new on the GPU until it is over")
+    func stepsWait() async throws {
+        defer { remove() }
+        let engine = try engine()
+        func program(_ pid: Int32) -> ProcessIdentity { .init(pid: pid, startedAt: 1) }
+        let (job, turn) = try await engine.turn(
+            request("script") { ($0.isTurn, $0.frames) = (true, nil) }, caller: program(1))
+        #expect(await turn.itsTurn())
+        reset()
+        mac.state.withLock { _ = $0.stillRunning.insert(program(10)) }
+        await engine.decide()
+        let answer = Shared<Engine.StepAnswer?>(nil)
+        Task {
+            let said = try await engine.step(
+                UUID(), of: job, caller: program(10), ancestors: [], workload: .gpu)
+            answer.withLock { $0 = said }
+        }
+        try await settle()
+        #expect(answer.withLock { $0 } == nil)
+        pass(121)
+        await engine.decide()
+        try await waitUntil("it may run") { answer.withLock { $0 } != nil }
+        await engine.endTurn(job, .finished)
+    }
+
+    @Test("The Mac stays awake for a script from before a restart, until the script ends")
+    func awakeForLeftOver() async throws {
+        defer { remove() }
+        let script = ProcessIdentity(pid: 20, startedAt: 1)
+        let job = try store.add(request("script") { ($0.isTurn, $0.frames) = (true, nil) }, at: clock())
+        try store.change(job.id) {
+            $0.state = .rendering
+            $0.findings.program = script
+        }
+        mac.state.withLock { _ = $0.stillRunning.insert(script) }
+        let engine = try engine()
+        await engine.decide()
+        #expect(await engine.isKeptAwake)
+        mac.state.withLock { _ = $0.stillRunning.remove(script) }
+        await engine.decide()
+        // It gets a few seconds to say how it ended.
+        pass(6)
+        await engine.decide()
+        await engine.decide()
+        #expect(await !engine.isKeptAwake)
     }
 
     @Test("A clock that was wrong holds nothing up once it is right, and new resets still count")
@@ -159,6 +232,13 @@ struct GPUResetWaitTests {
         pass(120)
         await engine.decide()
         #expect(await engine.usingTheGPU().hold == nil)
+        var changed = Settings()
+        changed.resetWait = 3600
+        let next = try Engine(store: store, mac: mac, settings: changed, clock: clock) { _ in
+            PretendJob("shot", frames: 1, isHeld: true, counter: counter)
+        }
+        await next.decide()
+        #expect(await next.usingTheGPU().hold == nil, "also for the next service")
         try await engine.cancel(job.id)
     }
 

@@ -81,6 +81,8 @@ public actor Engine {
     private var misdated: Set<Date> = []
     /// Nothing starts before this, because of a GPU reset.
     private var resumesAt: Date
+    /// Kept beside the settings. It isn't one that anybody can change.
+    private static let resumesAtKey = "resumes-at"
     /// Somebody uses the Mac, and the owner wants one job at a time then.
     private var isOneAtATime = false
     /// Renders started outside Bullpen, as of the last look at the Mac.
@@ -127,8 +129,12 @@ public actor Engine {
         self.clock = clock
         // Reports from before Bullpen was here say nothing about its jobs.
         let (now, past) = (clock(), try store.gpuResets())
-        lastReset = past.last { $0 <= now } ?? now.addingTimeInterval(-settings.resetWait)
-        resumesAt = lastReset.addingTimeInterval(settings.resetWait)
+        let last = past.last { $0 <= now } ?? now.addingTimeInterval(-settings.resetWait)
+        lastReset = last
+        // As it was decided then, because the setting may have changed since.
+        let saved = try store.setting(Self.resumesAtKey).flatMap(Double.init)
+        resumesAt =
+            saved.map { Date(timeIntervalSince1970: $0) } ?? last.addingTimeInterval(settings.resetWait)
         self.stopLeftOver = stopLeftOver
         self.stage = stage
         for job in try store.withPrograms() {
@@ -256,6 +262,7 @@ public actor Engine {
             lastReset = at
             resumesAt = at.addingTimeInterval(settings.resetWait)
             try? store.record(gpuReset: at)
+            try? store.set(Self.resumesAtKey, to: "\(resumesAt.timeIntervalSince1970)")
             let wasInUse = jobs.contains { job in
                 job.request.workload == .gpu && !job.state.hasEnded && job.startedAt.map { $0 <= at } ?? false
             }
@@ -324,7 +331,9 @@ public actor Engine {
             let snapshot = snapshot(lentTo: lent)
             return (snapshot, Scheduler.decide(snapshot))
         }
-        for id in steps.waiting.keys where hasPlace(id) {
+        // A script that runs through the wait after a reset still doesn't start anything new on the GPU.
+        var isAfterReset: Bool { if case .recoveringFromGPUReset = hold { true } else { false } }
+        for id in steps.waiting.keys where hasPlace(id) && !isAfterReset {
             if lent.contains(id) || steps.running[id] != nil || hasGPU(id) { startSteps(of: id) }
         }
         return decision
@@ -696,12 +705,16 @@ public actor Engine {
         }
     }
 
-    /// The limit can go down while more GPU jobs than that are rendering. The ones that began last then pause.
+    /// The limit can go down while more GPU jobs than that are rendering. Jobs that can't pause, or refuse to, keep their
+    /// places. Of the others, the ones that began last make room.
     private func isOverLimit(_ id: JobID) -> Bool {
         let rendering = active.filter { $0.value.mustRender && !$0.value.mustLeave && hasGPU($0.key) }
         guard rendering.count > limits.graphicsJobs else { return false }
-        let first = rendering.sorted { ($0.value.began, $0.key) < ($1.value.began, $1.key) }
-        return !first.prefix(limits.graphicsJobs).contains { $0.key == id }
+        let able = rendering.filter { id, _ in
+            (try? store.job(id)).map { $0.whyNoPause == nil && $0.request.allowPauses } ?? false
+        }.sorted { ($0.value.began, $0.key) < ($1.value.began, $1.key) }
+        let places = max(0, limits.graphicsJobs - (rendering.count - able.count))
+        return able.dropFirst(places).contains { $0.key == id }
     }
 
     /// Asked by a job between two frames.

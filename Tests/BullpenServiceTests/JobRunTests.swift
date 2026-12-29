@@ -393,6 +393,49 @@ struct JobRunTests {
         #expect(try store.frames(of: job).map(\.attempts) == [1, 2, 4])
     }
 
+    @Test("Only real failures use up tries, and resuming gives new ones")
+    func whatCounts() async throws {
+        defer { remove() }
+        let job = try add()
+        let worker = PretendWorker()
+        await worker.always(1, .crash)
+        var rules = JobRun.Rules()
+        rules.pauseBeforeRetry = .zero
+        rules.tooLittleSpace = .max
+        for _ in 1...5 {
+            let full = await JobRun(job, store: store, worker: worker, rules: rules).run { false }
+            guard case .blocked = full else { return #expect(Bool(false), "\(full)") }
+        }
+        #expect(try store.job(job)?.findings.failedTries == nil, "the full drive was the reason")
+
+        let stopped = makeRun(job, worker)
+        #expect(await stopped.run(shouldPause: { stopped.isRetrying }) == .paused)
+        #expect(try store.job(job)?.findings.failedTries == [1: 1])
+        try store.change(job) { ($0.state, $0.findings.failedStarts) = (.paused, 2) }
+        let engine = try Engine(store: store, mac: PretendMac()) { _ in
+            PretendJob("shot", frames: 1, isHeld: true, counter: Counter())
+        }
+        try await engine.resume(job)
+        let found = try #require(try store.job(job)?.findings)
+        #expect(found.failedTries == nil && found.failedStarts == nil)
+        try await engine.cancel(job)
+    }
+
+    @Test("Starts that failed count across pauses, until the program starts")
+    func failedStarts() async throws {
+        defer { remove() }
+        let job = try add()
+        let worker = PretendWorker()
+        let jobRun = makeRun(job, worker)
+        await worker.onOpening(.ended(.exited(1)), .ended(.exited(1)))
+        #expect(await jobRun.run(shouldPause: { jobRun.isRetrying }) == .paused)
+        #expect(try store.job(job)?.findings.failedStarts == 1)
+        #expect(await jobRun.run(shouldPause: { jobRun.isRetrying }) == .paused)
+        #expect(try store.job(job)?.findings.failedStarts == 2)
+        #expect(await jobRun.run { false } == .finished)
+        #expect(try store.job(job)?.findings.failedStarts == nil)
+    }
+
     @Test("A program that has to start again between two tries doesn't make them count from the beginning")
     func triesAcrossStarts() async throws {
         defer { remove() }
