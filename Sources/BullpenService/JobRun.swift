@@ -711,18 +711,18 @@ public actor JobRun {
             record.isAgain = earlier != nil
             let replaces = job.request.replaces || record.isAgain
             // What this one replaces, so that somebody can let go of it later.
-            let before = try earlier ?? (replaces ? store.owner(of: record.files, beside: id) : nil)
-            let (checks, isKnown) = try await onDrive(placer.output) {
+            // Another job may have rendered it since this one did.
+            let candidates = [earlier, replaces ? try store.owner(of: record.files, beside: id) : nil]
+            let (checks, before) = try await onDrive(placer.output) {
                 // Somebody may have painted over it, and then it isn't a version of this frame any more.
-                let isKnown = before.map {
+                let before = candidates.compactMap(\.self).first {
                     $0.stamp != nil && FrameStamp.of($0.files, in: placer.output) == $0.stamp
                 }
                 return (
-                    try placer.place(name, replacing: replaces, size: expected, now: now).checks,
-                    isKnown == true
+                    try placer.place(name, replacing: replaces, size: expected, now: now).checks, before
                 )
             }
-            if isKnown, let before, let digest = before.digest {
+            if let before, let digest = before.digest {
                 try store.record(
                     .init(
                         job: before.job, frame: before.frame, at: now, digest: digest,

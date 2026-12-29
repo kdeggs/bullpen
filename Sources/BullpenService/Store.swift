@@ -464,7 +464,9 @@ public final class Store: @unchecked Sendable {
             let rows = try database.run(
                 """
                 SELECT job, frame FROM frame WHERE state = 'done' AND files = ? AND job IN (
-                    SELECT id FROM job WHERE \(Self.place) = (SELECT \(Self.place) FROM job WHERE id = ?))
+                    SELECT id FROM job, (
+                        SELECT \(Self.place) AS its, json_extract(findings, '$.volume.id') AS drive FROM job WHERE id = ?)
+                    WHERE \(Self.place) = its AND json_extract(findings, '$.volume.id') IS drive)
                 """, [.text(try Self.json(frame.files)), Self.value(frame.job)])
             try database.together {
                 for row in rows {

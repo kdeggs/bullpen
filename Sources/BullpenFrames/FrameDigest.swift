@@ -27,7 +27,16 @@ public enum FrameDigest {
 ///
 /// Another program that saves the very same picture does so at another moment. Moving a file changes neither.
 public enum FrameStamp {
-    /// `nil` if a file isn't there. `files` are paths relative to `folder`.
+    /// Whether none of the files is there. A folder that can't be opened may still have them.
+    public static func areGone(_ files: [String], in folder: URL) -> Bool {
+        files.allSatisfy {
+            var info = stat()
+            return lstat(folder.appending(path: $0).plainPath, &info) != 0
+                && [ENOENT, ENOTDIR].contains(errno)
+        }
+    }
+
+    /// `nil` if a file can't be looked at. `files` are paths relative to `folder`.
     public static func of(_ files: [String], in folder: URL) -> String? {
         var stamps: [String] = []
         for name in files.sorted() {

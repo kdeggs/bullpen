@@ -27,6 +27,7 @@ final class SpaceTests {
         var space = Space(store: store)
         space.moveToTrash = { [trash] in
             guard !refuses.contains($0.lastPathComponent) else { throw CocoaError(.fileWriteNoPermission) }
+            guard !refuses.contains("everything") else { throw CocoaError(.featureUnsupported) }
             let place = trash.appending(path: "\(UUID().uuidString)-\($0.lastPathComponent)")
             try FileManager.default.moveItem(at: $0, to: place)
             return place
@@ -223,19 +224,60 @@ final class SpaceTests {
         #expect(try names(trash).count == (onlyReplaced ? 3 : 8))
     }
 
+    @Test("Another folder at the same path costs no record, and neither does one that can't be opened")
+    func anotherFolder() async throws {
+        let job = try job(5)
+        let (away, moved) = (root.appending(path: "away"), Shared(0))
+        var space = space()
+        let move = space.moveToTrash
+        space.moveToTrash = { [frames] in
+            let place = try move($0)
+            moved.withLock { $0 += 1 }
+            if moved.withLock({ $0 }) == 2 {
+                try FileManager.default.moveItem(at: frames, to: away)
+                try FileManager.default.createDirectory(at: frames, withIntermediateDirectories: true)
+            }
+            return place
+        }
+        await #expect(throws: Problem.self) { try await space.trash(job, onlyReplaced: false) }
+        try FileManager.default.removeItem(at: frames)
+        try FileManager.default.moveItem(at: away, to: frames)
+        #expect(try store.frames(of: job.id).count { !$0.files.isEmpty } == 3)
+
+        let deep = try self.job()
+        try FileManager.default.createDirectory(
+            at: frames.appending(path: "beauty"), withIntermediateDirectories: true)
+        try finish(7, of: deep, files: ["beauty/7.png"])
+        chmod(frames.appending(path: "beauty").path, 0)
+        let done = try await self.space().trash(deep, onlyReplaced: false)
+        chmod(frames.appending(path: "beauty").path, 0o755)
+        #expect(done.framesKept == 1)
+        #expect(try store.frames(of: deep.id).first?.files == ["beauty/7.png"])
+    }
+
+    @Test("A version that a later job rendered is listed too, once the first job renders the frame again")
+    func threeTimes() async throws {
+        let first = try job(3)
+        let second = try job()
+        try await render(3, of: second, replacing: true)
+        try await render(3, of: first)
+        let bytes = try await space().list(keep: 0).jobs.reduce(into: [:]) { $0[$1.job] = $1.replacedBytes }
+        #expect(bytes[first.id] == 7 && bytes[second.id] == Int64(tinyPNG.count))
+    }
+
     @Test("One file that can't be moved holds up no other one")
     func locked() async throws {
-        let job = try job(4)
-        let done = try await space(refuses: "1.png").trash(job, onlyReplaced: false)
-        #expect(done.frames == 3 && done.framesKept == 1 && done.reason != nil)
-        #expect(try names() == ["1.png"])
+        let job = try job(6)
+        let done = try await space(refuses: "1.png", "2.png", "3.png").trash(job, onlyReplaced: false)
+        #expect(done.frames == 3 && done.framesKept == 3 && done.reason != nil)
+        #expect(try names() == ["1.png", "2.png", "3.png"])
     }
 
     @Test("Where nothing can go to the Trash, it says so at once, and every file is still there")
     func noTrash() async throws {
         let job = try job(3)
         await #expect(throws: Problem.self) {
-            try await self.space(refuses: "1.png", "2.png", "3.png").trash(job, onlyReplaced: false)
+            try await self.space(refuses: "everything").trash(job, onlyReplaced: false)
         }
         #expect(try names() == ["1.png", "2.png", "3.png"])
         #expect(try await space().list(keep: 0).jobs.map(\.frames) == [3])

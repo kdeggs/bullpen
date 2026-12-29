@@ -58,8 +58,15 @@ struct Space: Sendable {
         case moved(Int64)
         case kept, gone
     }
-    /// The folder isn't the one from before, so what is missing there says nothing.
-    private struct Away: Error {}
+    /// The folder on its drive. Drives often give their top folder the same number.
+    private struct Home: Equatable {
+        var volume: String
+        var number: UInt64
+        init(_ place: URL, on volume: OutputFolder.Volume? = nil) throws {
+            self.volume = try OutputFolder.look(place, on: volume).volume.id
+            number = try FramePlacer(output: place).folderNumber()
+        }
+    }
 
     /// - Parameter date: Only versions that were replaced before.
     func trash(
@@ -78,13 +85,14 @@ struct Space: Sendable {
         }
         let place = URL(filePath: folder, directoryHint: .isDirectory)
         let volume = job.findings.folder == folder ? job.findings.volume : nil
-        let folderNumber = try await work(in: place) { _ in
-            _ = try OutputFolder.look(place, on: volume)
-            return try FramePlacer(output: place).folderNumber()
-        }.get()
+        let home = try await work(in: place) { _ in try Home(place, on: volume) }.get()
         /// Before anything is forgotten. A drive that went away looks as if every file were gone.
         @Sendable func checkFolder() throws {
-            guard (try? FramePlacer(output: place).folderNumber()) == folderNumber else { throw Away() }
+            guard (try? Home(place)) == home else {
+                throw Problem(
+                    .notPossibleNow, "\(place.lastPathComponent) isn't there any more. Nothing else was moved"
+                )
+            }
         }
 
         var answer = TrashAsk.Answer(frames: 0, bytes: 0, framesKept: 0)
@@ -96,29 +104,18 @@ struct Space: Sendable {
                     at: Date())
             }
         }
-        var failures = 0
-        /// If none of the first few can be moved, such as on a drive without a Trash, the others can't be either.
         func why(_ error: any Error) throws -> String {
-            if error is Away {
-                throw Problem(
-                    .notPossibleNow, "\(place.lastPathComponent) isn't there any more. Nothing else was moved"
-                )
+            if let problem = error as? Problem { throw problem }
+            // Then the others can't go there either.
+            if (error as? CocoaError)?.code == .featureUnsupported {
+                throw Problem(.notPossibleNow, "The drive with \(place.lastPathComponent) has no Trash")
             }
-            let why = (error as? PlacementProblem)?.description ?? error.localizedDescription
-            failures += 1
-            guard answer.bytes > 0 || failures < 3 else {
-                throw Problem(.notPossibleNow, "The frames couldn't be moved to the Trash. \(why)")
-            }
-            return why
+            return (error as? PlacementProblem)?.description ?? error.localizedDescription
         }
         let frames = onlyReplaced ? [] : try store.frames(of: job.id)
         for frame in frames where frame.state == .done && !frame.files.isEmpty {
             let step = try await work(in: place) { commit in
-                let isThere = frame.files.contains {
-                    (try? FileManager.default.attributesOfItem(
-                        atPath: place.appending(path: $0).path(percentEncoded: false))) != nil
-                }
-                guard isThere else {
+                guard !FrameStamp.areGone(frame.files, in: place) else {
                     try checkFolder()
                     try store.forgetFiles(of: frame)
                     return Step.gone
@@ -148,17 +145,21 @@ struct Space: Sendable {
         }
         let versions = try store.replaced().filter { $0.job == job.id && $0.at < date }
         guard !versions.isEmpty else { return answer }
-        let known = try await work(in: place) { _ in try ReplacedFrames.all(in: place) }.get()
-        let names = Dictionary(grouping: known, by: \.id)
+        func list() async throws -> [String: [ReplacedFrames]] {
+            let all = try await work(in: place) { _ in
+                try checkFolder()
+                let all = try ReplacedFrames.all(in: place)
+                try checkFolder()
+                return all
+            }.get()
+            return Dictionary(grouping: all, by: \.id)
+        }
+        let names = try await list()
+        var missing: [Store.Replaced] = []
         for version in versions {
             let name = names[version.name]?.first { version.isAbout($0) }?.name
             let step = try await work(in: place) { commit in
-                guard let name, let old = try ReplacedFrames.read(name, in: place) else {
-                    // Somebody took it away already.
-                    try checkFolder()
-                    try store.forget(version)
-                    return Step.gone
-                }
+                guard let name, let old = try ReplacedFrames.read(name, in: place) else { return Step.gone }
                 let kept = ReplacedFrames.folder(of: old, in: place)
                 guard try !ReplacedFrames.isNeeded(old, in: place),
                     (try? FrameDigest.of(old.files, in: kept)) == version.digest
@@ -173,8 +174,15 @@ struct Space: Sendable {
             switch step {
             case .success(.moved(let bytes)): answer.bytes += bytes
             case .success(.kept): answer.reason = answer.reason ?? "A replaced version has changed since"
-            case .success(.gone): break
+            case .success(.gone): missing.append(version)
             case .failure(let error): answer.reason = try why(error)
+            }
+        }
+        if !missing.isEmpty {
+            // Somebody may have taken them away. Looked at twice, because a drive can be gone for just a moment.
+            let now = try await list()
+            for version in missing where now[version.name]?.contains(where: version.isAbout) != true {
+                try store.forget(version)
             }
         }
         return answer

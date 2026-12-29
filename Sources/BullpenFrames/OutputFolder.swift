@@ -50,7 +50,7 @@ public struct OutputFolder: Hashable, Sendable {
     /// Returns the size of the drive and what is free on it. May wait for a drive, like `check`.
     public static func look(
         _ url: URL, on expected: Volume? = nil
-    ) throws(FolderProblem) -> (bytes: Int64, freeBytes: Int64) {
+    ) throws(FolderProblem) -> (bytes: Int64, freeBytes: Int64, volume: Volume) {
         let name = url.lastPathComponent
         if let drive = missingDrive(of: url.absoluteURL.standardized, volumes: URL(filePath: "/Volumes")) {
             throw FolderProblem(folder: name, kind: .driveMissing(drive))
@@ -66,7 +66,7 @@ public struct OutputFolder: Hashable, Sendable {
             let all = Int64(clamping: blocks).multipliedReportingOverflow(by: Int64(system.f_bsize))
             return all.overflow ? Int64.max : all.partialValue
         }
-        return (bytes(system.f_blocks), bytes(system.f_bavail))
+        return (bytes(system.f_blocks), bytes(system.f_bavail), volume)
     }
 
     /// Tests pass other places for the home folder and for drives.
