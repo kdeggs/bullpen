@@ -277,7 +277,7 @@ private struct History: View {
     }
 }
 
-private struct Issues: View {
+struct Issues: View {
     let answer: IssuesAsk.Answer
     let queue: Queue
     @Environment(\.palette) private var palette
@@ -287,7 +287,7 @@ private struct Issues: View {
             if answer.issues.isEmpty {
                 Text("No issues").foregroundStyle(palette.quiet).padding(.top, 8)
             }
-            ForEach(Array(answer.issues.prefix(4).enumerated()), id: \.offset) { _, issue in
+            ForEach(Array(Self.shown(answer.issues).enumerated()), id: \.offset) { _, issue in
                 palette.line.frame(height: 1).padding(.top, 8)
                 if let job = issue.job {
                     Button {
@@ -302,6 +302,17 @@ private struct Issues: View {
                 }
             }
         }
+    }
+
+    /// Every job in a hot night has an entry, and they must not push a crash off the screen.
+    static func shown(_ issues: [IssuesAsk.Issue]) -> [IssuesAsk.Issue] {
+        var kinds: Set<String> = []
+        let isRepeated = issues.map { issue in
+            ["hot", "low_memory"].contains(issue.kind) && !kinds.insert(issue.kind).inserted
+        }
+        let first = zip(issues, isRepeated).filter { !$1 }.map(\.0)
+        let rest = zip(issues, isRepeated).filter(\.1).map(\.0)
+        return (first + rest).prefix(4).sorted { $0.at > $1.at }
     }
 
     private func row(_ issue: IssuesAsk.Issue) -> some View {

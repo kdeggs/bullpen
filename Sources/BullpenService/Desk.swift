@@ -372,6 +372,9 @@ public actor Desk {
         guard ask.sender.owns(job.request.sender) else {
             // What can't be done anyway needs nobody to decide.
             if let problem = problem(with: ask.action, job) { throw problem }
+            if [.resume, .resumeReplacing].contains(ask.action), await !engine.canResume(job) {
+                throw Problem(.notPossibleNow, "\(job.request.name) isn't paused")
+            }
             throw try requests.ask(.init(ask.action), job, by: ask.sender, why: ask.why)
         }
         if let problem = problem(with: ask.action, job) { throw problem }
@@ -696,7 +699,7 @@ public actor Desk {
                 at: $0, kind: JobEvent.Kind.gpuReset.rawValue, text: "The GPU was reset")
         }
         return .init(
-            issues: Array((inLogs + others).sorted { $0.at > $1.at }.prefix(Self.mostIssues)), days: days)
+            issues: (inLogs + others).sorted { $0.at > $1.at }, days: days)
     }
     private static let mostIssues = 50
 

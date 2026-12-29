@@ -61,6 +61,8 @@ struct FrameView: View {
     }
 
     private var known: (frame: Int, picture: Pictures.Picture)? {
+        // Without a file nothing loads, and the frame before would stay.
+        if let chosen, chosen.file == nil { return nil }
         if let picture, picture.job == job.job { return (picture.frame, picture.picture) }
         return key.flatMap(Pictures.shared.known).flatMap { picture in
             shownFrame.map { ($0.frame, picture) }

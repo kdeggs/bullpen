@@ -61,6 +61,9 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         public var sceneSavedAt: Date?
         /// Linked files that couldn't be read, so a change in them goes unnoticed.
         public var uncheckedFiles: [String]?
+        /// When the Mac was last hot, or short of memory, while the job rendered.
+        public var hotAt: Date?
+        public var shortOfMemoryAt: Date?
         /// What the owner should know about the output folder.
         public var warnings: [String]?
         /// The drive the frames go to. Another one with the same name isn't used.

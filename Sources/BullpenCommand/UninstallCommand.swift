@@ -106,7 +106,7 @@ struct UninstallCommand: AsyncParsableCommand {
                 throw Self.failure("The programs couldn't be deleted: \(error.localizedDescription)")
             }
         }
-        do { try InstalledApp.removeSettings() } catch {
+        do { try await InstalledApp.removeSettings() } catch {
             throw Self.failure("The settings of the app couldn't be deleted: \(error.localizedDescription)")
         }
     }

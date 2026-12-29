@@ -44,7 +44,7 @@ struct SearchField: View {
             try? await Task.sleep(for: .milliseconds(200))
             // The queue goes on while somebody reads the results.
             while !Task.isCancelled {
-                await queue.find()
+                if queue.screen == .live || !queue.hasSearched { await queue.find() }
                 guard queue.isSearching else { return }
                 try? await Task.sleep(for: .seconds(3))
             }
@@ -119,6 +119,8 @@ struct LogSheet: View {
     let queue: Queue
     @State private var lines: [LogAsk.Line] = []
     @State private var problem: String?
+    @State private var position = ScrollPosition(edge: .bottom)
+    @State private var isAtEnd = true
     @Environment(\.palette) private var palette
 
     var body: some View {
@@ -137,11 +139,21 @@ struct LogSheet: View {
                         }
                         .padding(12)
                     }
-                    .defaultScrollAnchor(.bottom).defaultScrollAnchor(.top, for: .alignment)
+                    .defaultScrollAnchor(.bottom, for: .initialOffset).defaultScrollAnchor(
+                        .top, for: .alignment
+                    )
+                    .scrollPosition($position)
+                    .onScrollGeometryChange(for: Bool.self) {
+                        $0.visibleRect.maxY >= $0.contentSize.height - 30
+                    } action: { _, new in
+                        isAtEnd = new
+                    }
+                    .onChange(of: lines.count) { if isAtEnd { position.scrollTo(edge: .bottom) } }
                 }
             }
             .frame(height: 420)
             .background(palette.box)
+            if let problem, !lines.isEmpty { Text(problem).foregroundStyle(palette.amber) }
             HStack(spacing: 8) {
                 if let file = job.log, FileManager.default.fileExists(atPath: file) {
                     Button("Open what the program printed") {

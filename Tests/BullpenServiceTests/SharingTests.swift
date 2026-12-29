@@ -460,6 +460,10 @@ struct SharingTests {
         _ = try await running("late")
         for _ in 0..<3 { try await set(hot: true, short: false, after: 60) }
         #expect(try issues(.hot).filter { $0 == late.id }.count == 1 && issues(.hot).count == before + 5)
+        // An hour of it is still one time, also for the next service.
+        for _ in 0..<12 { try await set(hot: true, short: false, after: 300) }
+        #expect(try issues(.hot).count == before + 5)
+        #expect(try #require(store.job(late.id)?.findings.hotAt) > time.withLock { $0 } - 600)
         try await engine.cancel(late.id)
         #expect(try !issues(.hot).contains(waiting.id) && !issues(.lowMemory).contains(waiting.id))
         for id in [shot.id, export.id, waiting.id] { try await engine.cancel(id) }
@@ -541,7 +545,27 @@ struct SharingTests {
         // On hold it doesn't move, and the plan doesn't promise that.
         try await engine.place(shot.id, .byHand(.hold))
         let held = try #require(try await engine.finishPlan().finish[other.id])
-        #expect(held.lowerBound.timeIntervalSinceNow > 10 * 3600)
+        // Also before the owner allows it.
+        try await engine.place(shot.id, .automatic)
+        let effect = try await engine.effect(of: .byHand(.hold), on: shot.id)
+        #expect(effect.changes.map(\.job).contains(other.id))
+        // With only the rest left, a place on top of the queue is for the rest, and others wait for all of it.
+        for frame in 1...2 {
+            try store.record(
+                FrameRecord(
+                    job: shot.id, frame: frame, state: .done, files: [], seconds: 600, attempts: 1, at: Date()
+                ))
+        }
+        try await engine.place(shot.id, .byHand(.hold))
+        let all = try await engine.effect(of: .byHand(.next), on: shot.id).changes
+        try await engine.place(shot.id, .byHand(.next))
+        let real = try await engine.finishPlan().finish
+        #expect(real[other.id] != nil)
+        for change in all {
+            let time = try #require(change.finishThen?.latest)
+            let later = try #require(real[change.job]).upperBound
+            #expect(abs(time.timeIntervalSince(later)) < 120, "\(change)")
+        }
         for id in [shot.id, other.id] { try await engine.cancel(id) }
     }
 

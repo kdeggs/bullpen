@@ -360,9 +360,16 @@ public final class Store: @unchecked Sendable {
 
     /// What went wrong over all jobs, newest first.
     public func issues(since: Date, limit: Int) throws -> [(event: JobEvent, job: JobID)] {
-        let kinds = [JobEvent.Kind.retry, .setAside, .failed, .gpuReset, .blocked, .hot, .lowMemory].map {
-            "'\($0.rawValue)'"
-        }
+        // Every job in a hot night has an entry, and they must not push out a crash.
+        let others = try issues([.retry, .setAside, .failed, .gpuReset, .blocked], since, limit)
+        let trouble = try issues([.hot, .lowMemory], since, limit)
+        return (others + trouble).sorted { $0.event.number > $1.event.number }
+    }
+
+    private func issues(_ kinds: [JobEvent.Kind], _ since: Date, _ limit: Int) throws
+        -> [(event: JobEvent, job: JobID)]
+    {
+        let kinds = kinds.map { "'\($0.rawValue)'" }
         return try locked { database in
             try database.run(
                 """

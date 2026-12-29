@@ -138,6 +138,7 @@ struct NewRenderTests {
         "What only a shell can do is refused",
         arguments: [
             "a | b", "a > b", "a $HOME", "\"$x\"", "a `b`", "a}", "{{a},b}", "{a", "~name", "~name/x",
+            "a ~\u{A0}b",
             "*.png", "a; b", "out.{png,exr}", "x{1..3}",
             "=ls", "a\nb", "'a", "a\\",
         ])

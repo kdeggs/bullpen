@@ -45,17 +45,15 @@ final class InstalledAppTests {
 
     @Test("Nothing is left of an install that was interrupted, or of an app that somebody deleted")
     func interrupted() throws {
-        let app = try install(record: "new folder\n")
+        _ = try install(record: "new folder\n")
         try FileManager.default.removeItem(at: root.appending(path: "Applications/Bullpen.app"))
-        for name in ["Bullpen.app.new/Contents/Info.plist", "Bullpen.app.old/x", "app.record", "app.sign"] {
-            try write("", "tools/libexec/bullpen/" + name)
-        }
-        #expect(app.app != nil)
+        for name in ["app.record", "app.sign"] { try write("", "tools/libexec/bullpen/" + name) }
+        try write("", "Applications/.dev.bullpen.app.new/Contents/half")
+        try write("", "Applications/.dev.bullpen.app.old/Contents/Info.plist")
+        try write("", "Applications/.DS_Store")
         let programs = try #require(
             InstalledPrograms(service: root.appending(path: "tools/libexec/bullpen/bullpend").path))
-        let now = InstalledApp(programs: programs)
-        #expect(now.app == nil)
-        try now.remove()
+        try InstalledApp(programs: programs).remove()
         try programs.remove()
         #expect(left == ["tools"])
     }
@@ -63,20 +61,26 @@ final class InstalledAppTests {
     @Test("Another app in its place stays")
     func other() throws {
         let app = try install("org.example.other")
-        #expect(app.app == nil)
         try app.remove()
         #expect(left.contains("Applications/Bullpen.app/Contents/Info.plist"))
     }
 
     @Test("Its settings go, and nobody else's")
-    func settings() throws {
+    func settings() async throws {
         for path in [
             "Preferences/dev.bullpen.app.plist", "Preferences/dev.bullpen.apple.plist",
             "Saved Application State/dev.bullpen.app.savedState/data",
         ] { try write("", "Library/" + path) }
         let library = root.appending(path: "Library")
-        try InstalledApp.removeSettings(library: library)
-        try InstalledApp.removeSettings(library: library)
+        // macOS writes them once more, a while after the app has ended.
+        let file = library.appending(path: "Preferences/dev.bullpen.app.plist")
+        async let written: Void = {
+            try await Task.sleep(for: .milliseconds(500))
+            try Data("late".utf8).write(to: file)
+        }()
+        try await InstalledApp.removeSettings(library: library, watching: .seconds(2))
+        try await written
+        try await InstalledApp.removeSettings(library: library, watching: .seconds(2))
         #expect(
             left == [
                 "Library", "Library/Preferences", "Library/Preferences/dev.bullpen.apple.plist",
