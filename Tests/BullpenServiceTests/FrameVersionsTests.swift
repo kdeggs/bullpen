@@ -1,5 +1,6 @@
 import BullpenCore
 import BullpenFrames
+import BullpenPrograms
 import BullpenProtocol
 import Foundation
 import Testing
@@ -40,5 +41,50 @@ struct FrameVersionsTests {
         #expect(two.allSatisfy { FileManager.default.fileExists(atPath: $0.file) })
         for frame in [3, 99] { #expect(try await versions.list(late, frame).isEmpty) }
         #expect(try await versions.list(early, 1).map(\.job) == [late.id])
+
+        // Each version keeps the look of the scene that rendered it.
+        let old = try #require(try store.replaced().first)
+        try store.change(late.id) {
+            $0.findings.scene?.look = "/new.png"
+            $0.findings.looks = ["before": "/old.png", "now": "/new.png"]
+        }
+        var known = old
+        known.scene = "before"
+        try store.record(known)
+        #expect(try store.replaced() == [known])
+        for var frame in try store.frames(of: late.id) {
+            frame.scene = frame.frame == 1 ? "before" : "now"
+            try store.record(frame)
+        }
+        #expect(try await versions.list(try #require(try store.job(late.id)), 2)[0].look == "/old.png")
+        #expect(try await versions.list(early, 1)[0].look == "/old.png")
+        let engine = try Engine(store: store, mac: PretendMac()) { _ in throw NeverHappened(what: "a start") }
+        let frames = try #require(try await engine.frames(of: late.id, since: nil).frames)
+        #expect(frames.map(\.look) == ["/old.png", nil, nil])
+    }
+
+    @Test("Two scenes with the same sky aren't the same shot, and one scene under two names is")
+    func sameShot() {
+        func job(_ name: String, _ scene: String, _ files: [String]) -> JobRecord {
+            var job = JobRecord(
+                id: JobID(1),
+                request: .init(
+                    name: name, command: ["blender", "-b", scene, "-a"], directory: "/shots",
+                    environment: [:],
+                    sender: Sender(name: "You"), workload: .gpu, waitsFor: [], allowPauses: true),
+                state: .finished, placement: .automatic, placedAt: Date(), addedAt: Date(), isApproved: false)
+            job.findings.scene = SceneFacts()
+            job.findings.scene?.files = files
+            return job
+        }
+        let sky = "/assets/studio.hdr"
+        let one = job("one", "one.blend", [sky, "/shots/one.blend"])
+        #expect(!FrameVersions.isSameShot(one, job("two", "/shots/two.blend", [sky, "/shots/two.blend"])))
+        let (a, b) = ("/a/scene.blend", "/b/scene.blend")
+        #expect(
+            !FrameVersions.isSameShot(job("scene", a, [a]), job("scene", b, [b])),
+            "only the files are called alike")
+        #expect(FrameVersions.isSameShot(job("Opening", a, [a]), job("Opening", b, [b])))
+        #expect(FrameVersions.isSameShot(one, job("night", "/shots/one.blend", [sky, "/shots/one.blend"])))
     }
 }

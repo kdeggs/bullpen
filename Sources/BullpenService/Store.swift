@@ -26,7 +26,7 @@ public final class Store: @unchecked Sendable {
     }
 
     /// The version of the tables. A newer Bullpen adds steps to `prepare`, and never changes an old one.
-    private static let version = 8
+    private static let version = 9
 
     /// - Parameter patience: How long an earlier service may take to let go of the queue.
     public init(folder: URL, patience: Duration = .seconds(5)) throws {
@@ -147,6 +147,7 @@ public final class Store: @unchecked Sendable {
                     """)
                 try database.run("ALTER TABLE frame ADD COLUMN stamp TEXT")
             }
+            if current < 9 { try database.run("ALTER TABLE replaced ADD COLUMN scene TEXT") }
             // Only makes a question faster, so older versions don't have to know.
             try database.run("CREATE INDEX IF NOT EXISTS eventKind ON event (kind, number)")
             try database.run("PRAGMA user_version = \(version)")
@@ -503,6 +504,8 @@ public final class Store: @unchecked Sendable {
 
         /// What the frame that replaced it was called. Another job may have done that.
         var name: String
+        /// Which version of the scene rendered it.
+        var scene: String?
 
         func isAbout(_ kept: ReplacedFrames) -> Bool {
             kept.id == name && abs(kept.date.timeIntervalSince(at)) < 0.001
@@ -511,10 +514,11 @@ public final class Store: @unchecked Sendable {
     func record(_ version: Replaced) throws {
         _ = try locked {
             try $0.run(
-                "INSERT OR REPLACE INTO replaced (job, frame, at, digest, bytes, name) VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT OR REPLACE INTO replaced (job, frame, at, digest, bytes, name, scene) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 [
                     Self.value(version.job), .integer(Int64(version.frame)), Self.value(version.at),
                     .text(version.digest), .integer(version.bytes), .text(version.name),
+                    version.scene.map { .text($0) } ?? .null,
                 ])
         }
     }
@@ -531,7 +535,8 @@ public final class Store: @unchecked Sendable {
                 Replaced(
                     job: JobID(try $0.integer("job")), frame: try $0.integer("frame"),
                     at: Self.date(try $0.real("at")), digest: try $0.text("digest"),
-                    bytes: Int64(try $0.integer("bytes")), name: try $0.text("name"))
+                    bytes: Int64(try $0.integer("bytes")), name: try $0.text("name"),
+                    scene: $0.isNull("scene") ? nil : try $0.text("scene"))
             }
         }
     }

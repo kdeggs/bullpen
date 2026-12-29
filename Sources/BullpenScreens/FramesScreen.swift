@@ -11,7 +11,8 @@ struct FramesScreen: View {
     @State private var isFull = false
     @AppStorage("contactSheet") private var isSheet = false
     /// What the frame on screen can be compared with, and what somebody chose of that.
-    @State private var versions: [VersionsAsk.Version] = []
+    /// `nil` until they are known.
+    @State private var versions: [VersionsAsk.Version]?
     @State private var comparison: Comparison?
     @State private var wipe = 0.5
     @State private var stripPlace = ScrollPosition(idType: Int.self)
@@ -67,19 +68,28 @@ struct FramesScreen: View {
             if let problem = queue.problem { Notice(text: problem) { queue.problem = nil } }
             Group {
                 if let frame = list.current, let file = frame.file, let comparison,
-                    let version = comparison.version(in: versions)
+                    let version = comparison.version(in: versions ?? [])
                 {
                     CompareView(
-                        one: (.init(path: version.file, at: version.at, side: 2400), Self.title(version)),
+                        one: (
+                            .init(path: version.file, at: version.at, side: 2400, look: version.look),
+                            Self.title(version)
+                        ),
                         other: (
-                            .init(path: file, at: frame.at, side: 2400), "This one, \(Reading.day(frame.at))"
+                            .init(path: file, at: frame.at, side: 2400, look: frame.look ?? job.look),
+                            "This one, \(Reading.day(frame.at))"
                         ), wipe: $wipe)
                 } else if comparison != nil, let frame = list.current {
-                    Text("Frame \(frame.frame) has no other version to compare with")
-                        .foregroundStyle(palette.quietOnStage)
+                    Text(
+                        versions == nil
+                            ? "Looking for other versions"
+                            : "Frame \(frame.frame) has no other version to compare with"
+                    )
+                    .foregroundStyle(palette.quietOnStage)
                 } else if isFull, let file = list.current?.file {
                     FullFrame(
-                        frame: list.current!.frame, path: file, at: list.current!.at, spot: $spot,
+                        frame: list.current!.frame, path: file, at: list.current!.at,
+                        look: list.current!.look ?? job.look, spot: $spot,
                         steps: steps)
                 } else {
                     FrameView(
@@ -122,8 +132,9 @@ struct FramesScreen: View {
             }
             return .handled
         }
-        .task(id: list.current?.frame) {
-            versions = []
+        // Rendered again, it has one version more.
+        .task(id: list.current.map { "\($0.frame) \($0.at)" }) {
+            versions = nil
             // Not for every frame that somebody only passes.
             guard let frame = list.current?.frame, (try? await Task.sleep(for: .milliseconds(120))) != nil
             else {
@@ -140,12 +151,15 @@ struct FramesScreen: View {
     static func title(_ version: VersionsAsk.Version) -> String {
         version.job == nil && version.name == nil
             ? "Replaced \(Reading.day(version.at))"
-            : [version.name, version.job.map { "job \($0)" }, Reading.day(version.at)].compactMap(\.self)
+            : [
+                version.name, version.job.map { "job \($0)" },
+                version.at == .distantPast ? nil : Reading.day(version.at),
+            ].compactMap(\.self)
                 .joined(separator: ", ")
     }
 
     static func latest(_ frame: FramesAsk.Frame) -> JobReport.LatestFrame {
-        .init(frame: frame.frame, file: frame.file, seconds: frame.seconds, at: frame.at)
+        .init(frame: frame.frame, file: frame.file, seconds: frame.seconds, at: frame.at, look: frame.look)
     }
 
     // MARK: Above the picture
@@ -200,7 +214,7 @@ struct FramesScreen: View {
                     "A/B wipe")
             } else {
                 Menu("Compare") {
-                    ForEach(Comparison.choices(versions), id: \.comparison) { choice in
+                    ForEach(Comparison.choices(versions ?? []), id: \.comparison) { choice in
                         Button(choice.title) { (comparison, isFull) = (choice.comparison, false) }
                     }
                     Divider()
@@ -242,7 +256,10 @@ struct FramesScreen: View {
         ScrollView(.horizontal) {
             LazyHStack(spacing: 6) {
                 ForEach(list.shown) { frame in
-                    StripFrame(frame: frame, isPicked: frame.frame == list.picked, hasKeys: isFocused) {
+                    StripFrame(
+                        frame: frame, look: queue.shown?.look, isPicked: frame.frame == list.picked,
+                        hasKeys: isFocused
+                    ) {
                         queue.frames.pick(frame.frame)
                         isFocused = true
                     }
@@ -373,6 +390,7 @@ private struct WhichJob: View {
 struct StripFrame: View {
     static let side = 160
     let frame: FramesAsk.Frame
+    let look: String?
     let isPicked: Bool
     /// Whether the arrow keys go from frame to frame.
     let hasKeys: Bool
@@ -380,7 +398,9 @@ struct StripFrame: View {
     @State private var picture: Pictures.Picture?
     @Environment(\.palette) private var palette
 
-    private var key: Pictures.Key? { frame.file.map { .init(path: $0, at: frame.at, side: Self.side) } }
+    private var key: Pictures.Key? {
+        frame.file.map { .init(path: $0, at: frame.at, side: Self.side, look: frame.look ?? look) }
+    }
     private var words: String { Self.words(frame) }
     static func words(_ frame: FramesAsk.Frame) -> String {
         ([
@@ -434,6 +454,7 @@ struct FullFrame: View {
     let frame: Int
     let path: String
     let at: Date
+    var look: String?
     @Binding var spot: UnitPoint
     /// How far somebody has gone with the keys.
     struct Steps: Equatable { var (x, y) = (0, 0) }
@@ -449,12 +470,12 @@ struct FullFrame: View {
             spoken(movable(size), size)
         }
         .clipped()
-        .task(id: "\(path)\(at)") {
+        .task(id: "\(path)\(at)\(look ?? "")") {
             // The picture before belongs to another frame.
             (image, isGone) = (nil, false)
             // Whoever goes through many frames quickly wants to see the last one, and not wait for all the others.
             guard (try? await Task.sleep(for: .milliseconds(60))) != nil else { return }
-            let new = await Pictures.shared.full(path, at)
+            let new = await Pictures.shared.full(path, at, look: look)
             guard !Task.isCancelled else { return }
             (image, isGone) = (new, new == nil)
         }
@@ -573,7 +594,8 @@ struct FrameFacts: View {
                     rows(frame)
                     if let file = frame.file {
                         heading("Histogram")
-                        HistogramView(key: .init(path: file, at: frame.at, side: 2400))
+                        HistogramView(
+                            key: .init(path: file, at: frame.at, side: 2400, look: frame.look ?? job.look))
                     }
                     heading("Automatic checks")
                     ForEach(Self.checks(frame, job, isSeen: frame.brightness != nil), id: \.name) { check in
@@ -588,7 +610,11 @@ struct FrameFacts: View {
                     }
                     if let file = frame.file {
                         heading("Frame \(frame.frame) at 100%")
-                        FullFrame(frame: frame.frame, path: file, at: frame.at, spot: $spot).frame(
+                        FullFrame(
+                            frame: frame.frame, path: file, at: frame.at, look: frame.look ?? job.look,
+                            spot: $spot
+                        )
+                        .frame(
                             height: 160)
                         VStack(alignment: .leading, spacing: 8) {
                             Button("Show in Finder") {
@@ -639,10 +665,25 @@ struct FrameFacts: View {
                 [scene?.bitDepth.map { "\($0)-bit" }, scene?.format.map(Reading.format)].compactMap(\.self)
                     .joined(separator: " "),
             ].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: ", "))
+        Row("Color", Self.color(job, frame))
         Row("Saved", Reading.day(frame.at))
         Row("Samples", scene?.samples.map { "\($0)" })
         Row("Average brightness", frame.brightness.map { Wording.percent($0 * 100) })
         Row("Tries", frame.tries > 1 ? "\(frame.tries)" : nil)
+    }
+
+    /// Files that hold light have no colors of their own, so it says whose these are.
+    static func color(_ job: JobReport, _ frame: FramesAsk.Frame) -> String? {
+        let scene = job.details?.scene
+        guard let file = frame.file, ["exr", "hdr"].contains((file as NSString).pathExtension.lowercased())
+        else {
+            return scene?.color
+        }
+        if frame.look != nil { return "As an earlier version of the scene showed it" }
+        if job.look != nil {
+            return scene?.color.map { "\($0), as the scene shows it" } ?? "As the scene shows it"
+        }
+        return "Plain light, without the view of the scene"
     }
 
     struct Check: Equatable {

@@ -18,10 +18,13 @@ public struct VersionsAsk: Ask {
         public var at: Date
         /// The other job that rendered it. Missing for one that was replaced here.
         public var job: JobID?
+        /// As in the report of a job.
+        public var look: String?
         /// What that job is called.
         public var name: String?
         public var id: String { file }
-        public init(file: String, at: Date, job: JobID? = nil, name: String? = nil) {
+        public init(file: String, at: Date, job: JobID? = nil, look: String? = nil, name: String? = nil) {
+            self.look = look
             self.file = file
             self.at = at
             self.job = job

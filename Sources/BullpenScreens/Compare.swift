@@ -55,7 +55,9 @@ struct CompareView: View {
             ZStack(alignment: .leading) {
                 Color.hex(0x101111)
                 picture(other.key, place.size)
-                picture(one.key, place.size).mask(alignment: .leading) { Rectangle().frame(width: edge) }
+                picture(one.key, place.size).background(Color.hex(0x101111)).mask(alignment: .leading) {
+                    Rectangle().frame(width: edge)
+                }
                 Rectangle().fill(.white).frame(width: 2).offset(x: edge - 1)
             }
             .contentShape(.rect)
@@ -88,8 +90,8 @@ struct CompareView: View {
 
     @ViewBuilder private func picture(_ key: Pictures.Key, _ size: CGSize) -> some View {
         if let picture = pictures[key] {
-            // A smaller version fills the same place, so that the same things lie on top of each other.
-            Image(decorative: picture.image, scale: 1).resizable().frame(
+            // A smaller version of the same shape fills the same place, so the same things lie on top of each other.
+            Image(decorative: picture.image, scale: 1).resizable().scaledToFit().frame(
                 width: size.width, height: size.height)
         } else {
             Text(gone.contains(key) ? "This picture can't be opened" : "Loading")

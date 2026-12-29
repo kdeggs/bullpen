@@ -403,7 +403,7 @@ Leaving `bullpen run` while the job goes on returns 5, or 130 after Ctrl-C, so t
 | Render time, samples, loading time | Written by Blender into each frame it saves |
 | Engine, denoising, color and output settings | Read from the open Blender scene |
 | Size, format, bit depth, histogram | Read from the frame file |
-| EXR color | [OpenColorIO](https://github.com/AcademySoftwareFoundation/OpenColorIO), using the render program's own color setup |
+| EXR color | Written down by the render program itself, with the settings of the scene |
 | Time left | Estimate from finished frames, progress on the current frame and past renders of the same job |
 
 **Power can be an estimate.** macOS 27 closed the source macmon used for CPU power, and on M5 chips its replacement is an estimate based on Apple's own driver readings ([macmon notes](https://github.com/vladkens/macmon)). Bullpen shows it and labels it as an estimate.

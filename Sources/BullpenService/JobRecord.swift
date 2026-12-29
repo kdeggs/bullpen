@@ -61,6 +61,8 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         public var earlierFolders: [String]?
         /// Which version of the scene the program loaded last.
         public var version: String?
+        /// How each version of the scene shows its light. Frames keep the look that they were rendered with.
+        var looks: [String: String]?
         /// When the scene file was saved, as it was when the program loaded it.
         public var sceneSavedAt: Date?
         /// Linked files that couldn't be read, so a change in them goes unnoticed.
@@ -201,6 +203,13 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
 }
 
 /// One frame of a job, once something has happened to it.
+extension JobRecord {
+    /// How a frame shows its light, going by the version of the scene that rendered it.
+    func look(of scene: String?) -> String? {
+        scene.flatMap { findings.looks?[$0] } ?? findings.scene?.look
+    }
+}
+
 public struct FrameRecord: Hashable, Sendable, Codable {
     public enum State: String, Hashable, Sendable, Codable {
         /// On its way into the output folder. After a crash, `digest` tells whether the file there is ours.

@@ -9,6 +9,9 @@ struct Histogram: Equatable, Sendable {
     var green: [Double]
     var blue: [Double]
 
+    /// How much of the picture is dark, medium and bright, from 0 to 1.
+    var shares: [Double]
+
     init?(_ image: CGImage) {
         let (width, height) = (image.width, image.height)
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
@@ -39,17 +42,19 @@ struct Histogram: Equatable, Sendable {
             counts[(color * Self.steps)..<((color + 1) * Self.steps)].map { min(1, Double($0) / whole) }
         }
         (red, green, blue) = (part(0), part(1), part(2))
+        let third = Self.steps / 3
+        shares = [0..<third, third..<Self.steps - third, Self.steps - third..<Self.steps].map { range in
+            let sum = (0..<3).reduce(0) { sum, color in
+                sum + range.reduce(0) { $0 + counts[color * Self.steps + $1] }
+            }
+            return Double(sum) / Double(3 * width * height)
+        }
     }
 
     /// Where most of the picture is, for whoever can't see the curves.
     var words: String {
-        let all = zip(red, zip(green, blue)).map { $0 + $1.0 + $1.1 }
-        let sum = all.reduce(0, +)
-        guard sum > 0 else { return "No histogram" }
-        func share(_ range: Range<Int>) -> String { Wording.percent(all[range].reduce(0, +) / sum * 100) }
-        let third = Self.steps / 3
-        return
-            "\(share(0..<third)) dark, \(share(third..<Self.steps - third)) medium, \(share((Self.steps - third)..<Self.steps)) bright"
+        zip(shares, ["dark", "medium", "bright"]).map { "\(Wording.percent($0 * 100)) \($1)" }.joined(
+            separator: ", ")
     }
 }
 

@@ -44,7 +44,8 @@ struct ContactSheet: View {
                             ForEach(list.shown) { frame in
                                 SheetFrame(
                                     frame: frame, isPicked: frame.frame == list.picked && isFocused,
-                                    side: size > 160 ? 400 : StripFrame.side, mark: { mark(frame.frame) },
+                                    side: size > 160 ? 400 : StripFrame.side, look: queue.shown?.look,
+                                    mark: { mark(frame.frame) },
                                     open: {
                                         queue.frames.pick(frame.frame)
                                         open()
@@ -102,12 +103,15 @@ private struct SheetFrame: View {
     let frame: FramesAsk.Frame
     let isPicked: Bool
     let side: Int
+    let look: String?
     let mark: () -> Void
     let open: () -> Void
     @State private var picture: Pictures.Picture?
     @Environment(\.palette) private var palette
 
-    private var key: Pictures.Key? { frame.file.map { .init(path: $0, at: frame.at, side: side) } }
+    private var key: Pictures.Key? {
+        frame.file.map { .init(path: $0, at: frame.at, side: side, look: frame.look ?? look) }
+    }
 
     var body: some View {
         let label = frame.isMarked == true ? "Marked" : frame.flags?.first?.short

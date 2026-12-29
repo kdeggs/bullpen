@@ -306,6 +306,9 @@ public actor JobRun {
                     $0.findings.scene = facts
                     if let frames { $0.findings.scene?.frames = frames }
                     $0.findings.version = version?.id
+                    if let scene = version?.id, let look = facts.look {
+                        $0.findings.looks = ($0.findings.looks ?? [:]).merging([scene: look]) { $1 }
+                    }
                     $0.findings.sceneSavedAt = version?.savedAt
                     $0.findings.uncheckedFiles = version?.unchecked
                     $0.findings.loadingSeconds = loading
@@ -531,7 +534,7 @@ public actor JobRun {
                 try store.record(
                     .init(
                         job: id, frame: new.frame, at: one.date, digest: digest, bytes: one.byteCount,
-                        name: name))
+                        name: name, scene: old.scene))
             }
         }
         let records = arrived.map { one in
@@ -744,8 +747,7 @@ public actor JobRun {
                 try store.record(
                     .init(
                         job: before.job, frame: before.frame, at: now, digest: digest,
-                        bytes: before.bytes ?? 0,
-                        name: name))
+                        bytes: before.bytes ?? 0, name: name, scene: before.scene))
             }
             let bytes = checks.values.reduce(0) { $0 + $1.byteCount }
             let time = record.seconds.map { " in \(Words.clock($0))" } ?? ""

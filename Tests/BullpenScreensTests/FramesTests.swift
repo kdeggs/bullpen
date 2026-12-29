@@ -1,5 +1,6 @@
 import AppKit
 import BullpenCore
+import BullpenPictures
 import BullpenProtocol
 import CoreGraphics
 import Foundation
@@ -231,7 +232,8 @@ struct FramesTests {
         #expect(peaks(histogram.red) == [0, 32] && histogram.red[32] == 1)
         #expect(peaks(histogram.green) == [0, 16, 57] && abs(histogram.green[16] - 2.0 / 3) < 0.01)
         #expect(peaks(histogram.blue) == [0, 16, 47] && abs(histogram.blue[16] - 1.0 / 3) < 0.01)
-        #expect(histogram.words.contains("dark") && histogram.words.contains("medium"))
+        // The bars count, too, although they would press the curves flat.
+        #expect(histogram.words == "60% dark, 20% medium, 20% bright", "\(histogram.words)")
     }
 
     @Test("A comparison goes along from frame to frame, and says so where there is nothing to compare")
@@ -251,6 +253,8 @@ struct FramesTests {
                 && Comparison.replaced.version(in: []) == nil)
         #expect(FramesScreen.title(versions[0]).hasPrefix("Shot 3, job 3"))
         #expect(FramesScreen.title(versions[1]).hasPrefix("Replaced"))
+        let gone = Comparison.file("/none/still.png").version(in: [])
+        #expect(gone.map(FramesScreen.title) == "still.png", "nobody knows when it was saved")
     }
 
     @Test("The arrows go through the contact sheet row by row")
@@ -476,7 +480,7 @@ struct FramesTests {
 
         let source = try #require(CGImageSourceCreateWithURL(file as CFURL, nil))
         let truth = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
-        let opened = try #require(Pictures.open(file.path))
+        let opened = try #require(PictureFile.open(file.path))
         #expect(opened.width == 211 && opened.height == 119)
         for spot in [UnitPoint.center, .topLeading, .bottomTrailing, UnitPoint(x: 0.2, y: 0.9)] {
             let part = FullFrame.part(of: opened, around: spot, 60, 40)

@@ -142,6 +142,7 @@ public enum Removal {
         }
         try clear(home.logs) { $0.wholeMatch(of: /job-\d+\.log/) != nil }
         try clear(folder.appending(path: "programs")) { $0.hasPrefix("blender-driver.py") }
+        try clear(home.looks) { $0.wholeMatch(of: /[\da-z_.\-]+\.png/) != nil }
         try clear(home.feedback) { $0.wholeMatch(of: /\d+\.json/) != nil }
         // The service may run from here, so that it can come back if anything before this fails.
         for name in Versions.folders {

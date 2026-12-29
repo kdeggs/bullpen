@@ -14,17 +14,24 @@ If Bullpen goes away, the frame that is rendering still finishes, and then Blend
 `.finished` next to the frame says that all of it was saved, so the next Bullpen can use it.
 """
 
+import array
+import hashlib
 import json
 import os
 import re
 import signal
 import sys
+import tempfile
 import time
 
 READ_FD = 3
 WRITE_FD = 4
 FINISHED_MARK = ".finished"
 LINEAR_FORMATS = ("OPEN_EXR", "OPEN_EXR_MULTILAYER", "HDR")
+# The light in the picture that shows a view, after the exposure, in stops around 1. With 64 steps, one of them is 1
+# itself.
+LOOK_STEPS = 64
+LOOK_STOPS = (-44 / 3, 19 / 3)
 SAMPLES = re.compile(r"(?:Sample|Rendering)\s+(\d+)\s*/\s*(\d+)")
 
 
@@ -106,6 +113,7 @@ class Driver:
         if render.engine == "CYCLES" and cycles is not None:
             about["samples"] = cycles.samples
         about.update(self.look())
+        about.update(self.view_of_light())
         return about
 
     def look(self):
@@ -137,6 +145,71 @@ class Driver:
             names = {"OPENIMAGEDENOISE": "OpenImageDenoise", "OPTIX": "OptiX"}
             about["denoiser"] = names.get(cycles.denoiser, cycles.denoiser)
         return {name: value for name, value in about.items() if value is not None}
+
+    def view_of_light(self):
+        """Files such as OpenEXR hold light and no view. This writes down how Blender shows that light with the settings
+        of the scene: a picture of 64 tiles, each a square of red and green, and blue from tile to tile.
+
+        The folder comes from Bullpen. Without it, or if anything goes wrong, the frames still render the same.
+        """
+        folder, image = os.environ.get("BULLPEN_LOOKS"), self.scene.render.image_settings
+        if not folder or image.file_format not in LINEAR_FORMATS:
+            return {}
+        scene = light = path = None
+        try:
+            # A copy, so that nothing in the scene of the render changes.
+            scene = self.scene.copy()
+            view = (scene.view_settings.view_transform, scene.view_settings.look)
+            usual = scene.display_settings.display_device
+            try:
+                scene.display_settings.display_device = "sRGB"
+            except TypeError:
+                pass
+            if (scene.view_settings.view_transform, scene.view_settings.look) != view:
+                # This display doesn't have the view. Its own one comes closest.
+                scene.display_settings.display_device = usual
+                scene.view_settings.view_transform, scene.view_settings.look = view
+            settings = scene.render.image_settings
+            if hasattr(settings, "media_type"):
+                settings.media_type = "IMAGE"
+            if hasattr(settings, "color_management"):
+                settings.color_management = "FOLLOW_SCENE"
+            settings.file_format, settings.color_mode, settings.color_depth = "PNG", "RGB", "16"
+            # The steps move along with the exposure, so that a dark one still reaches the brightest light.
+            exposure = round(float(scene.view_settings.exposure), 3)
+            first, last = (stop - exposure for stop in LOOK_STOPS)
+            steps = [2 ** (first + (last - first) * step / (LOOK_STEPS - 1)) for step in range(LOOK_STEPS)]
+            pixels = array.array(
+                "f", (part for green in steps for blue in steps for red in steps for part in (red, green, blue, 1.0)))
+            light = self.bpy.data.images.new(
+                "Bullpen", LOOK_STEPS * LOOK_STEPS, LOOK_STEPS, alpha=False, float_buffer=True)
+            space = getattr(image, "linear_colorspace_settings", None)
+            if getattr(image, "color_management", "FOLLOW_SCENE") == "OVERRIDE" and space is not None:
+                light.colorspace_settings.name = space.name
+            light.pixels.foreach_set(pixels)
+            light.update()
+            os.makedirs(folder, exist_ok=True)
+            handle, path = tempfile.mkstemp(suffix=".png", dir=folder)
+            os.close(handle)
+            light.save_render(path, scene=scene)
+            with open(path, "rb") as file:
+                name = hashlib.sha256(file.read()).hexdigest()[:24]
+            whole = os.path.join(folder, f"{name}_{exposure:g}.png")
+            os.replace(path, whole)
+            look = view[1].removeprefix(f"{view[0]} - ")
+            return {"look": whole, "lookName": view[0] if look in ("", "None") else f"{view[0]}, {look}"}
+        except Exception as error:  # Scenes and add-ons can have anything in them.
+            print(f"The view of the scene can't be written down: {error}")
+            if path and os.path.exists(path):
+                os.remove(path)
+            return {}
+        finally:
+            for some, one in ((self.bpy.data.images, light), (self.bpy.data.scenes, scene)):
+                try:
+                    if one is not None:
+                        some.remove(one)
+                except Exception as error:
+                    print(f"A copy stays in memory: {error}")
 
     def device(self, cycles):
         """The command line goes before the scene. `None` if the scene asks for a GPU that Blender isn't set up for."""

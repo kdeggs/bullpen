@@ -216,7 +216,9 @@ struct Thumbnail: View {
     @Environment(\.palette) private var palette
 
     private var key: Pictures.Key? {
-        job.latestFrame.flatMap { frame in frame.file.map { .init(path: $0, at: frame.at, side: 160) } }
+        job.latestFrame.flatMap { frame in
+            frame.file.map { .init(path: $0, at: frame.at, side: 160, look: job.look) }
+        }
     }
 
     var body: some View {

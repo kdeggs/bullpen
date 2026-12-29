@@ -31,6 +31,8 @@ public struct FramesAsk: Ask {
         public var brightness: Double?
         /// How much it differs from the frame right before it, from 0 to 1.
         public var change: Double?
+        /// As in the report of the job, if this one was rendered with another look.
+        public var look: String?
         /// False if only the render program says that the file is whole.
         public var isChecked: Bool
         public var id: Int { frame }
@@ -39,9 +41,10 @@ public struct FramesAsk: Ask {
             frame: Int, file: String?, seconds: Double?, at: Date, bytes: Int64? = nil, tries: Int = 1,
             isMarked: Bool? = nil, isAgain: Bool? = nil, flags: [FrameFlag]? = nil,
             notChecked: [FrameFlag.Kind]? = nil, brightness: Double? = nil,
-            change: Double? = nil,
+            change: Double? = nil, look: String? = nil,
             isChecked: Bool = true
         ) {
+            self.look = look
             self.frame = frame
             self.file = file
             self.seconds = seconds

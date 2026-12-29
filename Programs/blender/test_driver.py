@@ -1,5 +1,6 @@
 """Runs the driver against a pretend Blender: `python3 -m unittest discover Programs/blender`."""
 
+import contextlib
 import io
 import json
 import os
@@ -20,7 +21,7 @@ def pretend_blender(render, movie=False, engine="CYCLES", nodes=(), more=()):
     )
     scene = types.SimpleNamespace(
         render=settings, frame_start=1, frame_end=240, frame_step=1,
-        view_settings=types.SimpleNamespace(view_transform="AgX", look="AgX - High Contrast"),
+        view_settings=types.SimpleNamespace(exposure=-2.5, view_transform="AgX", look="AgX - High Contrast"),
         cycles=types.SimpleNamespace(
             samples=128, device="GPU", use_adaptive_sampling=True, adaptive_threshold=0.0199999,
             use_denoising=True, denoiser="OPENIMAGEDENOISE"),
@@ -217,6 +218,67 @@ class DriverTests(unittest.TestCase):
         channel = Channel(io.StringIO(json.dumps(self.ask(1)) + "\n"), Gone())
         self.assertEqual(Driver(pretend_blender(save_a_frame), channel, lambda: 0.0).run(), 0)
         self.assertTrue(os.path.exists(os.path.join(self.folder.name, "1", "shot_0001.png")))
+
+
+
+class ViewOfLightTests(unittest.TestCase):
+    """How a scene shows its light, for files that hold no view."""
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.addCleanup(os.environ.pop, "BULLPEN_LOOKS", None)
+        os.environ["BULLPEN_LOOKS"] = os.path.join(self.folder.name, "looks")
+
+    def scene(self, save):
+        bpy = pretend_blender(save_a_frame)
+        bpy.context.scene.render.image_settings.file_format = "OPEN_EXR"
+        removed = []
+        view = types.SimpleNamespace(view_transform="AgX", look="AgX - Punchy")
+        bpy.context.scene.view_settings = view
+        copy = types.SimpleNamespace(
+            view_settings=types.SimpleNamespace(exposure=-2.5, **vars(view)),
+            display_settings=types.SimpleNamespace(display_device="Display P3"),
+            render=types.SimpleNamespace(image_settings=types.SimpleNamespace(file_format="OPEN_EXR")))
+        bpy.context.scene.copy = lambda: copy
+        light = types.SimpleNamespace(
+            pixels=types.SimpleNamespace(foreach_set=lambda values: self.assertEqual(len(values), 64 ** 3 * 4)),
+            update=lambda: None, save_render=save)
+        bpy.data.images = types.SimpleNamespace(new=lambda *_, **__: light, remove=removed.append)
+        bpy.data.scenes = types.SimpleNamespace(remove=removed.append)
+        return bpy, copy, light, removed
+
+    def test_it_is_named_after_its_contents_and_leaves_the_scene_alone(self):
+        def save(path, scene):
+            self.assertEqual(scene.render.image_settings.file_format, "PNG")
+            with open(path, "w") as file:
+                file.write("a look")
+
+        bpy, copy, light, removed = self.scene(save)
+        about = [Driver(bpy, None).view_of_light() for _ in range(2)]
+        self.assertEqual(about[0], about[1])
+        self.assertEqual(about[0]["lookName"], "AgX, Punchy")
+        self.assertEqual(os.listdir(os.environ["BULLPEN_LOOKS"]), [os.path.basename(about[0]["look"])])
+        self.assertEqual(removed, [light, copy] * 2)
+        self.assertEqual(bpy.context.scene.render.image_settings.file_format, "OPEN_EXR")
+        self.assertEqual(copy.display_settings.display_device, "sRGB")
+
+    def test_a_scene_that_it_does_not_work_with_still_renders(self):
+        def save(path, scene):
+            raise RuntimeError("no")
+
+        bpy, copy, light, removed = self.scene(save)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(Driver(bpy, None).view_of_light(), {})
+        self.assertEqual(os.listdir(os.environ["BULLPEN_LOOKS"]), [])
+        self.assertEqual(removed, [light, copy])
+
+    def test_pictures_with_a_view_need_none(self):
+        bpy = pretend_blender(save_a_frame)
+        self.assertEqual(Driver(bpy, None).view_of_light(), {})
+        os.environ.pop("BULLPEN_LOOKS")
+        bpy.context.scene.render.image_settings.file_format = "OPEN_EXR"
+        self.assertEqual(Driver(bpy, None).view_of_light(), {})
 
 
 if __name__ == "__main__":
