@@ -95,24 +95,59 @@ struct FrameChecksTests {
         #expect(kinds(twos) == [25: [.jump], 26: [.jump]])
     }
 
-    @Test("Black at the ends of a fade and an empty overlay are meant, and a black frame in between isn't")
-    func fades() {
-        func gray(_ value: Double) -> FrameLook {
-            let small = Data((0..<32 * 18 * 3).map { UInt8(max(0, min(255, value * 255 + Double($0 % 7)))) })
-            return FrameLook(width: 1920, height: 1080, flat: nil, brightness: value, small: small)
+    private func gray(_ value: Double) -> FrameLook {
+        let small = Data((0..<32 * 18 * 3).map { UInt8(max(0, min(255, value * 255 + Double($0 % 7)))) })
+        return FrameLook(width: 1920, height: 1080, flat: nil, brightness: value, small: small)
+    }
+    /// The way a screen shows light that is added up in the scene.
+    private func shown(_ light: Double) -> Double {
+        light <= 0.0031308 ? 12.92 * light : 1.055 * pow(light, 1 / 2.4) - 0.055
+    }
+
+    @Test(
+        "Black at the ends of a fade is meant, however it runs, and a black frame in between isn't",
+        arguments: [12, 24, 96], [0, 1, 2])
+    func fades(_ length: Int, _ way: Int) {
+        func light(_ part: Double) -> Double {
+            switch way {
+            case 0: 0.6 * part
+            case 1: shown(0.35 * part)
+            default: shown(0.35 * part * part * (3 - 2 * part))
+            }
         }
+        let count = 2 * length + 50
         func fade(_ flat: FrameLook.Flat, _ broken: Int? = nil) -> [FrameChecks.Facts] {
-            shot { frame, facts in
-                let light = min(1, Double(min(frame, 61 - frame) - 4) / 12)
-                facts.look = light <= 0 || frame == broken ? black(flat) : gray(0.6 * light)
+            shot(count) { frame, facts in
+                let part = min(1, Double(min(frame, count + 1 - frame) - 6) / Double(length))
+                facts.look = part <= 0 || frame == broken ? black(flat) : gray(light(part))
             }
         }
         #expect(kinds(fade(.oneColor)).isEmpty)
         #expect(kinds(fade(.transparent)).isEmpty)
-        #expect(kinds(fade(.oneColor, 30)) == [30: [.oneColor]])
+        #expect(kinds(fade(.oneColor, count / 2)) == [count / 2: [.oneColor]])
+    }
+
+    @Test("An overlay that appears at once is empty before, and nothing but empty frames is wrong")
+    func overlays() {
         let start = shot { frame, facts in facts.look = frame == 1 ? black() : gray(0.5) }
         #expect(kinds(start) == [1: [.oneColor]])
         #expect(kinds(shot(6) { _, facts in facts.look = black() }).count == 6)
+        #expect(kinds(shot(6) { _, facts in facts.look = black(.transparent) }).count == 6)
+        let title = shot { frame, facts in
+            facts.look = (20...40).contains(frame) ? gray(0.5) : black(.transparent)
+        }
+        #expect(kinds(title).isEmpty)
+        let gap = shot { frame, facts in facts.look = frame == 30 ? black(.transparent) : gray(0.5) }
+        #expect(kinds(gap) == [30: [.transparent]])
+    }
+
+    @Test("A walk that goes back and forth between a few poses raises nothing")
+    func cycles() {
+        let poses = [0.3, 0.45, 0.6, 0.45]
+        #expect(kinds(shot(48) { frame, facts in facts.look = look(poses[(frame - 1) / 2 % 4]) }).isEmpty)
+        // Bad frames in a still are found, also when there are a few.
+        let still = shot { frame, facts in facts.look = look([20, 25, 31].contains(frame) ? 0.95 : 0.4) }
+        #expect(kinds(still) == [20: [.jump], 25: [.jump], 31: [.jump]])
     }
 
     @Test("The first frame may take longer, because the program prepares the scene with it")

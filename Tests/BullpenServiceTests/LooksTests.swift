@@ -90,6 +90,22 @@ final class LooksTests {
         #expect(try await engine.frames(of: job, since: nil).frames?[3].flags == nil)
     }
 
+    @Test("The first frame after the program was opened may take longer")
+    func firstOnes() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        func frame(_ number: Int, _ seconds: Double, endsAt end: Double) -> FrameRecord {
+            FrameRecord(
+                job: JobID(1), frame: number, state: .done, files: [], seconds: seconds, attempts: 1,
+                at: start.addingTimeInterval(end))
+        }
+        let frames = [
+            frame(1, 16, endsAt: 16), frame(2, 10, endsAt: 26.5), frame(3, 10, endsAt: 37),
+            // Rendered again, much later and in the middle of the shot.
+            frame(9, 17, endsAt: 5000), frame(4, 10, endsAt: 5011),
+        ]
+        #expect(Engine.firstOnes(frames, loading: 4) == [1, 9])
+    }
+
     @Test("A frame that is gone holds up no other one")
     func missing() async throws {
         let (job, engine) = (try job(), try engine())

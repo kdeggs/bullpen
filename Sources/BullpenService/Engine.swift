@@ -1436,9 +1436,11 @@ public actor Engine {
             {
                 size = (width, height)
             }
+            let loading = job.findings.loadingSeconds ?? 0
             // A long job takes a moment, and the queue must not wait for it.
             let frames = await Task.detached(priority: .utility) { [size] in
-                Self.checked(known, duringReset, scene: job.findings.version, size: size, in: folder)
+                Self.checked(
+                    known, duringReset, scene: job.findings.version, loading: loading, size: size, in: folder)
             }.value
             frameList = .init(version: version, frames: frames, framesLeft: known.count { !$0.isSeen })
         }
@@ -1449,19 +1451,32 @@ public actor Engine {
         return answer
     }
 
+    /// Frames that didn't begin right after another one, because the program was opened in between.
+    static func firstOnes(_ frames: [FrameRecord], loading: Double) -> Set<Int> {
+        var (first, before): (Set<Int>, Date?) = ([], nil)
+        for one in frames.sorted(by: { $0.at < $1.at }) {
+            let began = one.at.addingTimeInterval(-(one.seconds ?? 0))
+            if before.map({ began.timeIntervalSince($0) > max(2, loading / 2) }) ?? true {
+                first.insert(one.frame)
+            }
+            before = one.at
+        }
+        return first
+    }
+
     private static func checked(
         _ known: [Store.SeenFrame], _ duringReset: FrameSet,
-        scene: String?,
+        scene: String?, loading: Double,
         size: (Int, Int)?, in folder: String?
     ) -> [FramesAsk.Frame] {
         let resets = Set(duringReset.frames)
-        let first = known.min { $0.frame.at < $1.frame.at }?.frame.frame
+        let first = firstOnes(known.map(\.frame), loading: loading)
         let facts = known.map { one in
             FrameChecks.Facts(
                 frame: one.frame.frame, seconds: one.frame.seconds, look: one.look,
                 wasReset: resets.contains(one.frame.frame),
                 isOlder: scene != nil && one.frame.scene != nil && one.frame.scene != scene,
-                isFirst: one.frame.frame == first)
+                isFirst: first.contains(one.frame.frame))
         }
         let flags = FrameChecks.flags(facts, size: size.map { (width: $0.0, height: $0.1) })
         return zip(zip(known, facts), FrameChecks.changes(facts)).map { pair, change in

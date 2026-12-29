@@ -87,7 +87,7 @@ public enum FrameChecks {
         public var damage: String?
         public var wasReset: Bool
         public var isOlder: Bool
-        /// The program did it first, and prepared the scene for all others.
+        /// The first one after the program was opened, which also takes the time to prepare the scene.
         public var isFirst: Bool
         public init(
             frame: Int, seconds: Double? = nil, look: FrameLook? = nil, damage: String? = nil,
@@ -177,28 +177,48 @@ public enum FrameChecks {
             min($0, $1.change(from: before), $1.change(from: after))
         }
         guard least > 0.03, after.change(from: before) < 0.4 * least else { return false }
-        // In a shot that flickers all the time, one more flicker is nothing.
+        // In a shot that flickers all the time, one more flicker is nothing. On twos and threes, many frames are the same
+        // as the one before, and only the others say how much is usual.
         let near = (max(1, run.lowerBound - 10)...min(frames.count - 1, run.upperBound + 11)).filter {
             $0 < run.lowerBound || $0 > run.upperBound + 1
         }
-        return least > 5 * (middle(near.compactMap { changes[$0] }) ?? 0)
+        let steps = near.compactMap { changes[$0] }
+        let moving = steps.filter { $0 > 0.003 }
+        return least > 5 * (middle(moving.count >= 5 ? moving : steps) ?? 0)
     }
 
-    /// Black at the end of a fade is meant to be there, and so is an overlay before its first picture comes in. The frames
-    /// beside it change about as much from one to the next as the last one does into it.
+    /// Black at the end of a fade is meant to be there, and so is an overlay before its first picture comes in.
+    ///
+    /// In a fade, the frames beside it move away from it step by step, however fast. Beside a frame that went wrong, they
+    /// are all about as far away.
     private static func isFade(at index: Int, _ frames: [Facts], _ changes: [Double?]) -> Bool {
+        guard let flat = frames[index].look else { return false }
         var (first, last) = (index, index)
         while first > 0, changes[first] != nil, frames[first - 1].look?.flat != nil { first -= 1 }
         while last + 1 < frames.count, changes[last + 1] != nil, frames[last + 1].look?.flat != nil {
             last += 1
         }
-        func goesOn(_ into: Int, _ beyond: Int) -> Bool {
-            guard changes.indices.contains(into), changes.indices.contains(beyond), let step = changes[into],
-                let next = changes[beyond]
-            else { return false }
-            return next > 0.002 && step <= 2 * next
+        // An overlay can appear or go at once. Nothing at all in the whole sequence is another matter.
+        let isAtEnd = first == 0 || last == frames.count - 1
+        if flat.flat == .transparent, isAtEnd, last - first >= 2, last - first < frames.count - 1 {
+            return true
         }
-        return goesOn(first, first - 1) || goesOn(last + 1, last + 2)
+        func leads(_ step: Int) -> Bool {
+            var distances: [Double] = []
+            var place = step < 0 ? first - 1 : last + 1
+            while distances.count < 5, frames.indices.contains(place),
+                changes[step < 0 ? place + 1 : place] != nil,
+                let look = frames[place].look
+            {
+                distances.append(look.change(from: flat))
+                place += step
+            }
+            guard distances.count >= 2, zip(distances, distances.dropFirst()).allSatisfy({ $0 <= $1 }) else {
+                return false
+            }
+            return distances.last! > max(1.4 * distances[0], 0.001)
+        }
+        return leads(-1) || leads(1)
     }
 
     // MARK: Time
