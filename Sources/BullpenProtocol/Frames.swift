@@ -20,6 +20,10 @@ public struct FramesAsk: Ask {
         public var bytes: Int64?
         /// More than one means that it was tried again.
         public var tries: Int
+        /// To render again later.
+        public var isMarked: Bool?
+        /// Whether it replaced a version that was finished.
+        public var isAgain: Bool?
         public var flags: [FrameFlag]?
         /// From 0 for black to 1 for white. Missing until somebody has looked at it.
         public var brightness: Double?
@@ -31,7 +35,8 @@ public struct FramesAsk: Ask {
 
         public init(
             frame: Int, file: String?, seconds: Double?, at: Date, bytes: Int64? = nil, tries: Int = 1,
-            flags: [FrameFlag]? = nil, brightness: Double? = nil, change: Double? = nil,
+            isMarked: Bool? = nil, isAgain: Bool? = nil, flags: [FrameFlag]? = nil, brightness: Double? = nil,
+            change: Double? = nil,
             isChecked: Bool = true
         ) {
             self.frame = frame
@@ -40,6 +45,8 @@ public struct FramesAsk: Ask {
             self.at = at
             self.bytes = bytes
             self.tries = tries
+            self.isMarked = isMarked
+            self.isAgain = isAgain
             self.flags = flags
             self.brightness = brightness
             self.change = change

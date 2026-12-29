@@ -40,10 +40,7 @@ enum Describe {
 
     /// How a job ended, as one line.
     static func end(_ job: JobReport, _ style: Style) -> String {
-        var took = ""
-        if let start = job.startedAt, let end = job.endedAt {
-            took = " in \(Words.length(end.timeIntervalSince(start)))"
-        }
+        let took = job.took.map { " in \(Words.length($0))" } ?? ""
         switch job.state {
         case .finished:
             let frames = job.framesTotal.map { ", \(Words.count($0, "frame"))" } ?? ""

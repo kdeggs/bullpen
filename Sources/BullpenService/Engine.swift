@@ -133,6 +133,8 @@ public actor Engine {
     /// Requests whose answer is being carried out.
     private var answering: Set<Int> = []
     private var copies: Copies?
+    /// How many changes the frames of a job had when flagged ones were looked for last.
+    private var sentBackAt: [JobID: Int] = [:]
     private var looks: Looks?
     /// The frames that somebody looks at now. Its versions tell this service from the one before.
     private var frameList: FramesAsk.Answer?
@@ -890,7 +892,11 @@ public actor Engine {
                 var before: JobRecord.State?
                 let job = try store.change(id) {
                     before = $0.state
+                    let wasAgain = $0.findings.again?.before != nil
                     Self.end(&$0, with: outcome, at: now)
+                    if $0.state == .finished, before != .finished, !wasAgain {
+                        $0.findings.sendsBack = settings.rerendersFlagged
+                    }
                 }
                 ended[id] = nil
                 if let job { noteEnd(of: job, before: before, outcome, at: now) }
@@ -898,6 +904,7 @@ public actor Engine {
                     blocked[id] = (reason, now.addingTimeInterval(30))
                 }
                 if job?.state.hasEnded ?? true { turns[id] = nil }
+                if job?.state == .cancelled { stayAsBefore(id) }
             } catch { continue }
         }
     }
@@ -914,6 +921,8 @@ public actor Engine {
         let isNoted = notedPauses.remove(job.id) != nil
         switch job.state {
         case .finished: note(.finished, "Completed")
+        case _ where outcome == .asBefore && job.state != .finished:
+            note(.changed, "The chosen frames are rendered again. The job is what it was before")
         case .failed: note(.failed, "Failed. \(job.reason ?? "The log of the program may say why")")
         case .needsApproval: note(.needsApproval, "The test frames are ready and need approval")
         case .paused:
@@ -929,7 +938,7 @@ public actor Engine {
     }
 
     /// The record may say more than the outcome, because people changed their minds while the program was closing.
-    private static func end(_ job: inout JobRecord, with outcome: JobRun.Outcome, at now: Date) {
+    static func end(_ job: inout JobRecord, with outcome: JobRun.Outcome, at now: Date) {
         // A script that is paused at its checkpoint is still there.
         if outcome == .paused, job.isStandingStill {
             if job.state == .rendering { job.state = .waiting }
@@ -938,17 +947,40 @@ public actor Engine {
         job.findings.program = nil
         job.findings.standsStill = nil
         guard !job.state.hasEnded else { return }
-        if job.state == .stopping, outcome != .finished {
+        if job.state == .stopping, outcome != .finished, outcome != .asBefore {
             job.state = .cancelled
             job.endedAt = now
             job.reason = nil
             return
+        }
+        // Somebody chose frames while it was closing. It renders them and then ends as it would have now.
+        // If they stopped it after that, it stops.
+        if job.findings.again?.new != nil, job.state != .stopping {
+            let end: JobRecord.Again.End? =
+                switch outcome {
+                case .finished: .init(state: .finished)
+                case .failed(let reason): .init(state: .failed, reason: reason)
+                default: nil
+                }
+            if end != nil || outcome == .asBefore || outcome == .needsApproval {
+                if job.state != .paused { job.state = .waiting }
+                job.findings.again!.before = job.findings.again!.before ?? end
+                job.findings.again!.new = nil
+                return
+            }
         }
         switch outcome {
         case .finished:
             job.state = .finished
             job.endedAt = now
             job.reason = nil
+            job.findings.again = nil
+        case .asBefore:
+            let before = job.findings.again?.before
+            job.state = before?.state ?? .finished
+            job.endedAt = now
+            job.reason = before?.reason
+            job.findings.again = nil
         case .failed(let reason):
             job.state = .failed
             job.endedAt = now
@@ -1106,14 +1138,25 @@ public actor Engine {
     ///
     /// - Parameter replacing: Whether files that are in the way make room. They are kept apart, not deleted.
     public func resume(_ id: JobID, replacing: Bool = false) async throws {
-        let failed = try store.frames(of: id).filter { $0.state == .failed }.map(\.frame)
-        try store.forget(failed, of: id)
+        // While it renders only chosen frames, nobody asked for the others.
+        if try store.job(id)?.rendersOnlyAgain != true {
+            let failed = try store.frames(of: id).filter { $0.state == .failed }.map(\.frame)
+            try store.forget(failed, of: id)
+        }
         // Between frames it can go straight on. If its program is closing already, it gets back in line.
         let goesOn = active[id].map { !$0.isLeaving } ?? isRunningFromBefore(id)
         let job = try store.change(id) {
             if replacing { $0.request.replaces = true }
             $0.findings.failedTries = nil
             $0.findings.failedStarts = nil
+            if $0.state.hasEnded { $0.findings.wentOn = true }
+            if $0.state.hasEnded, var again = $0.findings.again {
+                again.frames = again.frames.union(again.failed ?? FrameSet())
+                (again.failed, again.inARow, again.reason) = (nil, nil, nil)
+                // A job that hadn't finished now goes on with everything that is left.
+                if again.before?.state != .finished { again.before = nil }
+                $0.findings.again = again
+            }
             if $0.placement == .byHand(.hold) { $0.placement = .automatic }
             guard $0.state != .finished, $0.state != .rendering, $0.state != .needsApproval else { return }
             $0.state = goesOn ? .rendering : .waiting
@@ -1124,6 +1167,104 @@ public actor Engine {
         blocked[id] = nil
         notedPauses.remove(id)
         await decide()
+    }
+
+    /// Renders finished or failed frames once more, and changes no other one.
+    func rerender(_ id: JobID, _ frames: FrameSet) async throws {
+        guard let job = try store.job(id) else { return }
+        guard job.state != .stopping else {
+            throw Problem(
+                .notPossibleNow, "\(job.request.name) stops after this frame. Ask again once it has stopped")
+        }
+        let known = try store.frames(of: id)
+        let others = frames.subtracting(FrameSet(known.map(\.frame)))
+        let failed = FrameSet(known.filter { $0.state == .failed }.map(\.frame))
+        guard others.isEmpty else {
+            throw Problem(
+                .badRequest,
+                "\(job.request.name) has no finished \(others.count == 1 ? "frame" : "frames") \(others)")
+        }
+        let now = clock()
+        try store.change(id) {
+            var again = $0.findings.again ?? JobRecord.Again()
+            if $0.state.hasEnded {
+                $0.findings.wentOn = true
+                // What is left of an earlier choice isn't asked for any more.
+                (again.frames, again.failed, again.new) = (frames, nil, nil)
+                again.failedBefore = failed.isEmpty ? nil : failed
+                again.before = again.before ?? .init(state: $0.state, reason: $0.reason)
+            } else {
+                again.frames = again.frames.union(frames)
+                let failed = again.failed?.subtracting(frames)
+                again.failed = failed?.isEmpty == false ? failed : nil
+            }
+            (again.inARow, again.reason, again.askedAt) = (nil, nil, now)
+            again.new = frames.union(again.new ?? FrameSet())
+            $0.findings.again = again
+            for frame in $0.findings.failedTries?.keys.filter(frames.contains) ?? [] {
+                $0.findings.failedTries?[frame] = nil
+            }
+        }
+        try store.unmark(frames, of: id)
+        // What kept it from starting before may be over.
+        blocked[id] = nil
+        let words = "\(frames.count == 1 ? "Frame" : "Frames") \(frames)"
+        store.note(.changed, "\(words) will render again", for: id, at: clock())
+        if job.state.hasEnded || job.state == .needsApproval {
+            try store.change(id) {
+                guard $0.state.hasEnded || $0.state == .needsApproval else { return }
+                ($0.state, $0.endedAt, $0.reason) = (.waiting, nil, nil)
+                $0.findings.failedTries = nil
+                $0.findings.failedStarts = nil
+                // Its old place says nothing any more, and one on hold would wait for somebody.
+                if case .byHand = $0.placement { $0.placement = .automatic }
+                $0.placedAt = clock()
+            }
+        }
+        await decide()
+    }
+
+    /// Sends frames back once that the checks found something wrong with, if the owner wanted that when the job ended.
+    public func sendBackFlagged() async {
+        guard settings.rerendersFlagged, let ended = try? store.history(limit: 20) else { return }
+        // Not the wrong size. A finished frame has the size of its scene, so then somebody has changed the scene.
+        let wrong: Set<FrameFlag.Kind> = [.transparent, .oneColor, .jump, .gpuReset]
+        for job in ended
+        where job.state == .finished && job.findings.sendsBack == true && !job.request.isTurn && !job.isWhole
+        {
+            // Every few seconds, so only what has changed since.
+            let changes = store.frameChanges(of: job.id)
+            guard sentBackAt[job.id] != changes,
+                let answer = try? await frames(of: job.id, since: nil), answer.framesLeft == 0
+            else { continue }
+            sentBackAt[job.id] = changes
+            let flagged = FrameSet(
+                // Once, and also not after somebody has rendered it again by hand.
+                (answer.frames ?? []).filter { frame in
+                    frame.isAgain != true && frame.flags?.contains { wrong.contains($0.kind) } == true
+                }.map(
+                    \.frame)
+            ).subtracting(job.findings.sentBack ?? FrameSet())
+            guard !flagged.isEmpty else { continue }
+            _ = try? store.change(job.id) {
+                $0.findings.sentBack = flagged.union($0.findings.sentBack ?? FrameSet())
+            }
+            try? await rerender(job.id, flagged)
+        }
+    }
+
+    /// New versions that a cancelled job didn't get into their place, such as on a full drive, aren't coming any more.
+    private func stayAsBefore(_ id: JobID) {
+        guard let earlier = try? store.job(id)?.findings.again?.earlier else { return }
+        let placing = ((try? store.frames(of: id)) ?? []).filter {
+            $0.state == .placing && earlier[$0.frame] != nil
+        }
+        _ = try? store.change(id, with: placing.map { earlier[$0.frame]! }) {
+            $0.findings.again?.earlier = nil
+            for new in placing where new.digest != nil {
+                $0.findings.unfinished = ($0.findings.unfinished ?? [:]).merging([new.frame: new]) { $1 }
+            }
+        }
     }
 
     /// - Parameter why: For whoever submitted the job.
@@ -1152,6 +1293,7 @@ public actor Engine {
             if active[id] == nil { turns[id] = nil }
         }
         leaveNow(id)
+        if active[id] == nil { stayAsBefore(id) }
         if let left = leftOver[id], !left.isTurn {
             Task {
                 await stopLeftOver(left.program)
@@ -1171,8 +1313,9 @@ public actor Engine {
     }
 
     /// Whether the frames that somebody wants to see before the rest are over.
-    private func isAtRest(_ job: JobRecord) -> Bool {
-        guard job.request.restInBackground == true, let frames = job.frames,
+    func isAtRest(_ job: JobRecord) -> Bool {
+        // Frames that somebody chose are wanted now.
+        guard job.request.restInBackground == true, job.framesAgain == nil, let frames = job.frames,
             job.request.testFrames == nil || job.isApproved, let progress = try? progress(of: job)
         else { return false }
         let early = job.order(of: frames).early
@@ -1423,7 +1566,8 @@ public actor Engine {
         await looks?.want(id)
         let resets = try store.gpuResets().count
         let scene = job.findings.version ?? ""
-        let version = "\(start)-\(id)-\(store.frameChanges(of: id))-\(resets)-\(scene)"
+        let marked = try store.marked(of: id)
+        let version = "\(start)-\(id)-\(store.frameChanges(of: id))-\(resets)-\(marked)-\(scene)"
         if version != frameList?.version {
             let known = try store.framesWithLooks(of: id)
             let duringReset =
@@ -1431,16 +1575,18 @@ public actor Engine {
                 ? try store.frames(of: id, .duringReset) ?? FrameSet() : FrameSet()
             let folder = job.findings.folder ?? job.request.folder
             var size: (Int, Int)?
-            if let facts = job.findings.scene, facts.isSizeOfEveryFile, let width = facts.width,
-                let height = facts.height
-            {
-                size = (width, height)
+            // Chosen frames can come from a scene with another size since. Then the frames themselves say what is usual.
+            let isMixed = known.contains { $0.frame.isAgain }
+            if !isMixed, let one = job.findings.scene?.size {
+                size = (one.width, one.height)
             }
             let loading = job.findings.loadingSeconds ?? 0
             // A long job takes a moment, and the queue must not wait for it.
             let frames = await Task.detached(priority: .utility) { [size] in
                 Self.checked(
-                    known, duringReset, scene: job.findings.version, loading: loading, size: size, in: folder)
+                    known, duringReset, Set(marked.frames), scene: job.findings.version, loading: loading,
+                    size: size,
+                    in: folder)
             }.value
             frameList = .init(version: version, frames: frames, framesLeft: known.count { !$0.isSeen })
         }
@@ -1466,8 +1612,7 @@ public actor Engine {
 
     private static func checked(
         _ known: [Store.SeenFrame], _ duringReset: FrameSet,
-        scene: String?, loading: Double,
-        size: (Int, Int)?, in folder: String?
+        _ marked: Set<Int>, scene: String?, loading: Double, size: (Int, Int)?, in folder: String?
     ) -> [FramesAsk.Frame] {
         let resets = Set(duringReset.frames)
         let first = firstOnes(known.map(\.frame), loading: loading)
@@ -1485,9 +1630,17 @@ public actor Engine {
             return FramesAsk.Frame(
                 frame: shown.frame, file: shown.file, seconds: shown.seconds, at: shown.at,
                 bytes: one.frame.bytes,
-                tries: one.frame.attempts, flags: flags[shown.frame], brightness: facts.look?.brightness,
+                tries: one.frame.attempts, isMarked: marked.contains(shown.frame) ? true : nil,
+                isAgain: one.frame.isAgain ? true : nil,
+                flags: flags[shown.frame], brightness: facts.look?.brightness,
                 change: change, isChecked: one.frame.isChecked)
         }
+    }
+
+    /// Frames that are there and still render again.
+    private func doneAgain(_ job: JobRecord) throws -> Int {
+        guard let again = job.framesAgain else { return 0 }
+        return try store.frames(of: job.id, .done)?.intersection(again).count ?? 0
     }
 
     /// How much the frames that are left will take, going by finished ones or by a past render of the same scene.
@@ -1497,7 +1650,10 @@ public actor Engine {
             summary.averageBytes
             ?? (try? store.past(like: job)).flatMap { try? store.frameSummary(of: $0.id).averageBytes }
         guard let each else { return nil }
-        return (Int64(each * Double(max(0, frames.count - summary.done))), Int64(each))
+        return (
+            Int64(each * Double(max(0, frames.count - summary.done + ((try? doneAgain(job)) ?? 0)))),
+            Int64(each)
+        )
     }
 
     /// Says early that the drives will fill up. A job stops at the space that has to stay free.
@@ -1543,7 +1699,7 @@ public actor Engine {
             folder: job.request.folder ?? job.findings.folder, log: job.request.isTurn ? nil : log(job),
             note: isDetailed ? job.request.note : job.request.note.map { String($0.prefix(200)) })
         if let frames = job.frames {
-            report.framesDone = summary.done
+            report.framesDone = max(0, summary.done - (try doneAgain(job)))
             report.framesTotal = frames.count
         }
         if !job.state.hasEnded {
@@ -1553,6 +1709,9 @@ public actor Engine {
             report.timeLeft?.latestFinish = finish?.upperBound
         }
         if job.placement != .automatic { report.placement = job.placement }
+        if job.state.hasEnded, job.findings.wentOn != true, let start = job.startedAt, let end = job.endedAt {
+            report.took = end.timeIntervalSince(start)
+        }
         report.program = job.findings.scene?.program
         report.engine = job.findings.scene?.engine
         report.width = job.findings.scene?.width
@@ -1581,6 +1740,7 @@ public actor Engine {
         if job.request.workload == .gpu {
             details.framesDuringReset = try store.frames(of: job.id, .duringReset)
         }
+        details.framesAgain = job.framesAgain
         details.testFrames = job.request.testFrames
         if job.state == .needsApproval, let tests = job.request.testFrames {
             // More than anybody looks at one by one.
@@ -1753,19 +1913,27 @@ public actor Engine {
         var done: [TimeEstimate.Frame]
         /// When the last few of them finished.
         var ends: [Date]
+
+        /// Frames that render again are still to do.
+        func without(_ again: FrameSet?) -> Progress {
+            guard let again else { return self }
+            var left = self
+            left.over = over.subtracting(again)
+            return left
+        }
     }
 
     /// Read once after every change, because clients ask for the whole queue all the time.
     private func progress(of job: JobRecord) throws -> Progress {
         let changes = store.frameChanges(of: job.id)
-        if let known = progress[job.id], known.changes == changes { return known }
+        if let known = progress[job.id], known.changes == changes { return known.without(job.framesAgain) }
         let frames = try store.frameTimes(of: job.id)
         let done = frames.filter { $0.isDone && $0.seconds != nil }
         let found = Progress(
             changes: changes, over: FrameSet(frames.map(\.frame)),
             done: done.map { .init($0.frame, seconds: $0.seconds!) }, ends: done.suffix(20).map(\.at))
         progress[job.id] = found
-        return found
+        return found.without(job.framesAgain)
     }
 
     /// What the finished frames say about the rest.
@@ -1781,7 +1949,11 @@ public actor Engine {
         }
         let isOpen = running.map { $0.mustRender || $0.isLoaded } ?? false
         return TimeEstimate(
-            done: progress.done, left: frames.subtracting(progress.over), current: current,
+            done: progress.done,
+            left: job.rendersOnlyAgain
+                ? job.framesAgain ?? FrameSet()
+                : frames.subtracting(progress.over).union(job.framesAgain ?? FrameSet()),
+            current: current,
             loading: isOpen ? 0 : job.findings.loadingSeconds ?? 0)
     }
 

@@ -68,6 +68,16 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         public var shortOfMemoryAt: Date?
         /// The drive that copies go to. Another one with the same name isn't used.
         public var copyDrive: String?
+        /// Frames that somebody chose to render again.
+        public var again: Again?
+        /// New versions of a cancelled job whose move had begun. If it is finished later, they are what is there.
+        var unfinished: [Int: FrameRecord]?
+        /// Whether it started once more after it had ended.
+        var wentOn: Bool?
+        /// Whether the owner wanted flagged frames sent back when the job ended.
+        var sendsBack: Bool?
+        /// Frames that the checks have sent back once already.
+        public var sentBack: FrameSet?
         /// What the owner should know about the output folder.
         public var warnings: [String]?
         /// The drive the frames go to. Another one with the same name isn't used.
@@ -107,6 +117,40 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
 
         public init() {}
     }
+
+    /// Frames that render again, and what becomes of the job after them.
+    ///
+    /// Each frame keeps its files until the new version is in place.
+    public struct Again: Hashable, Sendable, Codable {
+        public struct End: Hashable, Sendable, Codable {
+            var state: State
+            var reason: String?
+        }
+        /// The ones that are left.
+        public var frames = FrameSet()
+        /// The ones that failed on every retry.
+        var failed: FrameSet?
+        /// How many failed one after the other, and why the last one did.
+        var inARow: Int?
+        var reason: String?
+        /// Records of the versions that new ones are replacing right now.
+        var earlier: [Int: FrameRecord]?
+        /// How the job had ended before. It renders nothing else then, and ends the same way.
+        var before: End?
+        var askedAt: Date?
+        /// Asked for since the job looked last. What is rendering at that moment began too early to be the answer.
+        var new: FrameSet?
+        /// Which ones had failed when somebody asked.
+        var failedBefore: FrameSet?
+    }
+
+    /// `nil` if no frame is left to render again. What a job that has ended left over isn't on its way any more.
+    var framesAgain: FrameSet? {
+        guard !state.hasEnded, let frames = findings.again?.frames, !frames.isEmpty else { return nil }
+        return frames
+    }
+    /// Whether it renders the chosen frames and nothing else.
+    var rendersOnlyAgain: Bool { findings.again?.before != nil && !state.hasEnded }
 
     /// What a restart must not forget. Whether a program is open right now isn't part of it.
     public enum State: String, Hashable, Sendable, Codable {
@@ -148,7 +192,7 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
 }
 
 /// One frame of a job, once something has happened to it.
-public struct FrameRecord: Hashable, Sendable {
+public struct FrameRecord: Hashable, Sendable, Codable {
     public enum State: String, Hashable, Sendable, Codable {
         /// On its way into the output folder. After a crash, `digest` tells whether the file there is ours.
         case placing
@@ -170,6 +214,8 @@ public struct FrameRecord: Hashable, Sendable {
     public var digest: String?
     /// False when Bullpen can't check files of this format, so only the render program says that they are whole.
     public var isChecked = true
+    /// Whether it replaced a version that was finished.
+    public var isAgain = false
     /// How large its files are together.
     public var bytes: Int64?
     /// Why the last try failed.

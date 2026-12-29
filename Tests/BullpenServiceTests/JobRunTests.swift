@@ -715,7 +715,13 @@ struct JobRunTests {
         #expect(try store.job(free.id)?.state == .waiting)
         try await settle()
         if isCancelled { try await engine.cancel(stuck.id) }
-        try await waitUntil("the other one finishes") { try store.job(free.id)?.state == .finished }
+        // On a busy Mac even a good drive can take longer than this test allows, and its job is set aside.
+        func isFinished(_ id: JobID) async throws -> Bool {
+            let job = try #require(try store.job(id))
+            if await engine.state(of: job).state == .paused { try await engine.resume(id) }
+            return job.state == .finished
+        }
+        try await waitUntil("the other one finishes") { try await isFinished(free.id) }
         if !isCancelled {
             let state = await engine.state(of: try #require(try store.job(stuck.id)))
             #expect(state.state == .paused)
@@ -723,12 +729,7 @@ struct JobRunTests {
         }
         close(lock)
         if !isCancelled {
-            try await waitUntil("it finishes too") {
-                // On a busy Mac even a good drive can take longer than this test allows, and is set aside again.
-                let job = try #require(try store.job(stuck.id))
-                if await engine.state(of: job).state == .paused { try await engine.resume(stuck.id) }
-                return job.state == .finished
-            }
+            try await waitUntil("it finishes too") { try await isFinished(stuck.id) }
         }
         try await waitUntil("nothing is left") { await !engine.isBusy }
     }

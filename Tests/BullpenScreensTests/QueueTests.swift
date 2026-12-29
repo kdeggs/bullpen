@@ -397,7 +397,7 @@ struct QueueTests {
         #expect(Wording.allows(request(.init(rawValue: "new"))) == "Allow it")
         let all =
             places.map { request(.move, $0.0) } + ControlAsk.Action.allCases.map { request(.init($0)) }
-            + [request(.move), request(.init(rawValue: "new"))]
+            + [request(.move), request(.rerender), request(.init(rawValue: "new"))]
         for one in all {
             let category = Notifications.categories.first { $0.identifier == Notifications.category(of: one) }
             #expect(category?.actions.map(\.title) == [Wording.allows(one), Wording.declines(one)])

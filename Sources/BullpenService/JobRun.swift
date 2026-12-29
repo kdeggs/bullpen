@@ -15,6 +15,8 @@ public actor JobRun {
         case paused
         case needsApproval
         case finished
+        /// The frames that somebody chose are rendered again, and the job is what it was before.
+        case asBefore
         case failed(String)
         /// Can't go on until something outside the job changes, such as a drive that is missing. Worth trying again.
         case blocked(String)
@@ -173,19 +175,62 @@ public actor JobRun {
                 try await prepare(folder)
                 ready = folder
             }
+            if job.findings.again?.new != nil {
+                job = try store.change(id) { $0.findings.again?.new = nil } ?? job
+                // Somebody may have repaired the scene first, and the program still has the old one in memory.
+                if isOpen, await hasSceneChanged(since: job) {
+                    await worker.close()
+                    isOpen = false
+                }
+            }
             let known = try store.frames(of: id)
-            let next = job.order(of: frames).next(
-                done: FrameSet(known.filter { $0.state == .done }.map(\.frame)),
-                setAside: FrameSet(known.filter { $0.state == .failed }.map(\.frame)),
+            func have(_ state: FrameRecord.State) -> FrameSet {
+                FrameSet(known.filter { $0.state == state }.map(\.frame))
+            }
+            let again = job.findings.again
+            let left = again?.frames ?? FrameSet()
+            var next = job.order(of: frames).next(
+                done: have(.done).subtracting(left), setAside: have(.failed).subtracting(left),
                 isApproved: job.isApproved)
+            if again?.before != nil {
+                if let frame = left.first {
+                    next = .render(frame)
+                } else if let failed = again?.failed {
+                    return .failed(Self.sentence(again: failed, there: have(.done)))
+                } else if case .ended = next {
+                } else {
+                    // It had ended before all of its frames were there, and nobody asked for the others.
+                    let failed = have(.failed)
+                    if again?.before?.state == .failed, let before = again?.failedBefore, before != failed {
+                        let missing = frames.subtracting(have(.done)).count
+                        let reason =
+                            failed.isEmpty
+                            ? "\(Words.count(missing, "frame")) of this job \(missing == 1 ? "isn't" : "aren't") rendered yet"
+                            : Self.sentence(again: failed, there: FrameSet())
+                        try store.change(id) {
+                            $0.findings.again?.before = .init(state: .failed, reason: reason)
+                        }
+                    }
+                    return .asBefore
+                }
+            }
+            // Chosen frames may lie outside the range, such as when the scene has become shorter.
+            if case .render = next {} else if let frame = left.first { next = .render(frame) }
             switch next {
             case .needsApproval: return .needsApproval
             case .ended(let setAside):
-                return setAside.isEmpty ? .finished : .failed(Self.sentence(setAside))
+                if !setAside.isEmpty {
+                    return .failed(Self.sentence(setAside.union(again?.failed ?? FrameSet())))
+                }
+                return again?.failed.map { .failed(Self.sentence(again: $0, there: have(.done))) }
+                    ?? .finished
             case .render(let frame):
-                let failed = Self.failedInARow(known)
+                let isAgain = left.contains(frame)
+                let failed = isAgain ? again?.inARow ?? 0 : Self.failedInARow(known)
                 if failed >= rules.hopeless {
-                    let last = known.filter { $0.state == .failed }.max { $0.at < $1.at }?.reason
+                    let last =
+                        isAgain
+                        ? again?.reason : known.filter { $0.state == .failed }.max { $0.at < $1.at }?.reason
                     return .failed("The last \(failed) frames all failed. \(last ?? "The log says why")")
                 }
                 guard isOpen else {
@@ -214,7 +259,23 @@ public actor JobRun {
             : "Frames \(setAside) failed on every retry. The rest is finished"
     }
 
+    /// - Parameter there: Frames that have an earlier version, which one that failed before doesn't.
+    private static func sentence(again failed: FrameSet, there: FrameSet) -> String {
+        let isOne = failed.count == 1
+        let stays =
+            failed.subtracting(there).isEmpty
+            ? isOne ? ". The earlier version stays" : ". The earlier versions stay" : ""
+        return "\(isOne ? "Frame" : "Frames") \(failed) failed on every retry\(stays)"
+    }
+
     // MARK: Before the first frame
+
+    /// Whether the files of the scene are others than the ones in memory. If that can't be read, they may be.
+    private func hasSceneChanged(since job: JobRecord) async -> Bool {
+        guard let files = job.findings.scene?.files, !files.isEmpty else { return false }
+        let now = await version(of: files.map { URL(filePath: $0) })?.id
+        return now == nil || now != job.findings.version
+    }
 
     private func open() async throws -> JobRecord {
         let before = min(try store.job(id)?.findings.failedStarts ?? 0, rules.retries)
@@ -239,12 +300,16 @@ public actor JobRun {
                 }
                 let job = try store.change(id) {
                     $0.findings.failedStarts = nil
+                    let isOnlyAgain = $0.rendersOnlyAgain
+                    // The chosen frames go back to where the others are, which are still the frames of this job.
+                    let frames = isOnlyAgain ? $0.findings.scene?.frames : nil
                     $0.findings.scene = facts
+                    if let frames { $0.findings.scene?.frames = frames }
                     $0.findings.version = version?.id
                     $0.findings.sceneSavedAt = version?.savedAt
                     $0.findings.uncheckedFiles = version?.unchecked
                     $0.findings.loadingSeconds = loading
-                    let folder = $0.request.folder ?? facts.folder
+                    let folder = $0.request.folder ?? (isOnlyAgain ? $0.findings.folder : nil) ?? facts.folder
                     // The scene may save somewhere else now, and that can be on another drive.
                     if folder != $0.findings.folder {
                         $0.findings.volume = nil
@@ -363,19 +428,29 @@ public actor JobRun {
         let (id, store, startOfMac) = (id, store, startOfMac)
         let records = try store.frames(of: id).filter { $0.state != .failed }
         let known = Set(try store.frames(of: id).map(\.frame))
+        let settled = Set(try store.frames(of: id).filter { $0.state != .placing }.map(\.frame))
+        let again = try store.job(id)?.findings.again
+        let unfinished = try store.job(id)?.findings.unfinished ?? [:]
         let names = Dictionary(uniqueKeysWithValues: records.map { ($0.frame, stagingName($0.frame)) })
         let alone: [Int]
         let found: [(FrameRecord, Found)]
+        let stays: Set<Int>
+        let arrived: [FrameRecord]
         do {
-            (alone, found) = try await onDrive(placer.output) {
+            (alone, found, stays, arrived) = try await onDrive(placer.output) {
                 // The check cleans up after itself, so the folder may not exist yet.
                 try FileManager.default.createDirectory(at: placer.output, withIntermediateDirectories: true)
                 let folder = try placer.folderNumber()
                 // A program that outlives the service still finishes its frame, and nobody was there to place it.
                 let finished = try startOfMac.map { try placer.finished(since: $0) } ?? []
-                let alone = finished.compactMap { name -> Int? in
-                    let owner = Self.owner(of: name, in: store)
-                    return owner?.job == id && !known.contains(owner!.frame) ? owner!.frame : nil
+                let alone = try finished.compactMap { name -> Int? in
+                    guard let owner = Self.owner(of: name, in: store), owner.job == id else { return nil }
+                    if !known.contains(owner.frame) { return owner.frame }
+                    // A new version of a frame that is there. One from before somebody asked for it isn't the new one.
+                    guard settled.contains(owner.frame), again?.frames.contains(owner.frame) == true,
+                        let askedAt = again?.askedAt
+                    else { return nil }
+                    return try placer.wasSaved(name, since: max(askedAt, startOfMac!)) ? owner.frame : nil
                 }
                 let placing = Set(records.filter { $0.state == .placing }.map(\.frame)).union(alone)
                 _ = try placer.recover { name in
@@ -394,7 +469,11 @@ public actor JobRun {
                 guard try placer.folderNumber() == folder else {
                     throw PlacementProblem.system(file: placer.output.lastPathComponent, code: ENODEV)
                 }
-                return (alone, found)
+                let stays = (again?.earlier ?? [:]).filter { (try? placer.arePlaced($0.value.files)) == true }
+                let arrived = unfinished.values.filter { new in
+                    (try? FrameDigest.of(new.files, in: placer.output)) == new.digest
+                }
+                return (alone, found, Set(stays.keys), arrived)
             }
         } catch let stop as Stop {
             throw stop
@@ -403,19 +482,43 @@ public actor JobRun {
         } catch let problem as CocoaError {
             throw Stop(outcome: .blocked(problem.localizedDescription))
         }
+        if !arrived.isEmpty {
+            let records = arrived.map { one in
+                var new = one
+                (new.state, new.isAgain) = (.done, true)
+                return new
+            }
+            // The others may still be on their way, such as past a file that is locked.
+            try store.change(id, with: records) { job in
+                for new in records { job.findings.unfinished?[new.frame] = nil }
+            }
+        }
         guard let job = try store.job(id) else { throw Stop(outcome: .failed("The job is gone")) }
         for (record, place) in found {
             switch place {
             case .inPlace where record.state == .placing:
                 var done = record
                 done.state = .done
+                try isOver(record.frame)
                 try store.record(done)
             case .inPlace: break
+            // Left over from before the job had ended. Nobody chose this one, so it must not hold up the others.
+            case .staged where job.rendersOnlyAgain && again?.frames.contains(record.frame) != true:
+                try stayAsBefore(record.frame)
             case .staged: try await placeAgain(record, with: placer, job: job)
-            case .missing: try store.forget([record.frame], of: id)
+            // Somebody took it away after the job had ended, and didn't ask for a new one.
+            case .missing
+            where record.state == .done && job.rendersOnlyAgain
+                && again?.frames.contains(record.frame) != true:
+                break
+            case .missing:
+                if !stays.contains(record.frame) {
+                    try store.change(id) { $0.findings.again?.earlier?[record.frame] = nil }
+                }
+                try giveUp(record.frame)
             }
         }
-        for frame in alone {
+        for frame in alone where !job.rendersOnlyAgain || again?.frames.contains(frame) == true {
             let record = FrameRecord(
                 job: id, frame: frame, state: .placing, files: [], attempts: 1, scene: job.findings.version,
                 at: clock())
@@ -457,7 +560,7 @@ public actor JobRun {
         do {
             try await place(record, with: placer, job: job)
         } catch is FrameFailure {
-            try store.forget([record.frame], of: id)
+            // It renders again, and the record says already what is there instead.
         }
     }
 
@@ -523,10 +626,15 @@ public actor JobRun {
             // drive was the reason, because then `cleanUp` ends the run.
             try store.change(id) { $0.findings.failedTries = [frame: attempt] }
         }
-        try store.record(
-            FrameRecord(
-                job: id, frame: frame, state: .failed, files: [], attempts: rules.retries + 1,
-                scene: try store.job(id)?.findings.version, reason: reason, at: clock()))
+        if try !store.finished(FrameSet([frame]), of: id, limit: 1).isEmpty {
+            note(.setAside, "The earlier version of frame \(frame) stays")
+        } else {
+            try store.record(
+                FrameRecord(
+                    job: id, frame: frame, state: .failed, files: [], attempts: rules.retries + 1,
+                    scene: try store.job(id)?.findings.version, reason: reason, at: clock()))
+        }
+        try isOver(frame, failed: reason ?? "")
         try forgetTries(of: frame)
     }
 
@@ -563,32 +671,45 @@ public actor JobRun {
     private func place(_ frame: FrameRecord, with placer: FramePlacer, job: JobRecord) async throws {
         let name = stagingName(frame.frame)
         var record = frame
+        // Until the new version is in place, everything can still go back to how it was.
+        if let earlier = try store.finished(FrameSet([frame.frame]), of: id, limit: 1).first {
+            try store.change(id) {
+                var again = $0.findings.again ?? JobRecord.Again()
+                again.earlier = (again.earlier ?? [:]).merging([frame.frame: earlier]) { $1 }
+                $0.findings.again = again
+            }
+        }
         // The program is done with it. If the drive doesn't answer from here on, it is still known to be rendered.
         try store.record(record)
         do {
             (record.files, record.digest) = try await onDrive(placer.output) {
                 (try placer.staged(name), try placer.digest(name))
             }
+        } catch let stop as Stop {
+            try stayAsBefore(frame.frame)
+            throw stop
         } catch let problem as PlacementProblem {
             if case .system = problem { throw problem }
-            try store.forget([frame.frame], of: id)
+            try giveUp(frame.frame)
             throw FrameFailure.failed(problem.description)
         }
         guard !record.files.isEmpty else {
-            try store.forget([frame.frame], of: id)
+            try giveUp(frame.frame)
             throw FrameFailure.failed("The render program saved no file for frame \(frame.frame)")
         }
         // From here on a crash can leave the file in place without a record that it is done.
         try store.record(record)
-        var size: PixelSize?
-        if let scene = job.findings.scene, scene.isSizeOfEveryFile, let width = scene.width,
-            let height = scene.height
-        {
-            size = PixelSize(width: width, height: height)
+        let size = job.findings.scene?.size
+        do { try goOn() } catch {
+            try stayAsBefore(frame.frame)
+            throw error
         }
         do {
             let (expected, now) = (size, clock())
-            let replaces = job.request.replaces
+            // Only its own version makes room. After a failed frame, a file of that name is from somebody else.
+            let isAgain = try store.job(id)?.findings.again?.earlier?[record.frame] != nil
+            let replaces = job.request.replaces || isAgain
+            record.isAgain = isAgain
             let checks = try await onDrive(placer.output) {
                 try placer.place(name, replacing: replaces, size: expected, now: now).checks
             }
@@ -600,7 +721,7 @@ public actor JobRun {
         } catch let problem as PlacementProblem {
             switch problem {
             case .notWhole, .nothingStaged, .badName:
-                try store.forget([frame.frame], of: id)
+                try giveUp(frame.frame)
                 throw FrameFailure.failed(problem.description)
             // Something that isn't ours. It stays, and the job waits until someone decides.
             case .exists:
@@ -612,7 +733,57 @@ public actor JobRun {
             }
         }
         record.state = .done
+        // In this order, a crash in between leaves a frame that is there and only has to be written down.
+        try isOver(record.frame)
         try store.record(record)
+        if job.findings.unfinished?[record.frame] != nil {
+            try store.change(id) { $0.findings.unfinished?[record.frame] = nil }
+        }
+    }
+
+    /// Whatever became of it, the frame doesn't have to render again any more.
+    private func isOver(_ frame: Int, failed reason: String? = nil) throws {
+        guard let again = try store.job(id)?.findings.again,
+            again.frames.contains(frame) || again.earlier?[frame] != nil
+        else { return }
+        try store.change(id) {
+            guard var again = $0.findings.again else { return }
+            again.earlier?[frame] = nil
+            if again.earlier?.isEmpty == true { again.earlier = nil }
+            if again.frames.contains(frame), again.new?.contains(frame) != true {
+                again.frames = again.frames.subtracting(FrameSet([frame]))
+                if let reason {
+                    again.failed = (again.failed ?? FrameSet()).union(FrameSet([frame]))
+                    (again.inARow, again.reason) = ((again.inARow ?? 0) + 1, reason)
+                } else {
+                    (again.inARow, again.reason) = (nil, nil)
+                }
+            }
+            $0.findings.again = again
+        }
+    }
+
+    /// Somebody stopped the job before the new version got into its place. If there is an earlier one, that is still
+    /// there, and the staged one is found again if nobody asks for another.
+    private func stayAsBefore(_ frame: Int) throws {
+        if try store.job(id)?.findings.again?.earlier?[frame] != nil { try giveUp(frame) }
+    }
+
+    /// What was staged isn't a frame. If there is an earlier version, that is still the one in place.
+    private func giveUp(_ frame: Int) throws {
+        guard let earlier = try store.job(id)?.findings.again?.earlier?[frame] else {
+            return try store.forget([frame], of: id)
+        }
+        // If its move had begun already, that may still be finished, and then the new version is the one in place.
+        let new = try store.frames(of: id).first {
+            $0.frame == frame && $0.state == .placing && $0.digest != nil
+        }
+        try store.change(id, with: [earlier]) {
+            $0.findings.again?.earlier?[frame] = nil
+            if let new {
+                $0.findings.unfinished = ($0.findings.unfinished ?? [:]).merging([frame: new]) { $1 }
+            }
+        }
     }
 
     private nonisolated func report(_ frame: Int, _ done: Int, _ total: Int) {
@@ -662,5 +833,13 @@ private final class FolderChecks: Sendable {
                 asking.withLock { $0[question]?.removeValue(forKey: ticket) }?.resume(returning: nil)
             }
         }
+    }
+}
+
+extension SceneFacts {
+    /// Of every frame, if the scene says that for all of its files.
+    var size: PixelSize? {
+        guard isSizeOfEveryFile, let width, let height else { return nil }
+        return PixelSize(width: width, height: height)
     }
 }

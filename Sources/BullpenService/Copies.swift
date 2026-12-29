@@ -13,6 +13,7 @@ public actor Copies {
     }
     private let store: Store
     private let clock: @Sendable () -> Date
+    private let patience: Duration
     private let work = DriveWork.shared
     /// What stops all copies of a job, such as a drive that is away.
     private var troubles: [JobID: Trouble] = [:]
@@ -24,8 +25,11 @@ public actor Copies {
     private var busy: [JobID: Task<Bool, Never>] = [:]
     private static let mostAtOnce = 20
 
-    public init(store: Store, clock: @escaping @Sendable () -> Date = { Date() }) {
-        (self.store, self.clock) = (store, clock)
+    /// - Parameter patience: How long `copyDue` waits before it lets the copies go on by themselves.
+    public init(
+        store: Store, patience: Duration = .seconds(5), clock: @escaping @Sendable () -> Date = { Date() }
+    ) {
+        (self.store, self.patience, self.clock) = (store, patience, clock)
     }
 
     public func problem(of job: JobID) -> String? {
@@ -46,8 +50,8 @@ public actor Copies {
         let (answers, answer) = AsyncStream<Bool?>.makeStream()
         let tasks = Array(busy.values)
         for task in tasks { Task { answer.yield(await task.value) } }
-        let limit = Task {
-            try? await Task.sleep(for: .seconds(5))
+        let limit = Task { [patience] in
+            try? await Task.sleep(for: patience)
             answer.yield(nil)
         }
         defer { limit.cancel() }
@@ -89,7 +93,7 @@ public actor Copies {
                 }
                 troubles[id] = nil
                 frameTroubles[id]?[frame.frame] = nil
-                if frameTroubles[id]?.isEmpty ?? true, isSaid(id) {
+                if frameTroubles[id]?.isEmpty ?? true, isSaid(id), (try? store.copiesLeft(of: id)) == 0 {
                     said[id] = false
                     store.note(.changed, "Frames are copied again", for: id, at: clock())
                 }

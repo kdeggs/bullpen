@@ -1,5 +1,6 @@
 import BullpenCore
 import BullpenFrames
+import BullpenPrograms
 import BullpenProtocol
 import CoreGraphics
 import Foundation
@@ -25,7 +26,8 @@ final class LooksTests {
     private func job(startedAt: Date? = nil) throws -> JobID {
         let request = JobRecord.Request(
             name: "shot", command: ["x"], directory: "/", environment: [:], sender: Sender(name: "You"),
-            folder: frames.path, frames: FrameSet(1...30), workload: .gpu, waitsFor: [], allowPauses: true)
+            folder: frames.path, frames: FrameSet(1...30), frameCommand: ["x", "{frame}", "{into}"],
+            workload: .gpu, waitsFor: [], allowPauses: true)
         let now = time.withLock { $0 }
         let job = try store.add(request, at: now).id
         try store.change(job) { $0.startedAt = startedAt ?? now }
@@ -116,6 +118,72 @@ final class LooksTests {
         let seen = try store.framesWithLooks(of: job)
         #expect(seen.allSatisfy(\.isSeen) && seen.filter { $0.look == nil }.map(\.frame.frame) == [2])
         #expect(try await engine.frames(of: job, since: nil).framesLeft == 0)
+    }
+
+    @Test(
+        "After chosen frames came from a scene with another size, only what differs from the others has the wrong size"
+    )
+    func otherSize() async throws {
+        let (job, engine) = (try job(), try engine())
+        for frame in 1...5 { try finish(frame, of: job, gray: 0.4) }
+        try store.change(job) {
+            $0.findings.scene = SceneFacts(files: [])
+            ($0.findings.scene!.width, $0.findings.scene!.height, $0.findings.scene!.isSizeOfEveryFile) = (
+                128, 72, true
+            )
+        }
+        let looks = looks()
+        while await looks.lookAtDue() {}
+        func wrong() async throws -> [Int] {
+            (try await engine.frames(of: job, since: nil).frames ?? []).filter {
+                $0.flags?.contains { $0.kind == .wrongSize } == true
+            }.map(\.frame)
+        }
+        #expect(try await wrong() == [1, 2, 3, 4, 5])
+        // Somebody has changed the scene, and nobody asked to render everything again.
+        try await engine.set("rerender-flagged", to: "on")
+        try store.change(job) {
+            ($0.state, $0.endedAt, $0.findings.sendsBack) = (.finished, self.time.withLock { $0 }, true)
+        }
+        await engine.sendBackFlagged()
+        #expect(try store.job(job)?.framesAgain == nil && store.job(job)?.state == .finished)
+        for var frame in try store.frames(of: job) {
+            frame.isAgain = true
+            try store.record(frame)
+        }
+        #expect(try await wrong().isEmpty)
+    }
+
+    @Test("Flagged frames go back once, and only if the owner wants that")
+    func sendBack() async throws {
+        let (job, engine) = (try job(), try engine())
+        for frame in 1...5 { try finish(frame, of: job, gray: frame == 3 ? 0 : 0.4) }
+        try store.change(job) {
+            ($0.state, $0.endedAt) = (.finished, self.time.withLock { $0 })
+            $0.request.frames = FrameSet(1...5)
+        }
+        let looks = looks()
+        while await looks.lookAtDue() {}
+        await engine.sendBackFlagged()
+        #expect(try store.job(job)?.findings.again == nil, "it is off at first")
+        try await engine.set("rerender-flagged", to: "on")
+        await engine.sendBackFlagged()
+        #expect(try store.job(job)?.findings.again == nil, "it ended before somebody wanted that")
+        try store.change(job) { $0.findings.sendsBack = true }
+        try store.mark(FrameSet([3]), of: job)
+        await engine.sendBackFlagged()
+        #expect(try store.job(job)?.framesAgain == FrameSet([3]))
+        #expect(try store.marked(of: job).isEmpty)
+        let report = try await engine.report(try #require(store.job(job)), isDetailed: true) { _ in "" }
+        #expect(report.framesDone == 4 && report.details?.framesAgain == FrameSet([3]))
+        // It comes back the same. Whoever made it black may want that.
+        try finish(3, of: job, gray: 0)
+        try store.change(job) {
+            ($0.state, $0.findings.again, $0.endedAt) = (.finished, nil, self.time.withLock { $0 })
+        }
+        while await looks.lookAtDue() {}
+        await engine.sendBackFlagged()
+        #expect(try store.job(job)?.findings.again == nil)
     }
 
     @Test("Older jobs wait until somebody asks, and a folder that is away is tried again")

@@ -38,7 +38,10 @@ public final class Notifications: NSObject {
     static var categories: Set<UNNotificationCategory> {
         let actions = ControlAsk.Action.allCases.map { (ChangeRequest.Kind($0), Placement?.none) }
         let places: [Placement] = [.first, .background, .automatic, .byHand(.hold)]
-        let all = actions + places.map { (.move, $0) } + [(.move, nil), (.init(rawValue: "unknown"), nil)]
+        let all =
+            actions + places.map { (.move, $0) } + [
+                (.move, nil), (.rerender, nil), (.init(rawValue: "unknown"), nil),
+            ]
         return Set(
             all.map { kind, placement in
                 let request = ChangeRequest(

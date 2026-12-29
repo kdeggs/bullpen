@@ -99,7 +99,10 @@ do {
     Task(priority: .utility) {
         while true {
             let isMore = isOnTrial && versions.isOnTrial ? false : await looks.lookAtDue()
-            if !isMore { try? await Task.sleep(for: .seconds(3)) }
+            if !isMore {
+                await engine.sendBackFlagged()
+                try? await Task.sleep(for: .seconds(3))
+            }
         }
     }
     Task {

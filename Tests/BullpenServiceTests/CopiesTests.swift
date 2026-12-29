@@ -21,7 +21,9 @@ final class CopiesTests {
     }
     deinit { try? FileManager.default.removeItem(at: root) }
 
-    private func copies() -> Copies { Copies(store: store) { [time] in time.withLock { $0 } } }
+    private func copies() -> Copies {
+        Copies(store: store, patience: .seconds(60)) { [time] in time.withLock { $0 } }
+    }
     private func job(copyTo: String?, folder: URL? = nil) throws -> JobID {
         var request = JobRecord.Request(
             name: "shot", command: ["x"], directory: "/", environment: [:], sender: Sender(name: "You"),
@@ -153,6 +155,13 @@ final class CopiesTests {
         try Data("mine".utf8).write(to: target.appending(path: "1.png"))
         await copies().copyDue()
         try FileManager.default.removeItem(at: target.appending(path: "1.png"))
+        // Another one that doesn't work yet comes after a good one, so it isn't over.
+        try finish(5, of: job, "frame")
+        try Data("painted over".utf8).write(to: frames.appending(path: "5.png"))
+        await copies().copyDue()
+        #expect(there()["1.png"] == "frame")
+        #expect(try store.events(of: job).map(\.text).filter { $0 == "Frames are copied again" }.isEmpty)
+        try finish(5, of: job, "frame")
         let next = copies()
         await next.copyDue()
         #expect(try store.events(of: job).map(\.text).last == "Frames are copied again")

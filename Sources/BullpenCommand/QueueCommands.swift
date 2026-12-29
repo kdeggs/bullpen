@@ -76,9 +76,7 @@ struct StatusCommand: AsyncParsableCommand {
                 } ?? ""
             return start + (bar ?? "") + frames + left + (job.reason.map { "   " + style.warn($0) } ?? "")
         case .finished:
-            let took = job.startedAt.flatMap { start in
-                job.endedAt.map { Words.length($0.timeIntervalSince(start)) }
-            }
+            let took = job.took.map { Words.length($0) }
             return start + frames + style.good("Completed") + style.dim(took.map { " in \($0)" } ?? "")
         case .failed:
             return start + frames + style.bad("Failed") + style.dim(job.reason.map { ". \($0)" } ?? "")
