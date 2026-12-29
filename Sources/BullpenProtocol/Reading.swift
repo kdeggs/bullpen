@@ -1,0 +1,86 @@
+import BullpenCore
+import Foundation
+
+/// What the answers of the service say in words. The app and the command use the same ones.
+public enum Reading {
+    public static func state(_ job: JobReport) -> String {
+        switch job.state {
+        case .held: "on hold"
+        case .waiting: "waiting"
+        case .rendering: "rendering"
+        case .pausedForJob: "paused for another job"
+        case .paused: "paused"
+        case .needsApproval: "needs approval"
+        case .finished: "completed"
+        case .failed: "failed"
+        case .cancelled: "cancelled"
+        default: job.state.rawValue.replacing("_", with: " ")
+        }
+    }
+
+    public static func frames(_ job: JobReport) -> String? {
+        guard let done = job.framesDone, let total = job.framesTotal else { return nil }
+        return done == 0 && !job.hasEnded && job.state != .rendering
+            ? Words.count(total, "frame") : "\(done) of \(total)"
+    }
+
+    public static func basis(_ basis: TimeLeft.Basis) -> String {
+        switch basis {
+        case .recentFrames: "based on recent frames"
+        case .pastRender: "based on its last render"
+        case .submitter: "based on the time given with the job"
+        default: "estimated"
+        }
+    }
+
+    public static func timeLeft(_ left: TimeLeft) -> String {
+        Words.range(left.leastSeconds, left.mostSeconds)
+    }
+
+    /// Render engines the way their own program spells them, and not the way its scripts do.
+    public static func engine(_ name: String) -> String {
+        switch name {
+        case "CYCLES": "Cycles"
+        case "BLENDER_EEVEE", "BLENDER_EEVEE_NEXT": "EEVEE"
+        case "BLENDER_WORKBENCH": "Workbench"
+        default: name
+        }
+    }
+
+    public static func format(_ name: String) -> String {
+        switch name {
+        case "OPEN_EXR": "OpenEXR"
+        case "OPEN_EXR_MULTILAYER": "OpenEXR, multilayer"
+        default: name
+        }
+    }
+
+    public static func time(_ date: Date) -> String { date.formatted(date: .omitted, time: .shortened) }
+
+    /// Such as "today at 2:05 PM".
+    public static func day(_ date: Date, now: Date = Date()) -> String {
+        let calendar = Calendar.current
+        let time = time(date)
+        if calendar.isDate(date, inSameDayAs: now) { return "today at \(time)" }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
+            calendar.isDate(date, inSameDayAs: yesterday)
+        {
+            return "yesterday at \(time)"
+        }
+        if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now),
+            calendar.isDate(date, inSameDayAs: tomorrow)
+        {
+            return "tomorrow at \(time)"
+        }
+        return "\(date.formatted(.dateTime.month(.abbreviated).day())) at \(time)"
+    }
+
+    /// Both ends of when something should be done. Days are named only if it isn't today. One, if they read the same.
+    public static func finish(_ earliest: Date?, _ latest: Date?, now: Date = Date()) -> (String, String)? {
+        guard let earliest, let latest else { return nil }
+        func moment(_ date: Date) -> String {
+            Calendar.current.isDate(date, inSameDayAs: now) ? time(date) : day(date, now: now)
+        }
+        return (moment(earliest), moment(latest))
+    }
+}

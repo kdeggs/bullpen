@@ -1,0 +1,307 @@
+import BullpenCore
+import BullpenProtocol
+import SwiftUI
+
+/// The queue on the left, the job somebody looks at in the middle, and its numbers on the right.
+struct LiveScreen: View {
+    let queue: Queue
+    let headings: Headings
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        HStack(spacing: 0) {
+            QueueList(queue: queue, headings: headings).frame(width: 290)
+            palette.line.frame(width: 1)
+            if let job = queue.shown {
+                JobScreen(job: job, queue: queue).frame(maxWidth: .infinity, maxHeight: .infinity)
+                palette.line.frame(width: 1)
+                JobNumbers(job: job).frame(width: 270)
+            } else if queue.current != nil {
+                // The answer about it is on its way.
+                palette.stage
+            } else {
+                NoRenders().frame(maxWidth: .infinity, maxHeight: .infinity)
+                if let mac = queue.mac {
+                    palette.line.frame(width: 1)
+                    MacColumn(mac: mac).frame(width: 270)
+                }
+            }
+        }
+    }
+}
+
+private struct JobScreen: View {
+    let job: JobReport
+    let queue: Queue
+    @AppStorage("overlay") private var overlay = Overlay.basic
+    @AppStorage("grid") private var hasGrid = false
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                head
+                if let problem = queue.problem { Notice(text: problem) { queue.problem = nil } }
+                ForEach(notes, id: \.self) { Notice(text: $0) }
+                FrameView(job: job, overlay: overlay, hasGrid: hasGrid)
+                if job.latestFrame?.file != nil { overlays }
+                if job.framesTotal != nil { TimingView(job: job, timing: timing) }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 12)
+        }
+        .background(palette.stage)
+    }
+
+    private var timing: Timing {
+        Timing(
+            frames: job.details?.frames, times: queue.frameTimes, rendering: job.details?.current?.frame,
+            done: job.framesDone)
+    }
+
+    /// What somebody should know about this job, apart from its state.
+    private var notes: [String] {
+        var notes = [job.timeLeft?.slowdown].compactMap(\.self) + (job.details?.warnings ?? [])
+        if let older = job.details?.scene?.olderFrames {
+            notes.append("The scene has changed since these frames were rendered: \(older)")
+        }
+        if let reset = job.details?.framesDuringReset {
+            notes.append("The GPU was reset while these frames were rendering: \(reset)")
+        }
+        if let note = job.note { notes.append("Note: \(note)") }
+        return notes
+    }
+
+    private var head: some View {
+        HStack(alignment: .center, spacing: 14) {
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 9) {
+                    AppIcon(path: AppIcon.path(of: job.program), size: 22)
+                    Text(job.name).font(.title).lineLimit(1).accessibilityAddTraits(.isHeader)
+                }
+                HStack(spacing: 6) {
+                    Text("\(state), submitted by")
+                    AppIcon(path: AppIcon.path(of: job.submittedBy), size: 14)
+                    Text(job.submittedBy)
+                }
+                .foregroundStyle(palette.quietOnStage)
+                .lineLimit(1)
+                .accessibilityElement(children: .combine)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 10) { buttons }.layoutPriority(1)
+        }
+    }
+
+    private var state: String {
+        guard job.hasEnded else { return Wording.activity(job) }
+        let words = Reading.state(job)
+        let ended = words.prefix(1).uppercased() + words.dropFirst()
+        if job.state == .failed, let reason = job.reason { return "\(ended). \(reason)" }
+        return job.endedAt.map { "\(ended) \(Reading.day($0))" } ?? ended
+    }
+
+    @ViewBuilder private var buttons: some View {
+        switch job.state {
+        case .needsApproval: button("Approve test frames", .approve, isMain: true)
+        case .paused, .held, .failed, .cancelled: button("Resume", .resume)
+        case .finished: EmptyView()
+        case .rendering where job.reason == nil:
+            if job.framesTotal != nil {
+                button("Pause", .pause)
+                button("Stop after this frame", .stopAfterFrame)
+            }
+        case .rendering: button("Keep rendering", .resume)
+        default: button("Pause", .pause)
+        }
+    }
+
+    private func button(_ title: String, _ action: ControlAsk.Action, isMain: Bool = false) -> some View {
+        Button(title) { Task { await queue.control(job.job, action) } }.buttonStyle(PlainButton(isOn: isMain))
+    }
+
+    private var overlays: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 4) {
+                Text("Frame overlay").foregroundStyle(palette.quietOnStage).padding(.trailing, 4)
+                ForEach(Overlay.allCases, id: \.self) { one in
+                    Button(one.title) { overlay = one }
+                        .buttonStyle(PlainButton(isOn: overlay == one))
+                        .accessibilityAddTraits(overlay == one ? .isSelected : [])
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Frame overlay")
+            Button("Composition grid") { hasGrid.toggle() }
+                .buttonStyle(PlainButton(isOn: hasGrid))
+                .accessibilityAddTraits(hasGrid ? .isSelected : [])
+            Spacer()
+        }
+    }
+}
+
+/// One sentence somebody should read.
+struct Notice: View {
+    let text: String
+    var close: (() -> Void)?
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Light(kind: .look)
+            Text(text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+            if let close { Button("Dismiss", action: close).buttonStyle(PlainButton()) }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(palette.box, in: .rect(cornerRadius: 6))
+        .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(palette.line) }
+    }
+}
+
+/// The right column: time left, frame times, and how the job renders.
+struct JobNumbers: View {
+    let job: JobReport
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                if let left = job.timeLeft { timeLeft(left) }
+                frames
+                if let scene = job.details?.scene, scene.engine != nil || scene.program != nil {
+                    settings(scene)
+                }
+                output
+            }
+            .padding(.horizontal, 16).padding(.vertical, 14)
+        }
+        .background(palette.panel)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Numbers of this job")
+    }
+
+    private func timeLeft(_ left: TimeLeft) -> some View {
+        let middle = (left.leastSeconds + left.mostSeconds) / 2
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .bottom, spacing: 8) {
+                ForEach(Array(Self.flaps(middle).enumerated()), id: \.offset) { _, flap in
+                    Flap(text: flap.number, size: 50, height: 64, width: flap.number.count > 1 ? 78 : 52)
+                    Text(flap.unit).foregroundStyle(palette.quiet).padding(.bottom, 4)
+                }
+                Text("left").foregroundStyle(palette.quiet).padding(.bottom, 4)
+            }
+            Text("Estimated \(Reading.timeLeft(left)), \(Reading.basis(left.basedOn))")
+                .foregroundStyle(palette.quiet)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.bottom, 12)
+        .spoken("Time left, estimated \(Reading.timeLeft(left)), \(Reading.basis(left.basedOn))")
+    }
+
+    /// The middle of the range, in the units `Words.length` uses.
+    static func flaps(_ seconds: Double) -> [(number: String, unit: String)] {
+        let parts = Words.length(seconds).split(separator: " ").map(String.init)
+        guard parts.first != "under" else { return [("1", "s")] }
+        return stride(from: 0, to: parts.count - 1, by: 2).map { (parts[$0], parts[$0 + 1]) }
+    }
+
+    @ViewBuilder private var frames: some View {
+        let timing = job.details?.timing
+        Row("Frames rendered", job.framesTotal.map { "\(job.framesDone ?? 0) of \($0)" }, isStrong: true)
+        Row("Estimated finish", job.timeLeft.flatMap { Wording.finish($0) }, isStrong: true)
+        Row("Average", timing.map { "\(Words.clock($0.averageSeconds)) per frame" })
+        Row("Last 10 frames", timing?.recentSeconds.map { "\(Words.clock($0)) per frame" })
+        if let timing, timing.fastest != timing.slowest {
+            Row("Fastest", "\(Words.clock(timing.fastest.seconds)), frame \(timing.fastest.frame)")
+            Row(
+                "Slowest", "\(Words.clock(timing.slowest.seconds)), frame \(timing.slowest.frame)",
+                isPointedOut: timing.slowest.seconds > 1.5 * timing.averageSeconds)
+        }
+        Row("Memory", job.memoryNeeded.map { Words.memory($0) })
+    }
+
+    @ViewBuilder private func settings(_ scene: JobReport.Details.Scene) -> some View {
+        heading("Render settings")
+        Row(
+            "Engine",
+            [scene.engine.map(Reading.engine), scene.program].compactMap(\.self).joined(separator: ", "))
+        Row("Device", scene.device)
+        Row(
+            "Samples",
+            scene.samples.map { samples in
+                "\(samples)"
+                    + (scene.noiseThreshold.map { ", noise threshold \(Wording.threshold($0))" } ?? "")
+            })
+        Row("Denoiser", scene.denoiser)
+        Row("Motion blur", scene.shutter.map(Wording.shutter))
+        Row("Color", scene.color)
+    }
+
+    @ViewBuilder private var output: some View {
+        let scene = job.details?.scene
+        if job.folder != nil || scene?.format != nil {
+            heading("Output")
+            Row(
+                "Format",
+                scene?.format.map { format in
+                    [
+                        Reading.format(format), scene?.bitDepth.map { "\($0)-bit" },
+                        Wording.size(scene?.width, scene?.height),
+                    ].compactMap(\.self).joined(separator: ", ")
+                })
+            Row("Folder", job.folder.map(Wording.path))
+        }
+    }
+
+    private func heading(_ text: String) -> some View {
+        Text(text).font(.strong).padding(.top, 16).padding(.bottom, 6).accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// What to do when the queue is empty.
+struct NoRenders: View {
+    static let command = "bullpen add -- blender -b scene.blend -a"
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("No renders yet").font(.text(24, .semibold)).accessibilityAddTraits(.isHeader)
+            Text("Add one in Terminal, or let an AI agent do it. It appears here right away.")
+                .foregroundStyle(palette.quiet)
+            Seam(part: nil)
+            CommandBox(command: Self.command)
+            Spacer()
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background { Stripes() }
+    }
+}
+
+/// A command to run in Terminal.
+struct CommandBox: View {
+    let command: String
+    @State private var isCopied = false
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        HStack {
+            Text(command).font(.system(size: 13, design: .monospaced)).textSelection(.enabled)
+            Spacer()
+            Button(isCopied ? "Copied" : "Copy") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(command, forType: .string)
+                isCopied = true
+            }
+            .buttonStyle(PlainButton())
+        }
+        .padding(12)
+        .background(palette.box, in: .rect(cornerRadius: 6))
+        .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(palette.line) }
+        .frame(maxWidth: 560)
+        .task(id: isCopied) {
+            guard isCopied, (try? await Task.sleep(for: .seconds(2))) != nil else { return }
+            isCopied = false
+        }
+    }
+}

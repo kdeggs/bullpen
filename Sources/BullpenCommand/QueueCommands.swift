@@ -52,7 +52,7 @@ struct StatusCommand: AsyncParsableCommand {
 
     static func row(_ job: JobReport, _ style: Style, now: Date = Date()) -> String {
         let start = "  \(style.dim("\(job.job)".padded(5)))\(style.bold(job.name.padded(18))) "
-        let frames = (Describe.frames(job) ?? "").padded(13)
+        let frames = (Reading.frames(job) ?? "").padded(13)
         switch job.state {
         case .rendering:
             let bar = job.framesTotal.map {
@@ -60,7 +60,7 @@ struct StatusCommand: AsyncParsableCommand {
             }
             let left =
                 job.timeLeft.map { left in
-                    style.bold(Describe.timeLeft(left)) + style.dim(" left")
+                    style.bold(Reading.timeLeft(left)) + style.dim(" left")
                         + style.dim(
                             Describe.finish(left.earliestFinish, left.latestFinish, now: now).map {
                                 ", \($0)"
@@ -76,10 +76,10 @@ struct StatusCommand: AsyncParsableCommand {
             return start + frames + style.bad("Failed") + style.dim(job.reason.map { ". \($0)" } ?? "")
         case .cancelled: return start + frames + style.dim("Cancelled")
         default:
-            let words = job.reason ?? Describe.state(job)
+            let words = job.reason ?? Reading.state(job)
             let left =
                 job.timeLeft.map { left in
-                    style.dim(", estimated \(Describe.timeLeft(left))")
+                    style.dim(", estimated \(Reading.timeLeft(left))")
                         + style.dim(
                             Describe.finish(left.earliestFinish, left.latestFinish, now: now).map {
                                 ", \($0)"
@@ -113,13 +113,13 @@ struct ShowCommand: AsyncParsableCommand {
         func field(_ name: String, _ text: String?) {
             if let text { lines.append("  \(style.dim(name.padded(14)))\(text)") }
         }
-        field("Submitted by", "\(job.submittedBy), \(Clock.day(job.addedAt, now: now))")
+        field("Submitted by", "\(job.submittedBy), \(Reading.day(job.addedAt, now: now))")
         field("Note", job.note)
         field("Command", quoted(job.command))
         field("Output", job.folder?.tilde)
         field("Program log", job.log?.tilde)
         lines.append("")
-        if let frames = Describe.frames(job) {
+        if let frames = Reading.frames(job) {
             var text = "\(frames)\(job.framesDone ?? 0 > 0 ? " rendered" : "")"
             if let failed = details?.framesFailed { text += ", " + style.bad("failed: \(failed)") }
             field("Frames", text)
@@ -139,14 +139,15 @@ struct ShowCommand: AsyncParsableCommand {
         if let scene = details?.scene {
             let size = scene.width.flatMap { width in scene.height.map { "\(width) × \($0)" } }
             let about = [
-                scene.program, scene.engine, size, scene.samples.map { "\($0) samples" }, scene.format,
+                scene.program, scene.engine.map(Reading.engine), size, scene.samples.map { "\($0) samples" },
+                scene.format.map(Reading.format),
             ]
             let words = about.compactMap { $0 }.joined(separator: ", ")
             field("Scene", words.isEmpty ? nil : words)
             if let changed = scene.changedAt {
                 field(
                     "Scene file",
-                    style.warn("Changed \(Clock.day(changed, now: now))")
+                    style.warn("Changed \(Reading.day(changed, now: now))")
                         + ". The render uses the version it loaded")
             }
             if let older = scene.olderFrames {
@@ -162,7 +163,7 @@ struct ShowCommand: AsyncParsableCommand {
         field("Memory", details?.memoryBytes.map { "up to \(Words.memory($0))" })
         field(
             "Time left",
-            job.timeLeft.map { "Estimated \(Describe.timeLeft($0)), \(Describe.basis($0.basedOn))" })
+            job.timeLeft.map { "Estimated \(Reading.timeLeft($0)), \(Reading.basis($0.basedOn))" })
         field(
             "Finish",
             Describe.finish(job.timeLeft?.earliestFinish, job.timeLeft?.latestFinish).map {
@@ -318,7 +319,7 @@ struct WaitCommand: AsyncParsableCommand {
         -> String
     {
         var lines = [
-            "\(style.warn("Timed out after \(Words.length(limit)).")) \(style.dim("Job \(job.job) is \(Describe.state(job))."))"
+            "\(style.warn("Timed out after \(Words.length(limit)).")) \(style.dim("Job \(job.job) is \(Reading.state(job))."))"
         ]
         func field(_ name: String, _ text: String?) {
             if let text { lines.append("  \(style.dim(name.padded(14)))\(text)") }
@@ -327,7 +328,7 @@ struct WaitCommand: AsyncParsableCommand {
         field("Progress", job.framesTotal.map { "\(job.framesDone ?? 0) of \(Words.count($0, "frame"))" })
         field(
             "Time left",
-            job.timeLeft.map { "Estimated \(Describe.timeLeft($0)), \(Describe.basis($0.basedOn))" })
+            job.timeLeft.map { "Estimated \(Reading.timeLeft($0)), \(Reading.basis($0.basedOn))" })
         field("Keep waiting", "bullpen wait \(job.job) --timeout \(timeout)")
         return lines.joined(separator: "\n")
     }

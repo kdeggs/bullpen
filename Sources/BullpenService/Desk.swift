@@ -165,7 +165,11 @@ public actor Desk {
             }
         case StatusAsk.name: return try await reply(StatusAsk.self) { _ in try await status() }
         case ShowAsk.name:
-            return try await reply(ShowAsk.self) { try await report($0.job, isDetailed: true) }
+            return try await reply(ShowAsk.self) { ask in
+                try await engine.report(
+                    try find(ask.job), isDetailed: true, everyFrame: ask.everyFrame == true,
+                    plan: try await engine.finishPlan(), log: workshop.log)
+            }
         case LogAsk.name: return try await reply(LogAsk.self) { try log($0) }
         case AddAsk.name: return try await reply(AddAsk.self) { try await add($0) }
         case ControlAsk.name: return try await reply(ControlAsk.self) { try await control($0) }
@@ -185,7 +189,8 @@ public actor Desk {
                 return try await report(ask.job)
             }
         case SettingsAsk.name: return try await reply(SettingsAsk.self) { try await settings($0) }
-        case MacAsk.name: return try await reply(MacAsk.self) { _ in try await mac() }
+        case MacAsk.name: return try await reply(MacAsk.self) { try await mac($0) }
+        case IssuesAsk.name: return try await reply(IssuesAsk.self) { _ in try issues() }
         case TurnAsk.name: return try await reply(TurnAsk.self) { try await turn($0) }
         case TurnInsideAsk.name: return try await reply(TurnInsideAsk.self) { try await turn(inside: $0) }
         case TurnWaitAsk.name:
@@ -522,6 +527,8 @@ public actor Desk {
         if let name = ask.name {
             keys = [try Settings.key(name)]
             if let value = ask.value { try await engine.set(name, to: value) }
+        } else if await !engine.hasBattery() {
+            keys.removeAll { $0.name == "battery" }
         }
         let settings = await engine.settings
         return .init(
@@ -530,10 +537,38 @@ public actor Desk {
             })
     }
 
-    private func mac() async throws -> MacReport {
+    /// Resets that hit no job stand in no log, so they are added here.
+    private func issues() throws -> IssuesAsk.Answer {
+        let days = 7
+        let since = Date().addingTimeInterval(-Double(days) * 86400)
+        var names: [JobID: String] = [:]
+        let known = try store.issues(since: since, limit: Self.mostIssues)
+        for job in Set(known.map(\.job)) { names[job] = try store.job(job)?.request.name }
+        let inLogs = known.map { event, job in
+            IssuesAsk.Issue(
+                at: event.at, kind: event.kind.rawValue, text: event.text, job: job, name: names[job])
+        }
+        let resets = try store.gpuResets().filter { reset in
+            reset >= since
+                && !known.contains { event, _ in
+                    event.kind == .gpuReset && abs(event.at.timeIntervalSince(reset)) < 60
+                }
+        }
+        let others = resets.map {
+            IssuesAsk.Issue(
+                at: $0, kind: JobEvent.Kind.gpuReset.rawValue, text: "The GPU was reset")
+        }
+        return .init(
+            issues: Array((inLogs + others).sorted { $0.at > $1.at }.prefix(Self.mostIssues)), days: days)
+    }
+    private static let mostIssues = 50
+
+    private func mac(_ ask: MacAsk) async throws -> MacReport {
         guard var report = await station.report() else {
             throw Problem(.internalError, "macOS didn't answer")
         }
+        if ask.programs == true { report.programs = await station.programs(owned: await engine.programs()) }
+        if ask.history == true { report.history = await station.recent() }
         // Without a queue, nobody has looked for a while.
         await engine.decide()
         let (rendering, hold) = await engine.usingTheGPU()

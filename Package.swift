@@ -7,6 +7,7 @@ let package = Package(
     products: [
         .library(name: "BullpenCore", targets: ["BullpenCore"]),
         .library(name: "BullpenProtocol", targets: ["BullpenProtocol"]),
+        .library(name: "BullpenScreens", targets: ["BullpenScreens"]),
         .executable(name: "bullpen", targets: ["bullpen"]),
         .executable(name: "bullpend", targets: ["bullpend"]),
     ],
@@ -29,6 +30,9 @@ let package = Package(
             resources: [.embedInCode("Resources/driver.py")]),
         .target(name: "BullpenSetup", dependencies: ["BullpenProtocol"]),
         .target(
+            name: "BullpenScreens", dependencies: ["BullpenCore", "BullpenProtocol"],
+            resources: [.copy("Fonts")]),
+        .target(
             name: "BullpenCommand",
             dependencies: [
                 "BullpenCore", "BullpenFrames", "BullpenMac", "BullpenProtocol", "BullpenSetup",
@@ -47,6 +51,7 @@ let package = Package(
         .testTarget(name: "BullpenFramesTests", dependencies: ["BullpenFrames"]),
         .testTarget(
             name: "BullpenCommandTests", dependencies: ["BullpenCommand", "BullpenMac", "BullpenService"]),
+        .testTarget(name: "BullpenScreensTests", dependencies: ["BullpenScreens"]),
         .testTarget(name: "BullpenSetupTests", dependencies: ["BullpenSetup", "BullpenMac"]),
         .testTarget(name: "BullpenServiceTests", dependencies: ["BullpenService"]),
     ],

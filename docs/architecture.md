@@ -28,6 +28,7 @@ flowchart LR
 | `BullpenPrograms` | Blender, ffmpeg and any command | In progress |
 | `BullpenMac` | Mac readings | In progress |
 | `BullpenFrames` | Reading and checking frames | In progress |
+| `BullpenScreens` | The screens of the Mac app. They ask the service like any other client. `App/` holds only the Xcode project around them | In progress |
 | `BullpenSetup` | Installing the service with launchd, and going back to the version before | In progress |
 | `bullpend` | The service itself: a socket in front of `BullpenService` | In progress |
 | `BullpenCommand` | The `bullpen` command. It uses only the socket | In progress |

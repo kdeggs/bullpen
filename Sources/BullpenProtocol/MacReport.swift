@@ -24,8 +24,43 @@ public struct MacReport: Codable, Hashable, Sendable {
         }
     }
 
+    /// A program of this account, with everything it consists of.
+    public struct Program: Codable, Hashable, Sendable {
+        public var name: String
+        /// The app it belongs to, for its icon.
+        public var app: String?
+        public var job: JobID?
+        public var processes: Int
+        /// Of one core, so a program that keeps two busy is at 200. Missing until there are two readings.
+        public var cpuPercent: Double?
+        public var memoryBytes: Int64
+        public init(
+            name: String, app: String? = nil, job: JobID? = nil, processes: Int, cpuPercent: Double?,
+            memoryBytes: Int64
+        ) {
+            self.name = name
+            self.app = app
+            self.job = job
+            self.processes = processes
+            self.cpuPercent = cpuPercent
+            self.memoryBytes = memoryBytes
+        }
+    }
+    /// The Mac at one moment.
+    public struct Sample: Codable, Hashable, Sendable {
+        public var at: Date
+        public var gpuPercent: Double?
+        public var cpuPercent: Double?
+        public var memoryUsedBytes: Int64?
+        public var gpuWatts: Double?
+        public var systemWatts: Double?
+        public init(at: Date) { self.at = at }
+    }
+
     public var model: String?
     public var chip: String?
+    public var cpuCores: Int?
+    public var gpuCores: Int?
     public var system: String
     public var gpuPercent: Double?
     public var cpuPercent: Double?
@@ -50,6 +85,11 @@ public struct MacReport: Codable, Hashable, Sendable {
     /// Whether resets go unnoticed, because this account can't read the reports macOS writes about them.
     public var areGPUResetsHidden: Bool?
     public var rendering: [Render]
+    /// Only if asked for. The ones that use the most come first.
+    public var programs: [Program]?
+    /// Only if asked for, oldest first. Bullpen reads the Mac while something renders or a client asks, so there can be
+    /// gaps.
+    public var history: [Sample]?
     /// Why nothing can start right now, if that is so.
     public var hold: String?
 

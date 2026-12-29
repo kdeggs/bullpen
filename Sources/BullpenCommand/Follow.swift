@@ -112,7 +112,7 @@ struct Follow {
         let details = job.details
         var about: [String] = []
         if let scene = details?.scene {
-            about = [scene.program, scene.engine].compactMap { $0 }
+            about = [scene.program, scene.engine.map(Reading.engine)].compactMap { $0 }
             if let width = scene.width, let height = scene.height { about.append("\(width) × \(height)") }
             if let samples = scene.samples { about.append("\(samples) samples") }
         }
@@ -146,7 +146,7 @@ struct Follow {
         }
         if let left = job.timeLeft {
             lines.append(
-                "\(style.bold("Estimated \(Describe.timeLeft(left)) left"))\(style.dim(", \(Describe.basis(left.basedOn))"))"
+                "\(style.bold("Estimated \(Reading.timeLeft(left)) left"))\(style.dim(", \(Reading.basis(left.basedOn))"))"
             )
         }
         if let left = job.timeLeft {

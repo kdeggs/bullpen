@@ -40,7 +40,12 @@ public struct ShowAsk: Ask {
     public static let name = "show"
     public typealias Answer = JobReport
     public var job: JobID
-    public init(job: JobID) { self.job = job }
+    /// With this, `frame_times` has every finished frame and not only the last 200.
+    public var everyFrame: Bool?
+    public init(job: JobID, everyFrame: Bool? = nil) {
+        self.job = job
+        self.everyFrame = everyFrame
+    }
 }
 
 /// Who submits a job. The same agent in the same project counts as the same one.
@@ -231,7 +236,47 @@ public struct SettingsAsk: Ask {
 public struct MacAsk: Ask {
     public static let name = "mac"
     public typealias Answer = MacReport
+    /// Adds the programs that use the most CPU and memory.
+    public var programs: Bool?
+    /// Adds the readings of the last few minutes.
+    public var history: Bool?
+    public init(programs: Bool? = nil, history: Bool? = nil) {
+        self.programs = programs
+        self.history = history
+    }
+}
+
+/// What went wrong lately, over all jobs: crashes, GPU resets, full or missing drives.
+public struct IssuesAsk: Ask {
+    public static let name = "issues"
     public init() {}
+
+    public struct Issue: Codable, Hashable, Sendable {
+        public var at: Date
+        /// The same words as in the log of a job. New ones may appear within version 1.
+        public var kind: String
+        public var text: String
+        /// Missing for something that hit no job.
+        public var job: JobID?
+        public var name: String?
+        public init(at: Date, kind: String, text: String, job: JobID? = nil, name: String? = nil) {
+            self.at = at
+            self.kind = kind
+            self.text = text
+            self.job = job
+            self.name = name
+        }
+    }
+    public struct Answer: Codable, Hashable, Sendable {
+        /// Newest first.
+        public var issues: [Issue]
+        /// How many days they go back.
+        public var days: Int
+        public init(issues: [Issue], days: Int) {
+            self.issues = issues
+            self.days = days
+        }
+    }
 }
 
 /// Which service this is.

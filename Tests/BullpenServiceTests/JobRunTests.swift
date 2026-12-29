@@ -531,19 +531,26 @@ struct JobRunTests {
     func fullDrive() async throws {
         let image = home.appending(path: "drive.dmg").path
         let drive = home.appending(path: "drive")
-        func shell(_ line: String) throws {
-            let shell = Process()
-            shell.executableURL = URL(filePath: "/bin/sh")
-            shell.arguments = ["-c", line]
-            try shell.run()
-            shell.waitUntilExit()
-            try #require(shell.terminationStatus == 0)
+        func shell(_ line: String) throws -> Bool {
+            // A drive can be busy for a moment, because macOS looks at every new one.
+            for _ in 0..<20 {
+                let shell = Process()
+                shell.executableURL = URL(filePath: "/bin/sh")
+                shell.arguments = ["-c", line]
+                try shell.run()
+                shell.waitUntilExit()
+                if shell.terminationStatus == 0 { return true }
+                guard shell.terminationStatus == EBUSY else { return false }
+                usleep(500_000)
+            }
+            return false
         }
         try FileManager.default.createDirectory(at: drive, withIntermediateDirectories: true)
-        try shell("hdiutil create -quiet -size 12m -fs APFS -volname Test '\(image)'")
-        try shell("hdiutil attach -quiet -nobrowse -mountpoint '\(drive.path)' '\(image)'")
+        try #require(try shell("hdiutil create -quiet -size 12m -fs APFS -volname Test '\(image)'"))
+        try #require(
+            try shell("hdiutil attach -quiet -nobrowse -mountpoint '\(drive.path)' '\(image)'"))
         defer {
-            try? shell("hdiutil detach -quiet -force '\(drive.path)'")
+            _ = try? shell("hdiutil detach -quiet -force '\(drive.path)'")
             remove()
         }
         let job = try add { $0.folder = drive.appending(path: "out").path }

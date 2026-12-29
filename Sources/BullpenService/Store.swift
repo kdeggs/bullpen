@@ -93,6 +93,8 @@ public final class Store: @unchecked Sendable {
                 try database.run("CREATE TABLE setting (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
             }
             if current < 2 { try database.run("CREATE TABLE gpuReset (at REAL PRIMARY KEY)") }
+            // Only makes a question faster, so older versions don't have to know.
+            try database.run("CREATE INDEX IF NOT EXISTS eventKind ON event (kind, number)")
             try database.run("PRAGMA user_version = \(version)")
         }
     }
@@ -246,6 +248,64 @@ public final class Store: @unchecked Sendable {
         }
     }
 
+    /// What a list of jobs says about the frames of each one.
+    struct FrameSummary {
+        var done: Int
+        var averageSeconds: Double?
+        /// The one that finished last.
+        var latest: FrameRecord?
+    }
+
+    /// Worked out by the database, because a long job has 100,000 frames and clients ask every second.
+    func frameSummary(of job: JobID) throws -> FrameSummary {
+        try locked { database in
+            let numbers = try database.run(
+                "SELECT count(*) AS done, avg(seconds) AS average FROM frame WHERE job = ? AND state = 'done'",
+                [Self.value(job)])[0]
+            let latest = try database.run(
+                """
+                SELECT * FROM frame WHERE job = ? AND state = 'done' ORDER BY at DESC, frame DESC LIMIT 1
+                """, [Self.value(job)]
+            ).first.map(Self.frame)
+            return FrameSummary(
+                done: try numbers.integer("done"),
+                averageSeconds: numbers.isNull("average") ? nil : try numbers.real("average"), latest: latest)
+        }
+    }
+
+    enum FrameKind {
+        case failed
+        /// Finished, and only the render program says that they are whole.
+        case unchecked
+        case rerendered
+        case fromOtherScene(than: String)
+        /// Rendering while the GPU was reset.
+        case duringReset
+    }
+
+    func frames(of job: JobID, _ kind: FrameKind) throws -> FrameSet? {
+        let (which, values): (String, [Database.Value]) =
+            switch kind {
+            case .failed: ("state = 'failed'", [])
+            case .unchecked: ("state = 'done' AND isChecked = 0", [])
+            case .rerendered: ("state = 'done' AND attempts > 1", [])
+            case .fromOtherScene(let version):
+                ("state = 'done' AND scene IS NOT NULL AND scene != ?", [.text(version)])
+            case .duringReset:
+                (
+                    """
+                    state = 'done' AND seconds IS NOT NULL AND EXISTS (
+                        SELECT 1 FROM gpuReset WHERE gpuReset.at BETWEEN frame.at - frame.seconds AND frame.at)
+                    """, []
+                )
+            }
+        let found = try locked { database in
+            try database.run("SELECT frame FROM frame WHERE job = ? AND \(which)", [Self.value(job)] + values)
+                .map { try $0.integer("frame") }
+        }
+        return found.isEmpty ? nil : FrameSet(found)
+    }
+
     // MARK: Events
 
     /// Adds a line to the log of a job. The log is for people, so a line that can't be written stops nothing.
@@ -271,6 +331,26 @@ public final class Store: @unchecked Sendable {
                 JobEvent(
                     number: try row.integer("number"), at: Self.date(try row.real("at")),
                     kind: try Self.state(try row.text("kind")), text: try row.text("text"))
+            }
+        }
+    }
+
+    /// What went wrong over all jobs, newest first.
+    public func issues(since: Date, limit: Int) throws -> [(event: JobEvent, job: JobID)] {
+        let kinds = [JobEvent.Kind.retry, .setAside, .failed, .gpuReset, .blocked].map { "'\($0.rawValue)'" }
+        return try locked { database in
+            try database.run(
+                """
+                SELECT * FROM event WHERE at >= ? AND kind IN (\(kinds.joined(separator: ", ")))
+                ORDER BY number DESC LIMIT ?
+                """, [Self.value(since), .integer(Int64(limit))]
+            ).map { row in
+                (
+                    JobEvent(
+                        number: try row.integer("number"), at: Self.date(try row.real("at")),
+                        kind: try Self.state(try row.text("kind")), text: try row.text("text")),
+                    JobID(try row.integer("job"))
+                )
             }
         }
     }

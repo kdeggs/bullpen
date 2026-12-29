@@ -86,6 +86,13 @@ do {
             try? await Task.sleep(for: .seconds(3))
         }
     }
+    Task {
+        // Often enough for a chart. Each look takes half a second of a small program.
+        while true {
+            if await engine.isRendering { await station.look() }
+            try? await Task.sleep(for: .seconds(10))
+        }
+    }
     for await connection in listener.connections {
         let caller = connection.peer.flatMap { ProcessTable.identity(of: $0.process) }
         let desk = Desk(engine: engine, store: store, workshop: workshop, station: station, caller: caller)

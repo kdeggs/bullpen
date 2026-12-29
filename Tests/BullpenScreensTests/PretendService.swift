@@ -1,0 +1,212 @@
+import BullpenCore
+import BullpenProtocol
+import CoreGraphics
+import Foundation
+import ImageIO
+import Synchronization
+import UniformTypeIdentifiers
+
+@testable import BullpenScreens
+
+/// Answers like the service, from a queue that a test makes up.
+final class PretendService: Answering {
+    struct State {
+        var status = StatusAsk.Answer(rendering: [], line: [], ended: [])
+        /// Known, but in none of the lists.
+        var older: [JobReport] = []
+        var details: [JobID: JobReport.Details] = [:]
+        var mac = MacReport(system: "macOS 27.1", memoryTotalBytes: 64 << 30, memoryAvailableBytes: 30 << 30)
+        var issues = IssuesAsk.Answer(issues: [], days: 7)
+        var unreachable: Client.Unreachable?
+        /// What the next change is answered with, instead of being done.
+        var refusal: Problem?
+        var asked: [String] = []
+        var changes: [String] = []
+    }
+    let state: Mutex<State>
+    init(_ state: State = State()) { self.state = Mutex(state) }
+
+    func ask<A: Ask>(_ ask: A) async throws -> A.Answer {
+        try state.withLock { state in
+            state.asked.append(A.name)
+            if let why = state.unreachable { throw why }
+            func job(_ id: JobID) throws -> JobReport {
+                let all = state.status.rendering + state.status.line + state.status.ended + state.older
+                guard var job = all.first(where: { $0.job == id }) else {
+                    throw Problem(.noSuchJob, "There is no job \(id)")
+                }
+                job.details = state.details[id]
+                return job
+            }
+            let answer: any Codable & Sendable
+            switch ask {
+            case is StatusAsk: answer = state.status
+            case let ask as ShowAsk:
+                var report = try job(ask.job)
+                if ask.everyFrame != true { report.details?.frameTimes = nil }
+                if ask.everyFrame == true { state.asked.append("every frame") }
+                answer = report
+            case let ask as MacAsk:
+                var mac = state.mac
+                if ask.programs != true { mac.programs = nil }
+                if ask.history != true { mac.history = nil }
+                answer = mac
+            case is IssuesAsk: answer = state.issues
+            case let ask as ControlAsk:
+                if let refusal = state.refusal { throw refusal }
+                state.changes.append("\(ask.action.rawValue) \(ask.job)")
+                answer = try job(ask.job)
+            case let ask as PriorityAsk:
+                if let refusal = state.refusal { throw refusal }
+                state.changes.append("\(ask.job) \(ask.placement)")
+                answer = try job(ask.job)
+            default: throw Problem(.unknownAsk, A.name)
+            }
+            return answer as! A.Answer
+        }
+    }
+}
+
+func pretendJob(
+    _ id: Int, _ name: String, _ state: JobReport.State, _ change: (inout JobReport) throws -> Void = { _ in }
+) rethrows -> JobReport {
+    var job = JobReport(
+        job: JobID(id), name: name, state: state, submittedBy: "Claude Code",
+        addedAt: Date(timeIntervalSinceNow: -7200), command: ["blender", "-b", "scene.blend", "-a"])
+    try change(&job)
+    return job
+}
+
+/// A queue with something in every place.
+func busyQueue(frames folder: URL? = nil, now: Date = Date()) throws -> PretendService {
+    func picture(_ name: String, _ hue: Double) throws -> String? {
+        guard let folder else { return nil }
+        let file = folder.appending(path: "\(name).png")
+        try drawLandscape(hue: hue, to: file)
+        return file.path(percentEncoded: false)
+    }
+    func left(_ least: Double, _ most: Double, startsIn wait: Double = 0) -> TimeLeft {
+        var left = TimeLeft(leastSeconds: least, mostSeconds: most, basedOn: .recentFrames)
+        left.earliestFinish = now.addingTimeInterval(wait + least)
+        left.latestFinish = now.addingTimeInterval(wait + most)
+        return left
+    }
+    var state = PretendService.State()
+    let opening = try pretendJob(12, "Opening shot", .rendering) {
+        ($0.framesDone, $0.framesTotal, $0.timeLeft) = (96, 240, left(9900, 10800))
+        ($0.program, $0.engine, $0.width, $0.height) = ("Blender 5.2.3", "CYCLES", 3840, 2160)
+        ($0.workload, $0.memoryNeeded, $0.folder) = (.gpu, 14 << 30, "/Volumes/Renders/opening")
+        $0.latestFrame = .init(frame: 96, file: try picture("opening", 0.62), seconds: 72, at: now)
+    }
+    let logo = pretendJob(13, "Logo, still", .waiting) {
+        ($0.reason, $0.submittedBy) = ("Runs after the current frame of Opening shot", "Codex")
+        ($0.framesDone, $0.framesTotal, $0.timeLeft) = (0, 1, left(40, 40, startsIn: 30))
+        ($0.program, $0.workload, $0.memoryNeeded) = ("Blender 5.2.3", .gpu, 4 << 30)
+    }
+    let closing = pretendJob(14, "Closing shot", .needsApproval) {
+        ($0.reason, $0.needsAnswer) = ("The test frames are ready", true)
+        ($0.framesDone, $0.framesTotal, $0.program) = (3, 240, "Blender 5.2.3")
+        ($0.workload, $0.memoryNeeded, $0.timeLeft) = (.gpu, 22 << 30, left(21600, 25200, startsIn: 10800))
+    }
+    let title = pretendJob(15, "Title card", .waiting) {
+        $0.reason = "Waiting for 18 GB of memory, 15 GB is available"
+        ($0.framesDone, $0.framesTotal, $0.timeLeft) = (0, 60, left(1320, 1560, startsIn: 10800))
+        ($0.submittedBy, $0.workload, $0.memoryNeeded, $0.program) = (
+            "Codex", .gpu, 18 << 30, "Blender 5.2.3"
+        )
+    }
+    let test = try pretendJob(11, "Opening test", .finished) {
+        ($0.framesDone, $0.framesTotal, $0.secondsPerFrame) = (8, 8, 58)
+        ($0.program, $0.engine, $0.width, $0.height) = ("Blender 5.2.3", "CYCLES", 1920, 1080)
+        $0.endedAt = now.addingTimeInterval(-9000)
+        $0.latestFrame = .init(frame: 8, file: try picture("test", 0.8), seconds: 58, at: now)
+    }
+    let export = pretendJob(10, "Export", .failed) {
+        ($0.reason, $0.command) = ("The script ended with code 1", ["ffmpeg"])
+        ($0.submittedBy, $0.endedAt) = ("Script", now.addingTimeInterval(-90000))
+    }
+    state.status = .init(rendering: [opening], line: [logo, closing, title], ended: [test, export])
+
+    var details = JobReport.Details()
+    let times = (1...96).map { frame in
+        JobReport.Details.FrameTime(
+            frame: frame, seconds: frame == 71 ? 131 : 68 + 9 * sin(Double(frame) / 11) + Double(frame % 7))
+    }
+    details.current = .init(frame: 97, began: now.addingTimeInterval(-30), sample: 40, samples: 128)
+    (details.frames, details.frameTimes) = (FrameSet(1...240), times)
+    details.timing = .init(averageSeconds: 72, recentSeconds: 71, fastest: times[45], slowest: times[70])
+    details.framesRerendered = FrameSet([12, 71])
+    var scene = JobReport.Details.Scene()
+    (scene.program, scene.engine, scene.width, scene.height) = ("Blender 5.2.3", "CYCLES", 3840, 2160)
+    (scene.samples, scene.noiseThreshold, scene.denoiser) = (128, 0.02, "OpenImageDenoise")
+    (scene.device, scene.shutter, scene.color) = ("GPU", 0.5, "AgX, High Contrast")
+    (scene.format, scene.bitDepth, scene.fps) = ("PNG", 16, 24)
+    details.scene = scene
+    state.details = [opening.job: details]
+
+    state.mac.model = "Mac Studio"
+    (state.mac.chip, state.mac.cpuCores, state.mac.gpuCores) = ("M4 Max", 16, 40)
+    (state.mac.gpuPercent, state.mac.cpuPercent, state.mac.memoryUsedBytes) = (98, 12, 41 << 30)
+    (state.mac.gpuWatts, state.mac.cpuWatts, state.mac.systemWatts) = (64, 9, 96)
+    (state.mac.gpuTemperature, state.mac.cpuTemperature) = (71, 58)
+    state.mac.fans = [.init(name: "Left", rpm: 1840), .init(name: "Right", rpm: 1835)]
+    (state.mac.diskFreeBytes, state.mac.diskTotalBytes) = (1_200_000_000_000, 2_000_000_000_000)
+    state.mac.history = (0..<60).map { step in
+        var sample = MacReport.Sample(at: now.addingTimeInterval(Double(step - 60) * 5))
+        sample.gpuPercent = step == 22 ? 71 : 97 + sin(Double(step))
+        sample.cpuPercent = 14 + 9 * sin(Double(step) / 8)
+        sample.memoryUsedBytes = Int64((40 + 1.5 * sin(Double(step) / 5)) * Double(1 << 30))
+        sample.systemWatts = 95 + 3 * sin(Double(step) / 3)
+        return sample
+    }
+    state.mac.rendering = [.init(name: "Opening shot", job: opening.job), .init(name: "Blender")]
+    state.mac.programs = [
+        .init(
+            name: "Opening shot", app: "/Applications/Blender.app", job: opening.job, processes: 1,
+            cpuPercent: 108, memoryBytes: 14 << 30),
+        .init(name: "python3", processes: 6, cpuPercent: 212, memoryBytes: 600 << 20),
+        .init(
+            name: "Safari", app: "/Applications/Safari.app", processes: 9, cpuPercent: 7, memoryBytes: 3 << 30
+        ),
+    ]
+    state.issues.issues = [
+        .init(
+            at: now.addingTimeInterval(-9000), kind: "retry", text: "Blender crashed. Retry 1 of 3",
+            job: opening.job, name: "Opening shot"),
+        .init(
+            at: now.addingTimeInterval(-90000), kind: "failed", text: "Failed. The script ended with code 1",
+            job: export.job, name: "Export"),
+        .init(
+            at: now.addingTimeInterval(-190_000), kind: "gpu_reset", text: "The GPU was reset"),
+    ]
+    return PretendService(state)
+}
+
+/// Hills in front of a sky, so that a frame looks like one.
+private func drawLandscape(hue: Double, to file: URL) throws {
+    let (width, height) = (960, 540)
+    let context = CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    for row in 0..<height {
+        let part = Double(row) / Double(height)
+        context.setFillColor(
+            red: 0.35 + 0.55 * (1 - part), green: 0.35 + 0.3 * (1 - part), blue: hue, alpha: 1)
+        context.fill(CGRect(x: 0, y: row, width: width, height: 1))
+    }
+    context.setFillColor(red: 1, green: 0.93, blue: 0.78, alpha: 1)
+    context.fillEllipse(in: CGRect(x: 600, y: 270, width: 70, height: 70))
+    for (layer, shade) in [0.42, 0.28, 0.14].enumerated() {
+        context.setFillColor(red: shade * 0.8, green: shade, blue: shade * 1.2, alpha: 1)
+        context.move(to: .zero)
+        for x in stride(from: 0, through: width, by: 8) {
+            let hill = sin(Double(x) / (90 - 20 * Double(layer)) + Double(layer) * 2)
+            context.addLine(to: CGPoint(x: Double(x), y: 230 - 70 * Double(layer) + 34 * hill))
+        }
+        context.addLine(to: CGPoint(x: width, y: 0))
+        context.fillPath()
+    }
+    let target = CGImageDestinationCreateWithURL(file as CFURL, UTType.png.identifier as CFString, 1, nil)!
+    CGImageDestinationAddImage(target, context.makeImage()!, nil)
+    guard CGImageDestinationFinalize(target) else { throw CocoaError(.fileWriteUnknown) }
+}

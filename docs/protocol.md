@@ -29,7 +29,7 @@ Check `code` in programs and show `message` to people. If the service couldn't r
 | --- | --- |
 | `about` | Which version of the service this is. `is_on_trial` while it was just installed and could still be undone |
 | `status` | The whole queue: rendering, in line and lately ended. Long commands and notes are shortened |
-| `show` | One job, with all its `details` |
+| `show` | One job, with all its `details`. `frame_times` has the last 200 frames, or all of them with `every_frame` |
 | `log` | What happened to a job, line by line. `after` leaves out the lines you have. With `"is_cut": true` there are more, so ask again |
 | `add` | Put a job in the queue |
 | `control` | An `action`: `pause`, `resume`, `cancel`, `approve`, or `stop_after_frame`. `resume_replacing` resumes and lets files that are in the way make room |
@@ -37,7 +37,8 @@ Check `code` in programs and show `message` to people. If the service couldn't r
 | `note` | Change the note a job carries |
 | `settings` | List the settings, or change one with `name` and `value` |
 | `prepare_update` | Makes room for another version of the service: nothing starts, renders pause after their frame, and the answer lists in `waits_for` what still has to end. It holds for 15 seconds, so keep asking until the list is empty. `is_called_off` ends it at once |
-| `mac` | How this Mac is doing. `cpu_watts` is an estimate on some chips, and macOS doesn't say on which |
+| `issues` | What went wrong in the last days, over all jobs: crashes, GPU resets, full or missing drives |
+| `mac` | How this Mac is doing. `programs` adds the programs that use the most, and `history` the readings of the last five minutes, which can have gaps. `cpu_watts` is an estimate on some chips, and macOS doesn't say on which |
 
 ### A turn for your own script
 

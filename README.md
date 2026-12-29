@@ -4,10 +4,10 @@
 
 You're 80 frames into an animation when someone needs a still for review. Bullpen renders that still between two frames, then picks the animation back up with every finished frame intact.
 
-It is one queue for the renders you start in Terminal, from a script or through an AI agent. A Mac app is planned.
+It is one queue for the renders you start in Terminal, from a script or through an AI agent. The `bullpen` command does everything, and a Mac app shows it.
 
 > [!NOTE]
-> **Early development.** The background service and the `bullpen` command work from source. There is no download, no app and no release yet, and anything may still change.
+> **Early development.** The background service, the `bullpen` command and the first screens of the Mac app work from source. There is no download and no release yet, and anything may still change.
 
 ## Start in two minutes
 
@@ -38,6 +38,13 @@ bullpen add -- blender -b opening.blend -a
 bullpen status
 ```
 
+To see the queue, the newest frame and this Mac in a window, build the app. It needs the service, and closing it stops nothing:
+
+```bash
+make app
+open dist/Bullpen.app
+```
+
 The first time a job needs a folder such as Documents, macOS asks whether Bullpen may open it.
 
 To take it off again, run `bullpen uninstall`. It removes the service, the command, the queue with its history, and the settings. Rendered frames stay.
@@ -50,6 +57,7 @@ To take it off again, run `bullpen uninstall`. It removes the service, the comma
 - **Failed frames are tried again,** then set aside so the rest can finish.
 - **Your other renders are left alone.** Bullpen sees renders that were started without it, and holds its own jobs until there is room.
 - **Test frames first.** A job can render a few frames and wait for your approval.
+- **A Mac app** with two screens so far: Live, with the queue, the newest frame, frame times and the time left, and Mac, with what uses it and what could run now.
 - **You decide how the Mac is shared:** what happens while you use it, hours for long renders, and when to stop on battery.
 
 Going between frames, resuming and retrying need an image sequence and a way to render a single frame. Blender jobs have both, as long as they save images and not a movie file. For any other renderer, write the command for one frame:
@@ -58,7 +66,7 @@ Going between frames, resuming and retrying need an image sequence and a way to 
 bullpen add --frames 1-240 --to frames -- ./render.sh --frame {frame} --out {into}
 ```
 
-Planned for the first release: the Mac app, checking and comparing frames, re-rendering marked ones, and exporting video.
+Planned for the first release: starting renders and changing settings in the app, checking and comparing frames, re-rendering marked ones, and exporting video.
 
 ## Use one command or all of them
 

@@ -68,7 +68,7 @@ struct MacCommand: AsyncParsableCommand {
         if mac.areGPUResetsHidden == true {
             field("GPU reset", ["Unknown. Only an administrator's account can read the reports of macOS"])
         } else {
-            field("GPU reset", [mac.gpuResetAt.map { "Last one \(Clock.day($0))" }])
+            field("GPU reset", [mac.gpuResetAt.map { "Last one \(Reading.day($0))" }])
         }
         if !more.isEmpty { lines += [""] + more }
         if !mac.rendering.isEmpty {

@@ -120,6 +120,15 @@ public actor Engine {
     /// Jobs that somebody paused and whose log says so, while their programs still close.
     private var notedPauses: Set<JobID> = []
     private var line: [JobID] = []
+    private struct FrameTiming {
+        /// As many changes the frames had when this was worked out.
+        var changes: Int
+        var last: [JobReport.Details.FrameTime]
+        var timing: JobReport.Details.Timing?
+    }
+    /// Worked out once after every change, because clients ask every second.
+    private var timings: [JobID: FrameTiming] = [:]
+    private var summaries: [JobID: (changes: Int, summary: Store.FrameSummary)] = [:]
     private var frontSince: [JobID: Date] = [:]
     /// Counts programs that went away.
     private var changes = 0
@@ -1277,6 +1286,23 @@ public actor Engine {
     func turnCaller(_ id: JobID) -> ProcessIdentity? { turns[id]?.caller }
 
     /// Who uses the GPU now, and what keeps everything else from starting.
+    /// The programs of all jobs that are open now.
+    func programs() -> [(program: ProcessIdentity, name: String, owner: Int)] {
+        let own = active.compactMap { id, job in job.program.identity.map { (id, $0) } }
+        return (own + leftOver.map { ($0, $1.program) }).sorted { $0.0 < $1.0 }.compactMap { id, program in
+            (try? store.job(id)).map { (program, $0.request.name, id.number) }
+        }
+    }
+
+    /// Also true while nobody knows.
+    func hasBattery() async -> Bool {
+        if lastReading == nil { await decide() }
+        return lastReading.map { $0.power != nil } ?? true
+    }
+
+    /// Whether a render should be watched, so that its readings are there when somebody looks.
+    public var isRendering: Bool { active.values.contains(where: \.mustRender) }
+
     public func usingTheGPU() -> ([MacReport.Render], hold: String?) {
         let own = active.keys.sorted().compactMap { id -> MacReport.Render? in
             guard active[id]!.mustRender, let job = try? store.job(id),
@@ -1304,11 +1330,10 @@ public actor Engine {
 
     /// A job as clients see it.
     public func report(
-        _ job: JobRecord, isDetailed: Bool = false, plan: FinishPlan? = nil,
+        _ job: JobRecord, isDetailed: Bool = false, everyFrame: Bool = false, plan: FinishPlan? = nil,
         log: @Sendable (JobRecord) -> String
     ) async throws -> JobReport {
-        let known = try store.frames(of: job.id)
-        let done = known.filter { $0.state == .done }
+        let summary = try summary(of: job.id)
         let (state, reason) = state(of: job)
         var report = JobReport(
             job: job.id, name: job.request.name, state: state, reason: reason,
@@ -1318,7 +1343,7 @@ public actor Engine {
             folder: job.request.folder ?? job.findings.folder, log: job.request.isTurn ? nil : log(job),
             note: isDetailed ? job.request.note : job.request.note.map { String($0.prefix(200)) })
         if let frames = job.frames {
-            report.framesDone = done.count
+            report.framesDone = summary.done
             report.framesTotal = frames.count
         }
         if !job.state.hasEnded {
@@ -1328,6 +1353,24 @@ public actor Engine {
             report.timeLeft?.latestFinish = finish?.upperBound
         }
         if job.placement != .automatic { report.placement = job.placement }
+        report.program = job.findings.scene?.program
+        report.engine = job.findings.scene?.engine
+        report.width = job.findings.scene?.width
+        report.height = job.findings.scene?.height
+        report.workload = job.request.workload
+        report.memoryNeeded = job.findings.memoryBytes ?? job.request.memoryBytes
+        report.secondsPerFrame = summary.averageSeconds
+        if let last = summary.latest {
+            // Loose files, such as passes in subfolders, come after the image itself.
+            let file = last.files.min { ($0.count { $0 == "/" }, $0) < ($1.count { $0 == "/" }, $1) }
+            report.latestFrame = .init(
+                frame: last.frame,
+                file: file.flatMap { file in
+                    report.folder.map {
+                        URL(filePath: $0).appending(path: file).path(percentEncoded: false)
+                    }
+                }, seconds: last.seconds, at: last.at)
+        }
         let isStanding = job.state == .paused && active[job.id] == nil && !isRunningFromBefore(job.id)
         if isStanding || job.state == .needsApproval || state == .held || needsSomeone(job.id) {
             report.needsAnswer = true
@@ -1342,21 +1385,21 @@ public actor Engine {
             .init(frame: $0.frame, began: $0.began, sample: $0.samplesDone, samples: $0.samples)
         }
         details.frames = job.frames
-        func set(_ frames: [FrameRecord]) -> FrameSet? {
-            frames.isEmpty ? nil : FrameSet(frames.map(\.frame))
-        }
-        details.framesFailed = set(known.filter { $0.state == .failed })
-        details.framesUnchecked = set(done.filter { !$0.isChecked })
-        if job.request.workload == .gpu, let resets = try? store.gpuResets(), !resets.isEmpty {
-            details.framesDuringReset = set(
-                done.filter { frame in resets.contains(where: frame.wasRendering) })
+        details.framesFailed = try store.frames(of: job.id, .failed)
+        details.framesUnchecked = try store.frames(of: job.id, .unchecked)
+        details.framesRerendered = try store.frames(of: job.id, .rerendered)
+        if job.request.workload == .gpu {
+            details.framesDuringReset = try store.frames(of: job.id, .duringReset)
         }
         details.testFrames = job.request.testFrames
-        let timed = done.sorted { $0.at < $1.at }.suffix(200)
-        let times = timed.compactMap { frame in
-            frame.seconds.map { JobReport.Details.FrameTime(frame: frame.frame, seconds: $0) }
+        let known = try timing(of: job.id)
+        details.timing = known.timing
+        details.frameTimes = known.last.isEmpty ? nil : known.last
+        if everyFrame {
+            details.frameTimes = try store.frameTimes(of: job.id).compactMap { frame in
+                frame.isDone ? frame.seconds.map { .init(frame: frame.frame, seconds: $0) } : nil
+            }
         }
-        details.frameTimes = times.isEmpty ? nil : times
         details.memoryBytes = job.findings.memoryBytes
         details.waitsFor = job.request.waitsFor.isEmpty ? nil : job.request.waitsFor
         details.warnings = job.findings.warnings
@@ -1370,9 +1413,16 @@ public actor Engine {
             scene.height = facts.height
             scene.samples = facts.samples
             scene.format = facts.format
+            scene.bitDepth = facts.bitDepth
+            scene.fps = facts.fps
+            scene.device = facts.device
+            scene.noiseThreshold = facts.noiseThreshold
+            scene.denoiser = facts.denoiser
+            scene.shutter = facts.shutter
+            scene.color = facts.color
             scene.uncheckedFiles = job.findings.uncheckedFiles.flatMap { $0.isEmpty ? nil : $0.count }
             if let now = job.findings.version {
-                scene.olderFrames = set(done.filter { $0.scene != nil && $0.scene != now })
+                scene.olderFrames = try store.frames(of: job.id, .fromOtherScene(than: now))
             }
             if let file = facts.files.first, let saved = job.findings.sceneSavedAt, !job.state.hasEnded {
                 // The drive of the scene may not answer, and this must.
@@ -1382,10 +1432,45 @@ public actor Engine {
                 }
                 if let now = try? now?.get(), now != saved { scene.changedAt = now }
             }
-            details.scene = scene
+            if scene != .init() { details.scene = scene }
         }
         report.details = details
         return report
+    }
+
+    private func summary(of job: JobID) throws -> Store.FrameSummary {
+        let changes = store.frameChanges(of: job)
+        if let known = summaries[job], known.changes == changes { return known.summary }
+        let summary = try store.frameSummary(of: job)
+        // Clients look at a few dozen jobs. More than that is a client going through the whole history.
+        if summaries.count > 200 { summaries = [:] }
+        summaries[job] = (changes, summary)
+        return summary
+    }
+
+    /// How long the frames took, and the last 200 of them.
+    private func timing(of job: JobID) throws -> FrameTiming {
+        let changes = store.frameChanges(of: job)
+        if let known = timings[job], known.changes == changes { return known }
+        let times = try store.frameTimes(of: job).compactMap { frame in
+            frame.isDone
+                ? frame.seconds.map { JobReport.Details.FrameTime(frame: frame.frame, seconds: $0) } : nil
+        }
+        var found = FrameTiming(changes: changes, last: Array(times.suffix(200)))
+        if let fastest = times.min(by: { $0.seconds < $1.seconds }),
+            let slowest = times.max(by: { $0.seconds < $1.seconds })
+        {
+            func average(_ some: some Collection<JobReport.Details.FrameTime>) -> Double {
+                some.reduce(0) { $0 + $1.seconds } / Double(some.count)
+            }
+            found.timing = .init(
+                averageSeconds: average(times),
+                recentSeconds: times.count < 10 ? nil : average(times.suffix(10)), fastest: fastest,
+                slowest: slowest)
+        }
+        if timings.count > 20 { timings = [:] }
+        timings[job] = found
+        return found
     }
 
     /// A list of jobs has to stay small, however long their commands are.

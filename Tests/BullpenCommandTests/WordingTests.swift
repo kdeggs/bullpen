@@ -138,9 +138,10 @@ struct WordingTests {
         func finish(_ first: Double, _ last: Double) -> String? {
             Describe.finish(noon + first * 60, noon + last * 60, now: noon)
         }
-        #expect(finish(60, 60) == "done around \(Clock.time(noon + 3600))")
-        #expect(finish(60, 90) == "done between \(Clock.time(noon + 3600)) and \(Clock.time(noon + 5400))")
-        #expect(finish(60, 1440)?.hasSuffix(Clock.day(noon + 86_400, now: noon)) == true)
+        #expect(finish(60, 60) == "done around \(Reading.time(noon + 3600))")
+        #expect(
+            finish(60, 90) == "done between \(Reading.time(noon + 3600)) and \(Reading.time(noon + 5400))")
+        #expect(finish(60, 1440)?.hasSuffix(Reading.day(noon + 86_400, now: noon)) == true)
         #expect(Describe.finish(nil, nil) == nil)
 
         var job = JobReport(
@@ -152,7 +153,7 @@ struct WordingTests {
         status.finish = StatusAsk.Answer.Finish(earliest: noon + 3600, latest: noon + 3600, unknownJobs: 1)
         #expect(
             StatusCommand.text(status, plain, now: noon).hasSuffix(
-                "Whole queue\n  Estimated done around \(Clock.time(noon + 3600)). 1 job not counted, because nobody knows when it is done"
+                "Whole queue\n  Estimated done around \(Reading.time(noon + 3600)). 1 job not counted, because nobody knows when it is done"
             ))
     }
 

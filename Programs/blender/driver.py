@@ -24,6 +24,7 @@ import time
 READ_FD = 3
 WRITE_FD = 4
 FINISHED_MARK = ".finished"
+LINEAR_FORMATS = ("OPEN_EXR", "OPEN_EXR_MULTILAYER", "HDR")
 SAMPLES = re.compile(r"(?:Sample|Rendering)\s+(\d+)\s*/\s*(\d+)")
 
 
@@ -50,10 +51,11 @@ class Channel:
 
 
 class Driver:
-    def __init__(self, bpy, channel, clock=time.monotonic):
+    def __init__(self, bpy, channel, clock=time.monotonic, arguments=()):
         self.bpy = bpy
         self.channel = channel
         self.clock = clock
+        self.arguments = list(arguments)
         self.frame = None
         self.last_progress = 0.0
 
@@ -103,7 +105,50 @@ class Driver:
         cycles = getattr(self.scene, "cycles", None)
         if render.engine == "CYCLES" and cycles is not None:
             about["samples"] = cycles.samples
+        about.update(self.look())
         return about
+
+    def look(self):
+        """What people check before a long render. Anything this Blender doesn't have is left out."""
+        render, about = self.scene.render, {}
+        depth = getattr(render.image_settings, "color_depth", None)
+        if depth:
+            about["bitDepth"] = int(depth)
+        if getattr(render, "use_motion_blur", False):
+            about["shutter"] = round(render.motion_blur_shutter, 3)
+        image = render.image_settings
+        view = getattr(self.scene, "view_settings", None)
+        if getattr(image, "color_management", "FOLLOW_SCENE") == "OVERRIDE":
+            view = image.view_settings
+        # These files keep the light as it is, without a view.
+        if getattr(image, "has_linear_colorspace", False) or image.file_format in LINEAR_FORMATS:
+            view = None
+        if view is not None:
+            # A look is named after its view, such as "AgX - High Contrast".
+            look = view.look.removeprefix(f"{view.view_transform} - ")
+            about["color"] = view.view_transform if look in ("", "None") else f"{view.view_transform}, {look}"
+        cycles = getattr(self.scene, "cycles", None)
+        if render.engine != "CYCLES" or cycles is None:
+            return about
+        about["device"] = self.device(cycles)
+        if getattr(cycles, "use_adaptive_sampling", False):
+            about["noiseThreshold"] = round(cycles.adaptive_threshold, 4)
+        if getattr(cycles, "use_denoising", False):
+            names = {"OPENIMAGEDENOISE": "OpenImageDenoise", "OPTIX": "OptiX"}
+            about["denoiser"] = names.get(cycles.denoiser, cycles.denoiser)
+        return {name: value for name, value in about.items() if value is not None}
+
+    def device(self, cycles):
+        """The command line goes before the scene. `None` if the scene asks for a GPU that Blender isn't set up for."""
+        asked = [after for word, after in zip(self.arguments, self.arguments[1:]) if word == "--cycles-device"]
+        if asked:
+            kinds = asked[-1].upper().split("+")
+            return "CPU" if kinds == ["CPU"] else "GPU and CPU" if "CPU" in kinds else "GPU"
+        if cycles.device == "CPU":
+            return "CPU"
+        addon = self.bpy.context.preferences.addons.get("cycles")
+        kind = addon.preferences.compute_device_type if addon else "NONE"
+        return None if kind == "NONE" else "GPU"
 
     def scaled(self, pixels):
         """Whole numbers only, like Blender. A fraction can come out one pixel short."""
@@ -206,7 +251,7 @@ def main():
     # When Bullpen goes away, telling it something must be an error that `Channel` handles, not the end of Blender.
     signal.signal(signal.SIGPIPE, signal.SIG_IGN)
     channel = Channel(os.fdopen(READ_FD, "r", encoding="utf-8"), os.fdopen(WRITE_FD, "w", encoding="utf-8"))
-    code = Driver(bpy, channel).run()
+    code = Driver(bpy, channel, arguments=sys.argv).run()
     sys.stdout.flush()
     # Quits without saving, and without waiting for add-ons that keep Blender open.
     os._exit(code)
