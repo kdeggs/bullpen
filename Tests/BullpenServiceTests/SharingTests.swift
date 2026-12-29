@@ -246,9 +246,38 @@ struct SharingTests {
 
         let tested = try await engine.add(request("tested") { $0.testFrames = FrameSet([1]) })
         #expect(try await finish(tested.id) == nil, "somebody has to look at its test frames")
-        try store.change(tested.id) { $0.isApproved = true }
+        try await engine.approve(tested.id)
         #expect(try await finish(tested.id) == (now + 7800)...(now + 7800))
         for id in [second.id, tested.id] { try await engine.cancel(id) }
+    }
+
+    @Test("The plan knows about GPU steps of a script, and about frames before the first one is done")
+    func planSeesSteps() async throws {
+        defer { remove() }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let engine = try engine(clock: { now })
+        func program(_ pid: Int32) -> ProcessIdentity { .init(pid: pid, startedAt: 1) }
+        let (script, turn) = try await engine.turn(
+            request("script") {
+                ($0.isTurn, $0.frames, $0.folder, $0.workload) = (true, nil, nil, .cpu)
+            }, caller: program(1))
+        #expect(await turn.itsTurn())
+        mac.state.withLock { _ = $0.stillRunning.insert(program(10)) }
+        _ = try await engine.step(UUID(), of: script, caller: program(10), ancestors: [], workload: .gpu)
+        let next = try await engine.add(request("next") { $0.expectedSeconds = 1000 })
+        #expect(await engine.state(of: next).reason == "Queued behind script")
+        #expect(try await engine.finishPlan().finish[next.id]?.upperBound == now + 8200)
+        mac.state.withLock { _ = $0.stillRunning.remove(program(10)) }
+        await engine.stepEnded(program(10))
+        await engine.endTurn(script, .finished)
+        _ = try await running("next")
+
+        // Nobody has seen a frame of it yet. A third of its time is one of its three frames.
+        let quick = try await engine.add(
+            request("quick") { ($0.expectedSeconds, $0.frames) = (60, FrameSet([1])) })
+        let finish = try await engine.finishPlan().finish[quick.id]?.upperBound.timeIntervalSince(now) ?? 0
+        #expect(390..<400 ~= finish, "\(finish)")
+        for id in [next.id, quick.id] { try await engine.cancel(id) }
     }
 
     @Test("Finish times follow the set hours, one job at a time, and a script from before a restart")

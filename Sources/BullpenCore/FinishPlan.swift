@@ -13,14 +13,25 @@ public struct FinishPlan: Hashable, Sendable {
         public var frame: Double?
         /// When it got its place, if it is rendering.
         public var began: Date?
-        /// It gives its place away after this frame, because somebody pauses or stops it.
-        public var leaves: Bool
+        /// Seconds until the frame that is rendering should be done.
+        public var untilFrameEnd: Double?
+        /// If somebody pauses or stops it, it gives its place away after this frame.
+        public var leaves: Leaving?
+
+        public enum Leaving: Hashable, Sendable {
+            /// It goes on when somebody wants it to, and what waits for it waits until then.
+            case pauses
+            case ends
+        }
 
         public init(
-            rest: ClosedRange<Double>?, frame: Double? = nil, began: Date? = nil, leaves: Bool = false
+            rest: ClosedRange<Double>?, frame: Double? = nil, untilFrameEnd: Double? = nil,
+            began: Date? = nil,
+            leaves: Leaving? = nil
         ) {
             self.rest = rest
             self.frame = frame
+            self.untilFrameEnd = untilFrameEnd
             self.began = began
             self.leaves = leaves
         }
@@ -82,7 +93,7 @@ private struct Rehearsal {
         /// Until it can make room.
         var toFrameEnd: Double
         var began: Date
-        let leaves: Bool
+        let leaves: FinishPlan.Work.Leaving?
         var isTrial = false
         /// Its program closed for a quick job, so loading it again counts as time given to that one.
         var closedForQuickJob = false
@@ -92,6 +103,8 @@ private struct Rehearsal {
     private var now: Date
     private var mac: MacState
     private let snapshot: QueueSnapshot
+    /// Jobs that nobody can say when they go on.
+    private var standing: Set<JobID>
     private let hours: FinishPlan.Hours?
     private var players: [JobID: Player] = [:]
     private var leftOver: [(id: JobID, rest: Double, usesGPU: Bool)]
@@ -105,14 +118,16 @@ private struct Rehearsal {
         _ hours: FinishPlan.Hours?, _ side: KeyPath<ClosedRange<Double>, Double>
     ) {
         (now, mac, self.snapshot, self.hours) = (snapshot.now, snapshot.mac, snapshot, hours)
+        standing = snapshot.standingStill
         self.leftOver = leftOver.map { ($0.id, $0.rest?[keyPath: side] ?? .infinity, $0.usesGPU) }
         for facts in snapshot.jobs {
             let work = work[facts.id]
             let rest = work?.rest?[keyPath: side] ?? .infinity
             let frame = max(0.1, work?.frame ?? rest)
             players[facts.id] = Player(
-                facts: facts, rest: rest, frame: frame, toFrameEnd: min(frame, rest),
-                began: work?.began ?? now, leaves: work?.leaves ?? false)
+                facts: facts, rest: rest, frame: frame,
+                toFrameEnd: min(max(0.001, work?.untilFrameEnd ?? frame), rest),
+                began: work?.began ?? now, leaves: work?.leaves)
             if facts.quickTimeGiven > 0 { given[facts.id] = [(now, facts.quickTimeGiven)] }
         }
         for _ in 0..<Self.mostSteps where !players.isEmpty || !self.leftOver.isEmpty {
@@ -136,6 +151,7 @@ private struct Rehearsal {
             players[id]!.facts.isWithinSetHours = mayRun(players[id]!)
         }
         next.jobs = players.values.map(\.facts)
+        next.standingStill = standing
         let decision = Scheduler.decide(next)
         for id in players.keys where players[id]!.facts.isRendering {
             players[id]!.facts.phase = .rendering(breakFor: decision.breaks[id])
@@ -204,7 +220,7 @@ private struct Rehearsal {
         let overLimit = overLimit
         func mustPause(_ player: Player) -> Bool {
             if case .rendering(.some) = player.facts.phase { return true }
-            return player.leaves || player.isTrial || !player.facts.isWithinSetHours
+            return player.leaves != nil || player.isTrial || !player.facts.isWithinSetHours
                 || overLimit.contains(player.facts.id)
         }
         var delta = Double.infinity
@@ -242,6 +258,7 @@ private struct Rehearsal {
         }
         for one in leftOver where one.rest <= delta {
             ends[one.id] = now
+            standing.remove(one.id)
             if one.usesGPU { mac.outsideGraphicsJobs -= 1 }
         }
         leftOver = leftOver.filter { $0.rest > delta }.map { ($0.id, $0.rest - delta, $0.usesGPU) }
@@ -257,7 +274,7 @@ private struct Rehearsal {
         guard player.rest > 0.0005 else {
             release(id)
             players[id] = nil
-            if !player.leaves { ends[id] = now }
+            if player.leaves == nil { ends[id] = now }
             return
         }
         let isFrameDone = player.toFrameEnd <= 0.0005
@@ -274,7 +291,10 @@ private struct Rehearsal {
         // It has been measured now, only not here.
         if wasTrial { player.facts.forecast = .unknown }
         players[id] = player
-        if wasTrial || player.leaves { release(id) }
-        if player.leaves { players[id] = nil }
+        if wasTrial || player.leaves != nil { release(id) }
+        if let leaves = player.leaves {
+            players[id] = nil
+            if leaves == .pauses { standing.insert(id) }
+        }
     }
 }

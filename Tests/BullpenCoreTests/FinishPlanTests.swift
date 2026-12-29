@@ -108,17 +108,24 @@ struct FinishPlanTests {
         #expect(ends(unmeasured) == [1: 7200...7200, 2: 7800...7800])
     }
 
-    @Test("A job that somebody pauses gives its place away after its frame, and has no finish time")
+    @Test("A job that somebody pauses or stops gives its place away after its frame, and has no finish time")
     func leaving() {
         var first = job(1, 500...500, frame: 20, isRendering: true)
-        first.work.leaves = true
-        #expect(ends([first, job(2, 10...10)]) == [2: 30...30])
+        let others = [job(2, 10...10), job(3, 5...5, .cpu, after: [1])]
+        first.work.leaves = .pauses
+        #expect(ends([first] + others) == [2: 30...30], "what waits for it waits until somebody resumes it")
+        first.work.leaves = .ends
+        #expect(ends([first] + others) == [2: 30...30, 3: 25...25])
+        first.work.untilFrameEnd = 2
+        #expect(ends([first] + others) == [2: 12...12, 3: 7...7], "most of the frame is done")
     }
 
-    @Test("A program from before a restart keeps its place until it ends")
+    @Test("A program from before a restart keeps its place until it ends, and then lets others go on")
     func leftOver() {
         let script = FinishPlan.LeftOver(id: JobID(9), rest: 40...50, usesGPU: true)
         #expect(ends([job(1, 10...10)], outside: 1, leftOver: [script]) == [1: 50...60, 9: 40...50])
+        let after = [job(1, 10...10, .cpu, after: [9])]
+        #expect(ends(after, stuck: [9], outside: 1, leftOver: [script])[1] == 50...60)
         let unknown = FinishPlan.LeftOver(id: JobID(9), rest: nil, usesGPU: true)
         #expect(ends([job(1, 10...10)], outside: 1, leftOver: [unknown]).isEmpty)
     }

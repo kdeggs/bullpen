@@ -77,6 +77,9 @@ public actor Engine {
     private var hold: MacHold?
     private var outsideSince: Date?
     private var lastReading: MacReading?
+    /// Goes up with every decision.
+    private var decisions = 0
+    private var plan: (decision: Int, task: Task<FinishPlan, Never>)?
     private var isHot = false
     private var hotSince: Date?
     private var progress: [JobID: Progress] = [:]
@@ -222,6 +225,7 @@ public actor Engine {
         let waitsForGPU = until > now
         hold = waitsForGPU ? .recoveringFromGPUReset(until: until) : settings.hold(reading)
         lastReading = reading
+        decisions += 1
         outside = reading.outsideGPUJobs
         outsideSince = outside.isEmpty ? nil : outsideSince ?? now
         isHot = reading.isHot
@@ -302,19 +306,7 @@ public actor Engine {
         var limits = limits
         // One job at a time is what one GPU job at a time does, when every job counts as one.
         if isOneAtATime { limits.graphicsJobs = 1 }
-        // Steps that run count with the job around them. If that one stands still or is over, they count themselves.
-        var stray = 0
-        for id in steps.running.keys where leftOver[id]?.workload != .gpu {
-            let isResting = steps.resting.contains(id)
-            if let index = facts.firstIndex(where: { $0.id == id }), facts[index].isRendering || isResting {
-                // One that stands still at a checkpoint goes on with the GPU.
-                facts[index].workload = .gpu
-            } else if isResting {
-                continue
-            } else if leftOver[id] == nil || !isOneAtATime {
-                stray += 1
-            }
-        }
+        let stray = countSteps(&facts)
         let outside = reading.outsideGPUJobs.count + stray
         let (real, onRecord) = (facts, leftOver.filter { !$1.isStandingStill })
         func snapshot(lentTo lent: Set<JobID>) -> QueueSnapshot {
@@ -348,6 +340,24 @@ public actor Engine {
             if lent.contains(id) || steps.running[id] != nil || hasGPU(id) { startSteps(of: id) }
         }
         return decision
+    }
+
+    /// Steps that run on the GPU count with the job around them. Returns how many count themselves, because that job stands
+    /// still or is over.
+    private func countSteps(_ facts: inout [JobFacts]) -> Int {
+        var stray = 0
+        for id in steps.running.keys where leftOver[id]?.workload != .gpu {
+            let isResting = steps.resting.contains(id)
+            if let index = facts.firstIndex(where: { $0.id == id }), facts[index].isRendering || isResting {
+                // One that stands still at a checkpoint goes on with the GPU.
+                facts[index].workload = .gpu
+            } else if isResting {
+                continue
+            } else if leftOver[id] == nil || !isOneAtATime {
+                stray += 1
+            }
+        }
+        return stray
     }
 
     /// Whether the place of a job is one on the GPU.
@@ -1402,15 +1412,27 @@ public actor Engine {
     }
 
     /// When each job should be done, as far as anybody can know. The scheduler runs through the queue as it is now.
-    public func finishPlan() throws -> FinishPlan {
-        guard let reading = lastReading else { return FinishPlan() }
+    ///
+    /// A long queue takes a moment, and clients ask all the time. So it is worked out once after each decision, and not
+    /// while the queue waits for it.
+    public func finishPlan() async throws -> FinishPlan {
+        if let plan, plan.decision == decisions { return await plan.task.value }
+        let ask = try planned()
+        let task = Task.detached(priority: .utility) { ask?() ?? FinishPlan() }
+        plan = (decisions, task)
+        return await task.value
+    }
+
+    /// The queue as it is now, ready to be planned. Nil while nobody can know anything.
+    private func planned() throws -> (@Sendable () -> FinishPlan)? {
+        guard let reading = lastReading else { return nil }
         let now = clock()
         var start = now
         switch hold {
         case .recoveringFromGPUReset(let until): start = max(start, until)
         case nil: break
         // Nobody knows for how long.
-        default: return FinishPlan()
+        default: return nil
         }
         let queue = try store.queue()
         var facts = queue.compactMap { self.facts(for: $0, reading, now: now) }
@@ -1419,6 +1441,7 @@ public actor Engine {
             limits.graphicsJobs = 1
             for index in facts.indices { facts[index].workload = .gpu }
         }
+        let stray = countSteps(&facts)
         var (work, left): ([JobID: FinishPlan.Work], [FinishPlan.LeftOver]) = ([:], [])
         for job in queue {
             let rest = timeLeft(job).map { $0.leastSeconds...max($0.leastSeconds, $0.mostSeconds) }
@@ -1429,25 +1452,43 @@ public actor Engine {
             }
             // It stops for somebody to look at its test frames.
             let needsSomebody = job.request.testFrames != nil && !job.isApproved
-            let frame = (try? progress(of: job))?.done.last?.seconds ?? job.findings.pastSecondsPerFrame
+            let progress = try? progress(of: job)
+            let count = job.frames.map { $0.subtracting(progress?.over ?? FrameSet()).count } ?? 1
+            // Before the first one is finished, all frames count as alike.
+            let frame =
+                job.isWhole
+                ? nil
+                : progress?.done.last?.seconds ?? job.findings.pastSecondsPerFrame
+                    ?? rest.map { ($0.lowerBound + $0.upperBound) / 2 / Double(max(1, count)) }
             work[job.id] = .init(
-                rest: needsSomebody ? nil : rest, frame: job.isWhole ? nil : frame,
-                began: active[job.id]?.began, leaves: [.paused, .stopping].contains(job.state))
+                rest: needsSomebody ? nil : rest, frame: frame,
+                untilFrameEnd: untilFrameEnd(job, usual: frame),
+                began: active[job.id]?.began,
+                leaves: job.state == .paused ? .pauses : job.state == .stopping ? .ends : nil)
         }
         let snapshot = QueueSnapshot(
             now: start,
             mac: MacState(
                 totalMemory: reading.totalMemory, freeMemory: reading.freeMemory,
-                outsideGraphicsJobs: reading.outsideGPUJobs.count + left.count(where: \.usesGPU)),
+                outsideGraphicsJobs: reading.outsideGPUJobs.count + stray + left.count(where: \.usesGPU)),
             limits: limits, order: settings.order, jobs: facts,
             standingStill: Set(queue.map(\.id)).subtracting(facts.map(\.id)))
-        return FinishPlan(
-            snapshot, work, leftOver: left,
-            hours: settings.hours.map { hours in
-                .init(
-                    longRender: Settings.longRender, contains: { hours.contains($0) },
-                    nextChange: { hours.nextChange(after: $0) })
-            })
+        let hours = settings.hours.map { hours in
+            FinishPlan.Hours(
+                longRender: Settings.longRender, contains: { hours.contains($0) },
+                nextChange: { hours.nextChange(after: $0) })
+        }
+        return { [work, left] in FinishPlan(snapshot, work, leftOver: left, hours: hours) }
+    }
+
+    /// Seconds until the frame that is rendering should be done.
+    private func untilFrameEnd(_ job: JobRecord, usual: Double?) -> Double? {
+        guard let current = active[job.id]?.performance?.current else { return nil }
+        let elapsed = max(0, clock().timeIntervalSince(current.began))
+        if let done = current.samplesDone, let all = current.samples, done * 5 >= all, done > 0 {
+            return elapsed * Double(all - done) / Double(done)
+        }
+        return usual.map { max(0, $0 - elapsed) }
     }
 
     /// Hidden until there is something real to go by.
