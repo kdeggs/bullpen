@@ -11,6 +11,8 @@ public struct ChangeRequest: Codable, Hashable, Sendable, Identifiable {
 
         /// Another place in line. `placement` says which.
         public static let move = Kind(rawValue: "move")
+        /// Frames that render again. `frames` says which.
+        public static let rerender = Kind(rawValue: "rerender")
         public init(_ action: ControlAsk.Action) { rawValue = action.rawValue }
         public var action: ControlAsk.Action? { .init(rawValue: rawValue) }
     }
@@ -67,6 +69,7 @@ public struct ChangeRequest: Codable, Hashable, Sendable, Identifiable {
     public var placement: Placement?
     /// Of the job it would stand behind, if that is the place.
     public var behindName: String?
+    public var frames: FrameSet?
     /// The first job of somebody else that it would go ahead of.
     public var ahead: JobID?
     public var aheadName: String?
@@ -80,7 +83,8 @@ public struct ChangeRequest: Codable, Hashable, Sendable, Identifiable {
 
     public init(
         id: Int, state: State, kind: Kind, job: JobID, name: String, placement: Placement? = nil,
-        behindName: String? = nil, ahead: JobID? = nil, aheadName: String? = nil, requestedBy: String,
+        behindName: String? = nil, ahead: JobID? = nil, aheadName: String? = nil, frames: FrameSet? = nil,
+        requestedBy: String,
         why: String? = nil, at: Date,
         answeredAt: Date? = nil
     ) {
@@ -93,6 +97,7 @@ public struct ChangeRequest: Codable, Hashable, Sendable, Identifiable {
         self.behindName = behindName
         self.ahead = ahead
         self.aheadName = aheadName
+        self.frames = frames
         self.requestedBy = requestedBy
         self.why = why
         self.at = at
@@ -144,6 +149,10 @@ extension Reading {
         case .stopAfterFrame: return "Stop \(request.name) after this frame?"
         case .approve: return "Approve the test frames of \(request.name)?"
         case nil: break
+        }
+        if request.kind == .rerender {
+            let frames = request.frames.map { "\($0.count == 1 ? "frame" : "frames") \($0)" } ?? "frames"
+            return "Render \(frames) of \(request.name) again?"
         }
         guard request.kind == .move else { return "Change \(request.name)?" }
         let name = request.name

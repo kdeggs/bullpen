@@ -195,6 +195,8 @@ extension JobReport {
         }
 
         public var current: Current?
+        /// Finished frames that render again. Until then, the version before is there.
+        public var framesAgain: FrameSet?
         /// What the finished frames take on the drive, as far as it is known.
         public var bytes: Int64?
         /// What the others should take. An estimate.

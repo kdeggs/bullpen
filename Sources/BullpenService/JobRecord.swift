@@ -68,6 +68,10 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         public var shortOfMemoryAt: Date?
         /// The drive that copies go to. Another one with the same name isn't used.
         public var copyDrive: String?
+        /// Finished frames that render again. Each keeps its record and its files until the new version is in place.
+        public var again: FrameSet?
+        /// Frames that the checks have sent back once already.
+        public var sentBack: FrameSet?
         /// What the owner should know about the output folder.
         public var warnings: [String]?
         /// The drive the frames go to. Another one with the same name isn't used.

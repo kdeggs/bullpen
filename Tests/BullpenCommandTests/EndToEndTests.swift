@@ -594,6 +594,67 @@ final class EndToEndTests: Sendable {
         #expect(try await bullpen("check", "nothing", variables: nowhere).aside.contains("can't be opened"))
     }
 
+    @Test(
+        "Only the chosen frames render again, the version before is kept, and a try that fails changes nothing"
+    )
+    func rerender() async throws {
+        let out = folder.appending(path: "out")
+        func made() throws -> [String: Date] {
+            let names = try FileManager.default.contentsOfDirectory(atPath: out.path).filter {
+                !$0.hasPrefix(".")
+            }
+            return try Dictionary(
+                uniqueKeysWithValues: names.map {
+                    let file = try FileManager.default.attributesOfItem(atPath: out.appending(path: $0).path)
+                    return ($0, file[.modificationDate] as! Date)
+                })
+        }
+        #expect(
+            try await bullpen(
+                "add", "--cpu", "--memory", "1MB", "--frames", "1-5", "--to", "out", "--", "./render.sh",
+                "{frame}",
+                "{into}"
+            ).code == 0)
+        #expect(try await bullpen("wait", "1", "--timeout", "30s").code == 0)
+        let before = try made()
+        #expect(before.count == 5)
+        try await Task.sleep(for: .milliseconds(1100))
+        #expect(try await bullpen("mark", "1", "2,4").output.contains("marked 2,4"))
+        #expect(try await bullpen("mark", out.path, "4", "--off").output.contains("marked 2"))
+        #expect(try await bullpen("mark", "1", "3", "--as", "Codex").code == 4)
+        #expect(try await bullpen("mark", "1", "3").code == 0)
+        let again = try await bullpen("rerender", "1", "--marked")
+        #expect(
+            again.code == 0 && again.output.contains("Frames 2-3 will render again"),
+            "\(again.output)\(again.aside)")
+        #expect(try await bullpen("wait", "1", "--timeout", "30s").code == 0)
+        let after = try made()
+        #expect(after.keys.sorted() == before.keys.sorted())
+        #expect(before.keys.filter { before[$0] != after[$0] }.sorted() == ["2.png", "3.png"])
+        #expect(try await bullpen("mark", "1").output.contains("no frames are marked"))
+        #expect(try await bullpen("show", "1").output.contains("5 of 5"))
+
+        // From now on, the program fails.
+        try "#!/bin/sh\nexit 3\n".write(
+            to: folder.appending(path: "render.sh"), atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o755], ofItemAtPath: folder.appending(path: "render.sh").path)
+        #expect(try await bullpen("rerender", out.path + "/", "5").code == 0)
+        #expect(try await bullpen("wait", "1", "--timeout", "30s").code == 0)
+        #expect(try made() == after)
+        #expect(try await bullpen("log", "1").output.contains("The earlier version of frame 5 stays"))
+        #expect(try await bullpen("show", "1").output.contains("5 of 5"))
+
+        #expect(try await bullpen("rerender", "1", "9").aside.contains("has no finished frame 9"))
+        #expect(try await bullpen("rerender", "1").code == 2)
+        #expect(
+            try await bullpen("rerender", "/nowhere", "1").aside.contains(
+                "Bullpen didn't render into /nowhere"))
+        let asked = try await bullpen("rerender", "1", "1", "--as", "Codex", "--why", "The sky is wrong")
+        #expect(asked.code == 4)
+        #expect(try await bullpen("requests").output.contains("again?"))
+    }
+
     @Test("A preset is saved once and used by name")
     func presets() async throws {
         #expect(try await bullpen("presets").output.hasPrefix("No presets yet."))

@@ -42,6 +42,8 @@ public struct Settings: Hashable, Sendable {
     /// On battery at or below this percentage, nothing renders.
     public var battery: Int? = 20
     public var hours: Hours?
+    /// Whether frames that the checks find something wrong with render again by themselves, once.
+    public var rerendersFlagged = false
     /// After a GPU reset, nothing starts for this many seconds.
     public var resetWait: Double = 2 * 60
 
@@ -167,6 +169,14 @@ extension Settings {
             set: { settings, text in
                 guard let number = Int(text), 0...20 ~= number else { return false }
                 settings.retries = number
+                return true
+            }),
+        Key(
+            name: "rerender-flagged", title: "Render flagged frames again", hint: "on or off",
+            typed: { $0.rerendersFlagged ? "on" : "off" }, shown: { $0.rerendersFlagged ? "Once" : "Off" },
+            set: { settings, text in
+                guard ["on", "off"].contains(text) else { return false }
+                settings.rerendersFlagged = text == "on"
                 return true
             }),
         Key(

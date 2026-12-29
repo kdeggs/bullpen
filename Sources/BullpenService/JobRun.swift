@@ -175,7 +175,8 @@ public actor JobRun {
             }
             let known = try store.frames(of: id)
             let next = job.order(of: frames).next(
-                done: FrameSet(known.filter { $0.state == .done }.map(\.frame)),
+                done: FrameSet(known.filter { $0.state == .done }.map(\.frame))
+                    .subtracting(job.findings.again ?? FrameSet()),
                 setAside: FrameSet(known.filter { $0.state == .failed }.map(\.frame)),
                 isApproved: job.isApproved)
             switch next {
@@ -478,6 +479,8 @@ public actor JobRun {
         let name = stagingName(frame)
         defer { now.withLock { $0 = nil } }
         var reason: String?
+        // Unless a new version gets into its place, everything stays as it was.
+        let earlier = try store.finished(FrameSet([frame]), of: id, limit: 1).first
         let before = min(try store.job(id)?.findings.failedTries?[frame] ?? 0, rules.retries)
         for attempt in (before + 1)...(rules.retries + 1) {
             if attempt > before + 1 { try await waitForRetry() }
@@ -523,10 +526,16 @@ public actor JobRun {
             // drive was the reason, because then `cleanUp` ends the run.
             try store.change(id) { $0.findings.failedTries = [frame: attempt] }
         }
-        try store.record(
-            FrameRecord(
-                job: id, frame: frame, state: .failed, files: [], attempts: rules.retries + 1,
-                scene: try store.job(id)?.findings.version, reason: reason, at: clock()))
+        if let earlier {
+            try store.record(earlier)
+            try isOver(frame)
+            note(.setAside, "The earlier version of frame \(frame) stays")
+        } else {
+            try store.record(
+                FrameRecord(
+                    job: id, frame: frame, state: .failed, files: [], attempts: rules.retries + 1,
+                    scene: try store.job(id)?.findings.version, reason: reason, at: clock()))
+        }
         try forgetTries(of: frame)
     }
 
@@ -588,7 +597,8 @@ public actor JobRun {
         }
         do {
             let (expected, now) = (size, clock())
-            let replaces = job.request.replaces
+            let isAgain = try store.job(id)?.findings.again?.contains(record.frame) == true
+            let replaces = job.request.replaces || isAgain
             let checks = try await onDrive(placer.output) {
                 try placer.place(name, replacing: replaces, size: expected, now: now).checks
             }
@@ -613,6 +623,16 @@ public actor JobRun {
         }
         record.state = .done
         try store.record(record)
+        try isOver(record.frame)
+    }
+
+    /// Whatever became of it, the frame doesn't have to render again any more.
+    private func isOver(_ frame: Int) throws {
+        guard try store.job(id)?.findings.again?.contains(frame) == true else { return }
+        try store.change(id) {
+            let left = $0.findings.again?.subtracting(FrameSet([frame]))
+            $0.findings.again = left?.isEmpty == false ? left : nil
+        }
     }
 
     private nonisolated func report(_ frame: Int, _ done: Int, _ total: Int) {

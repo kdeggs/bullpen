@@ -175,6 +175,8 @@ public actor Desk {
         case LogAsk.name: return try await reply(LogAsk.self) { try log($0) }
         case AddAsk.name: return try await reply(AddAsk.self) { try await add($0) }
         case PresetsAsk.name: return try await reply(PresetsAsk.self) { try presets($0) }
+        case RerenderAsk.name: return try await reply(RerenderAsk.self) { try await rerender($0) }
+        case MarkAsk.name: return try await reply(MarkAsk.self) { try mark($0) }
         case FramesAsk.name:
             return try await reply(FramesAsk.self) { ask in
                 try await engine.frames(of: ask.job, since: ask.since)
@@ -364,12 +366,72 @@ public actor Desk {
         let owner = Sender(name: "You", isPerson: true)
         if let action = request.kind.action {
             _ = try await control(ControlAsk(job: request.job, action: action, sender: owner))
+        } else if request.kind == .rerender, let frames = request.frames {
+            try await engine.rerender(request.job, frames)
         } else if request.kind == .move, let placement = request.placement {
             try await engine.place(request.job, placement, byOwner: true)
         } else {
             throw Problem(
                 .notPossibleNow, "This version of Bullpen doesn't know what request \(request.id) asks for")
         }
+    }
+
+    /// By number, or the newest one that rendered into a folder.
+    private func find(_ id: JobID?, in folder: String?) throws -> JobRecord {
+        if let id { return try find(id) }
+        guard let folder else { throw Problem(.badRequest, "Say which job, or which folder") }
+        func real(_ path: String) -> [String] { URL(filePath: path).resolvingSymlinksInPath().pathComponents }
+        let place = real(folder)
+        let found = try store.everyJob().last {
+            guard $0.startedAt != nil, !$0.isWhole, let its = $0.findings.folder ?? $0.request.folder else {
+                return false
+            }
+            return its == folder || real(its) == place
+        }
+        guard let found else {
+            throw Problem(
+                .noSuchJob,
+                "Bullpen didn't render into \(folder), so it doesn't know how. Use your own command for those frames"
+            )
+        }
+        return found
+    }
+
+    private func rerender(_ ask: RerenderAsk) async throws -> JobReport {
+        let job = try find(ask.job, in: ask.folder)
+        guard !job.isWhole, !job.request.isTurn else {
+            throw Problem(
+                .notPossibleNow, "\(job.request.name) runs as one piece, so single frames can't render again")
+        }
+        let frames = try ask.frames ?? store.marked(of: job.id)
+        guard !frames.isEmpty else {
+            throw Problem(.badRequest, "No frames are marked, so say which ones to render again")
+        }
+        guard ask.sender.owns(job.request.sender) else {
+            throw try requests.ask(.rerender, job, frames: frames, by: ask.sender, why: ask.why)
+        }
+        try await engine.rerender(job.id, frames)
+        return try await report(job.id, isDetailed: true)
+    }
+
+    private func mark(_ ask: MarkAsk) throws -> MarkAsk.Answer {
+        let job = try find(ask.job, in: ask.folder)
+        if let isMarked = ask.isMarked {
+            guard ask.sender.owns(job.request.sender) else {
+                throw Problem(
+                    .needsApproval, "Job \(job.id) belongs to \(job.request.sender.name), and so do its marks"
+                )
+            }
+            if isMarked {
+                guard let frames = ask.frames, frames.count <= 100_000 else {
+                    throw Problem(.badRequest, "Say which frames to mark")
+                }
+                try store.mark(frames, of: job.id)
+            } else {
+                try store.unmark(try ask.frames ?? store.marked(of: job.id), of: job.id)
+            }
+        }
+        return .init(job: job.id, name: job.request.name, marked: try store.marked(of: job.id))
     }
 
     private func control(_ ask: ControlAsk) async throws -> JobReport {

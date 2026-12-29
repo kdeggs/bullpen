@@ -26,7 +26,7 @@ public final class Store: @unchecked Sendable {
     }
 
     /// The version of the tables. A newer Bullpen adds steps to `prepare`, and never changes an old one.
-    private static let version = 6
+    private static let version = 7
 
     /// - Parameter patience: How long an earlier service may take to let go of the queue.
     public init(folder: URL, patience: Duration = .seconds(5)) throws {
@@ -126,6 +126,15 @@ public final class Store: @unchecked Sendable {
                         job INTEGER NOT NULL REFERENCES job (id) ON DELETE CASCADE, frame INTEGER NOT NULL,
                         digest TEXT NOT NULL, look TEXT, PRIMARY KEY (job, frame)) WITHOUT ROWID
                     """)
+            }
+            if current < 7 {
+                try database.run(
+                    """
+                    CREATE TABLE mark (
+                        job INTEGER NOT NULL REFERENCES job (id) ON DELETE CASCADE, frame INTEGER NOT NULL,
+                        PRIMARY KEY (job, frame)) WITHOUT ROWID
+                    """)
+                try database.run("ALTER TABLE request ADD COLUMN frames TEXT")
             }
             // Only makes a question faster, so older versions don't have to know.
             try database.run("CREATE INDEX IF NOT EXISTS eventKind ON event (kind, number)")
@@ -375,6 +384,32 @@ public final class Store: @unchecked Sendable {
         }
     }
 
+    // MARK: Marks
+
+    func marked(of job: JobID) throws -> FrameSet {
+        FrameSet(
+            try locked {
+                try $0.run("SELECT frame FROM mark WHERE job = ?", [Self.value(job)]).map {
+                    try $0.integer("frame")
+                }
+            })
+    }
+    func mark(_ frames: FrameSet, of job: JobID) throws {
+        try setMarks("INSERT OR IGNORE INTO mark (job, frame) VALUES (?, ?)", frames, job)
+    }
+    func unmark(_ frames: FrameSet, of job: JobID) throws {
+        try setMarks("DELETE FROM mark WHERE job = ? AND frame = ?", frames, job)
+    }
+    private func setMarks(_ change: String, _ frames: FrameSet, _ job: JobID) throws {
+        try locked { database in
+            try database.together {
+                for frame in frames.frames {
+                    try database.run(change, [Self.value(job), .integer(Int64(frame))])
+                }
+            }
+        }
+    }
+
     // MARK: Looks
 
     private static let isToSee = """
@@ -597,6 +632,7 @@ public final class Store: @unchecked Sendable {
         var job: JobID
         var placement: Placement?
         var ahead: JobID?
+        var frames: FrameSet?
         var sender: Sender
         var why: String?
         var at: Date
@@ -607,13 +643,15 @@ public final class Store: @unchecked Sendable {
         try locked { database in
             try database.run(
                 """
-                INSERT INTO request (state, kind, job, placement, ahead, sender, why, at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO request (state, kind, job, placement, ahead, frames, sender, why, at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     .text(request.state.rawValue), .text(request.kind.rawValue), Self.value(request.job),
                     request.placement.map { .text($0.description) } ?? .null,
-                    request.ahead.map(Self.value) ?? .null, .text(try Self.json(request.sender)),
+                    request.ahead.map(Self.value) ?? .null,
+                    request.frames.map { .text($0.description) } ?? .null,
+                    .text(try Self.json(request.sender)),
                     request.why.map { .text($0) } ?? .null, Self.value(request.at),
                 ])
             var request = request
@@ -702,6 +740,7 @@ public final class Store: @unchecked Sendable {
                     kind: .init(rawValue: try row.text("kind")), job: JobID(try row.integer("job")),
                     placement: row.isNull("placement") ? nil : Placement(try row.text("placement")),
                     ahead: row.isNull("ahead") ? nil : JobID(try row.integer("ahead")),
+                    frames: row.isNull("frames") ? nil : try FrameSet(parsing: try row.text("frames")),
                     sender: try Self.value(try row.text("sender")),
                     why: row.isNull("why") ? nil : try row.text("why"), at: Self.date(try row.real("at")),
                     answeredAt: row.isNull("answeredAt") ? nil : Self.date(try row.real("answeredAt")))

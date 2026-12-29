@@ -16,10 +16,10 @@ struct Requests: Sendable {
     /// Keeps a request and refuses with its number. Asking for the same thing again changes nothing but the reason.
     func ask(
         _ kind: ChangeRequest.Kind, _ job: JobRecord, to placement: Placement? = nil, ahead: JobRecord? = nil,
-        by sender: Sender, why: String?
+        frames: FrameSet? = nil, by sender: Sender, why: String?
     ) throws -> Problem {
-        try check(kind, job.id, to: placement, by: sender, why: why)
-        let request = try keep(kind, job, to: placement, ahead: ahead, by: sender, why: why)
+        try check(kind, job.id, to: placement, frames: frames, by: sender, why: why)
+        let request = try keep(kind, job, to: placement, ahead: ahead, frames: frames, by: sender, why: why)
         // Going ahead of somebody is what needs the owner only if the job is the sender's own.
         let whose = sender.owns(job.request.sender) ? ahead ?? job : job
         return Problem(
@@ -30,14 +30,14 @@ struct Requests: Sendable {
 
     /// Whether a request would be kept. Asked before anything else happens, so that a refusal changes nothing.
     func check(
-        _ kind: ChangeRequest.Kind, _ job: JobID?, to placement: Placement? = nil, by sender: Sender,
-        why: String?
+        _ kind: ChangeRequest.Kind, _ job: JobID?, to placement: Placement? = nil,
+        frames: FrameSet? = nil, by sender: Sender, why: String?
     ) throws {
         guard why?.count ?? 0 <= 1000 else {
             throw Problem(.badRequest, "A reason can have up to 1,000 characters")
         }
         let open = try open(by: sender)
-        if let job, Self.same(kind, job, placement, in: open) != nil { return }
+        if let job, Self.same(kind, job, placement, frames, in: open) != nil { return }
         guard open.count < Self.mostOpen else {
             throw Problem(.notPossibleNow, "\(open.count) of your requests wait for an answer already")
         }
@@ -48,25 +48,27 @@ struct Requests: Sendable {
         try store.openRequests().filter { sender.owns($0.sender) || sender == $0.sender }
     }
     private static func same(
-        _ kind: ChangeRequest.Kind, _ job: JobID, _ placement: Placement?, in open: [Store.RequestRecord]
+        _ kind: ChangeRequest.Kind, _ job: JobID, _ placement: Placement?, _ frames: FrameSet?,
+        in open: [Store.RequestRecord]
     ) -> Store.RequestRecord? {
-        open.first { $0.kind == kind && $0.job == job && $0.placement == placement }
+        open.first { $0.kind == kind && $0.job == job && $0.placement == placement && $0.frames == frames }
     }
 
     /// Keeps what `check` let through.
     func keep(
         _ kind: ChangeRequest.Kind, _ job: JobRecord, to placement: Placement? = nil, ahead: JobRecord? = nil,
-        by sender: Sender, why: String?
+        frames: FrameSet? = nil, by sender: Sender, why: String?
     ) throws -> Store.RequestRecord {
         let why = why.flatMap { $0.isEmpty ? nil : $0 }
-        if let same = Self.same(kind, job.id, placement, in: try open(by: sender)) {
+        if let same = Self.same(kind, job.id, placement, frames, in: try open(by: sender)) {
             if let why { try store.change(request: same.id, why: why) }
             return same
         }
         let now = Date()
         let request = try store.add(
             .init(
-                kind: kind, job: job.id, placement: placement, ahead: ahead?.id, sender: sender, why: why,
+                kind: kind, job: job.id, placement: placement, ahead: ahead?.id, frames: frames,
+                sender: sender, why: why,
                 at: now))
         store.note(
             .requested, "Request \(request.id) by \(sender.name): \(question(request))", for: job.id, at: now)
@@ -128,7 +130,8 @@ struct Requests: Sendable {
             id: request.id, state: request.state, kind: request.kind, job: request.job,
             name: job.request.name,
             placement: request.placement, behindName: try behind(request.placement), ahead: request.ahead,
-            aheadName: try request.ahead.flatMap(store.job)?.request.name, requestedBy: request.sender.name,
+            aheadName: try request.ahead.flatMap(store.job)?.request.name, frames: request.frames,
+            requestedBy: request.sender.name,
             why: request.why, at: request.at, answeredAt: request.answeredAt)
     }
 
