@@ -192,6 +192,12 @@ struct NewRender: Equatable {
             }
         }
         apply(options)
+        guard !hasFrames else { return }
+        // A command in one piece has no fields for these here, and still gets all of them.
+        further = options
+        (further.command, further.priority) = (nil, nil)
+        (frames, testFrames, firstFrames, folder, copyTo) = ("", "", "", "", "")
+        (everyNth, restInBackground, allowsPauses) = (1, false, true)
     }
 
     /// The whole job for a file in this folder. Whatever is in the folder too is named from there, so that the folder can
@@ -200,6 +206,9 @@ struct NewRender: Equatable {
         let (words, runsIn) = try program()
         guard waitsFor == nil else {
             throw Incomplete(sentence: "A job file can't wait for one job. Choose None under Wait for")
+        }
+        if priority == .manual, case .byHand(.after) = place {
+            throw Incomplete(sentence: "A job file can't stand behind one job. Choose another place")
         }
         guard source != .command || runsIn == directory else {
             throw Incomplete(sentence: "Save it in the folder that the command runs in")

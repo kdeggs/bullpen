@@ -65,6 +65,10 @@ public struct FrameCopy: Sendable {
             else {
                 throw Problem.sameFolder
             }
+            // Then every frame would be missing, and that is one problem and not thousands.
+            guard try moves.look(source.resolvingSymlinksInPath())?.isFolder == true else {
+                throw Problem.system("The output folder \(source.lastPathComponent) isn't there")
+            }
             let now = try FrameDigest.of(files, in: source)
             if let digest, digest != now { throw Problem.changed(files.first ?? "The frame") }
             try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)

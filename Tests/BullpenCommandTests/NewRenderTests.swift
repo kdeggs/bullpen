@@ -135,6 +135,11 @@ struct NewRenderTests {
         var waits = NewRender()
         (waits.scene, waits.waitsFor) = (place + "/a.blend", JobID(3))
         #expect(throws: NewRender.Incomplete.self) { _ = try waits.jobFile(in: place) }
+        (waits.waitsFor, waits.priority, waits.place) = (nil, .manual, .byHand(.after(JobID(12))))
+        #expect(throws: NewRender.Incomplete.self) { _ = try waits.jobFile(in: place) }
+        try check(#"{"command": "./all.sh", "to": "out", "no-pauses": true, "memory": "18GB"}"#) {
+            $0.folder == place + "/out" && $0.allowPauses == false && $0.memoryBytes == 18 << 30
+        }
         try check(#"{"command": "./r.sh {frame} {into}", "to": "out", "frames": "1,3", "priority": "hold"}"#)
         {
             $0.directory == place && $0.frameCommand?.count == 3 && $0.placement == .byHand(.hold)

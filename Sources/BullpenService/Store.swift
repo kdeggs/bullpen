@@ -394,26 +394,37 @@ public final class Store: @unchecked Sendable {
     }
 
     /// Finished frames that aren't copied yet, with the contents of earlier copies.
+    ///
+    /// A copy that an earlier job made of the same frame, from the same folder to the same one, is one of ours as well.
+    /// Another shot that shares only the folder for copies isn't.
     func framesToCopy(of job: JobID, except: [Int] = [], limit: Int) throws -> [(
         frame: FrameRecord, earlier: [String: String]
     )] {
         try locked { database in
-            // A copy of the same frame by an earlier job for the same folder is one of ours as well.
-            let same = """
-                SELECT other.files FROM copy AS other JOIN job AS its ON its.id = other.job
-                WHERE other.frame = frame.frame
-                AND json_extract(its.request, '$.copyTo') = json_extract(job.request, '$.copyTo')
-                ORDER BY other.job DESC LIMIT 1
+            let due = try database.run(
                 """
-            return try database.run(
-                """
-                SELECT frame.*, ifnull(copy.files, (\(same))) AS earlier \(Self.withCopies)
+                SELECT frame.*, copy.files AS earlier \(Self.withCopies)
                 WHERE frame.job = ? AND \(Self.isToCopy)
                 AND frame.frame NOT IN (\(except.map(String.init).joined(separator: ",")))
-                ORDER BY frame.at, frame.frame LIMIT ?
-                """, [Self.value(job), .integer(Int64(limit))]
-            ).map {
-                (try Self.frame($0), $0.isNull("earlier") ? [:] : try Self.value(try $0.text("earlier")))
+                ORDER BY frame.frame LIMIT ?
+                """, [Self.value(job), .integer(Int64(limit))])
+            guard !due.isEmpty else { return [] }
+            let place = """
+                ifnull(json_extract(findings, '$.folder'), json_extract(request, '$.folder'))
+                """
+            let same = try database.run(
+                """
+                SELECT id FROM job, (SELECT \(place) AS its, json_extract(request, '$.copyTo') AS goal FROM job WHERE id = ?)
+                WHERE id != ? AND json_extract(request, '$.copyTo') = goal AND \(place) = its
+                """, [Self.value(job), Self.value(job)]
+            ).map { "\(try $0.integer("id"))" }.joined(separator: ",")
+            return try due.map { row in
+                let frame = try Self.frame(row)
+                if !row.isNull("earlier") { return (frame, try Self.value(try row.text("earlier"))) }
+                let other = try database.run(
+                    "SELECT files FROM copy WHERE job IN (\(same)) AND frame = ? ORDER BY job DESC LIMIT 1",
+                    [.integer(Int64(frame.frame))])
+                return (frame, try other.first.map { try Self.value(try $0.text("files")) } ?? [:])
             }
         }
     }

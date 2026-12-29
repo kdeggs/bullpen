@@ -22,10 +22,11 @@ final class CopiesTests {
     deinit { try? FileManager.default.removeItem(at: root) }
 
     private func copies() -> Copies { Copies(store: store) { [time] in time.withLock { $0 } } }
-    private func job(copyTo: String?) throws -> JobID {
+    private func job(copyTo: String?, folder: URL? = nil) throws -> JobID {
         var request = JobRecord.Request(
             name: "shot", command: ["x"], directory: "/", environment: [:], sender: Sender(name: "You"),
-            folder: frames.path, frames: FrameSet(1...30), workload: .cpu, waitsFor: [], allowPauses: true)
+            folder: (folder ?? frames).path, frames: FrameSet(1...30), workload: .cpu, waitsFor: [],
+            allowPauses: true)
         request.copyTo = copyTo
         return try store.add(request, at: time.withLock { $0 }).id
     }
@@ -127,6 +128,52 @@ final class CopiesTests {
         await copies().copyDue()
         #expect(there() == ["1.png": "second"])
         #expect(try store.copiesLeft(of: second) == 0)
+    }
+
+    @Test("Two shots with the same folder for copies never replace each other's")
+    func sharedFolder() async throws {
+        let first = try job(copyTo: target.path)
+        try finish(1, of: first, "shot A")
+        await copies().copyDue()
+        let other = root.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let second = try job(copyTo: target.path, folder: other)
+        try Data("shot B".utf8).write(to: other.appending(path: "1.png"))
+        try store.record(
+            FrameRecord(
+                job: second, frame: 1, state: .done, files: ["1.png"], attempts: 1,
+                digest: try FrameDigest.of(["1.png"], in: other), at: time.withLock { $0 }))
+        let copies = copies()
+        await copies.copyDue()
+        #expect(there() == ["1.png": "shot A"])
+        #expect(
+            await copies.problem(of: second) == "Another file named 1.png is in the folder for copies already"
+        )
+    }
+
+    @Test("Many frames with a problem are one line in the log, also over hours and without the folder")
+    func oneLine() async throws {
+        let job = try job(copyTo: target.path)
+        for frame in 1...30 { try finish(frame, of: job, "frame \(frame)") }
+        try FileManager.default.moveItem(at: frames, to: root.appending(path: "away"))
+        let copies = copies()
+        for _ in 0..<12 {
+            await copies.copyDue()
+            time.withLock { $0 += 301 }
+        }
+        #expect(await copies.problem(of: job) == "The output folder frames isn't there")
+        #expect(
+            try store.events(of: job).map(\.text) == [
+                "Frame 1 isn't copied yet. The output folder frames isn't there"
+            ])
+        try FileManager.default.moveItem(at: root.appending(path: "away"), to: frames)
+        for frame in [3, 9] { try Data("mine".utf8).write(to: frames.appending(path: "\(frame).png")) }
+        for _ in 0..<12 {
+            await copies.copyDue()
+            time.withLock { $0 += 301 }
+        }
+        #expect(there().count == 28)
+        #expect(try store.events(of: job).count <= 3)
     }
 
     @Test("A locked frame is copied, and the copy isn't locked")

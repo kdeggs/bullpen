@@ -1433,18 +1433,18 @@ public actor Engine {
         let copies = (try? store.copiesLeft(of: job.id)).map { left + Int64($0) * each } ?? left
         let copyTo = job.request.copyTo
         let isSame = copyTo.map { drive($0) == drive(folder) } ?? false
-        func warning(_ what: String, _ need: Int64, _ path: String) -> String? {
+        func warning(_ what: String, _ need: Int64, _ path: String, keep: Int64) -> String? {
             guard let free = freeSpace(path), need > 0 else { return nil }
-            let room = max(0, free - limits.lowestDiskSpace)
-            guard need > room else { return nil }
-            return "\(what) need about \(Words.disk(need)). Their drive has \(Words.disk(free)) free, and "
-                + "\(Words.disk(limits.lowestDiskSpace)) of it stay free"
+            guard need > max(0, free - keep) else { return nil }
+            return "\(what) need about \(Words.disk(need)). Their drive has \(Words.disk(free)) free"
+                + (keep > 0 ? ", and \(Words.disk(keep)) of it stay free" : "")
         }
         return [
             warning(
                 isSame ? "The frames that are left and their copies" : "The frames that are left",
-                isSame ? left + copies : left, folder),
-            isSame ? nil : copyTo.flatMap { warning("The copies that are left", copies, $0) },
+                isSame ? left + copies : left, folder, keep: limits.lowestDiskSpace),
+            // Copies go on until the drive is full.
+            isSame ? nil : copyTo.flatMap { warning("The copies that are left", copies, $0, keep: 0) },
         ].compactMap(\.self)
     }
 

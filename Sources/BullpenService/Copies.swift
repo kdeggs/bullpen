@@ -18,6 +18,8 @@ public actor Copies {
     private var troubles: [JobID: Trouble] = [:]
     /// Frames that can't be copied while the others can.
     private var frameTroubles: [JobID: [Int: Trouble]] = [:]
+    /// Jobs whose log says that something can't be copied.
+    private var said: Set<JobID> = []
     /// Each job on its own, so that a drive that hangs holds up nobody else.
     private var busy: [JobID: Task<Bool, Never>] = [:]
     private static let mostAtOnce = 20
@@ -40,24 +42,25 @@ public actor Copies {
         for id in jobs where busy[id] == nil && (troubles[id].map { $0.until <= now } ?? true) {
             busy[id] = Task(priority: .utility) { await copy(id) }
         }
-        var isMore = false
-        for task in busy.values where await Self.value(of: task, within: .seconds(5)) == true {
-            isMore = true
+        // Whatever takes longer goes on by itself.
+        let (answers, answer) = AsyncStream<Bool?>.makeStream()
+        let tasks = Array(busy.values)
+        for task in tasks { Task { answer.yield(await task.value) } }
+        let limit = Task {
+            try? await Task.sleep(for: .seconds(5))
+            answer.yield(nil)
+        }
+        defer { limit.cancel() }
+        var (left, isMore) = (tasks.count, false)
+        guard left > 0 else { return false }
+        for await one in answers {
+            guard let one else { break }
+            isMore = isMore || one
+            left -= 1
+            if left == 0 { break }
         }
         return isMore
     }
-
-    /// `nil` if it takes longer. It goes on by itself.
-    private static func value(of task: Task<Bool, Never>, within time: Duration) async -> Bool? {
-        let (answers, answer) = AsyncStream<Bool?>.makeStream()
-        Task { answer.yield(await task.value) }
-        Task {
-            try? await Task.sleep(for: time)
-            answer.yield(nil)
-        }
-        return await answers.first { _ in true } ?? nil
-    }
-
     private func copy(_ id: JobID) async -> Bool {
         defer { busy[id] = nil }
         let now = clock()
@@ -84,8 +87,9 @@ public actor Copies {
                     drive = found
                     try store.change(id) { $0.findings.copyDrive = found }
                 }
-                let wasStuck = troubles.removeValue(forKey: id) != nil
-                if frameTroubles[id]?.removeValue(forKey: frame.frame) != nil || wasStuck {
+                troubles[id] = nil
+                frameTroubles[id]?[frame.frame] = nil
+                if frameTroubles[id]?.isEmpty ?? true, said.remove(id) != nil {
                     store.note(.changed, "Frames are copied again", for: id, at: clock())
                 }
             } catch {
@@ -106,16 +110,14 @@ public actor Copies {
         return due.count == Self.mostAtOnce
     }
 
-    /// Says the same thing once, also across a restart.
+    /// Says once that something is wrong, until everything is copied again. The job itself says what is wrong now.
     private func note(_ text: String, for id: JobID) {
-        let same = text.drop { $0 != "." }
+        guard said.insert(id).inserted else { return }
+        // The service before may have said it already.
         let last = try? store.events(of: id).last { $0.text.contains("copied") }
-        guard last?.text.hasSuffix(same) != true || last?.text.contains("isn't copied") != true else {
-            return
-        }
+        guard last?.text.contains("isn't copied yet") != true else { return }
         store.note(.changed, text, for: id, at: clock())
     }
-
     private static func folder(_ path: String) -> URL { URL(filePath: path, directoryHint: .isDirectory) }
 
     /// Which drive the folder is on. It has to be there, and to be the same as before.

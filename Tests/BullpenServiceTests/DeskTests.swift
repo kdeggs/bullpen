@@ -609,6 +609,11 @@ struct DeskTests {
         #expect(
             tight.hasPrefix("The frames that are left need about 7.1 GB. Their drive has 52 GB free"),
             "\(tight)")
+        // A drive only for copies may fill up to the end.
+        try store.change(opening) { $0.request.copyTo = "/Volumes/Second/one" }
+        let both = try #require(try await client.ask(ShowAsk(job: opening)).details?.warnings)
+        #expect(both.count == 1 && both[0].hasPrefix("The frames"), "\(both)")
+        try store.change(opening) { $0.request.copyTo = nil }
         mac.state.withLock { $0.freeDisk = nil }
         let again = try await client.ask(
             PreviewAsk(job: add("opening", from: person) { $0.frames = FrameSet(1...10) }))
