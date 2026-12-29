@@ -175,6 +175,10 @@ public actor Desk {
         case LogAsk.name: return try await reply(LogAsk.self) { try log($0) }
         case AddAsk.name: return try await reply(AddAsk.self) { try await add($0) }
         case PresetsAsk.name: return try await reply(PresetsAsk.self) { try presets($0) }
+        case FramesAsk.name:
+            return try await reply(FramesAsk.self) { ask in
+                try await engine.frames(of: ask.job, since: ask.since)
+            }
         case FindAsk.name: return try await reply(FindAsk.self) { try await find($0.text) }
         case PreviewAsk.name:
             return try await reply(PreviewAsk.self) { ask in

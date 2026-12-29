@@ -552,6 +552,48 @@ final class EndToEndTests: Sendable {
         #expect(same.code == 2 && same.aside.contains("another folder"), "\(same.aside)")
     }
 
+    @Test("Checking a folder names what somebody should look at, changes nothing, and needs no service")
+    func check() async throws {
+        let shot = folder.appending(path: "shot")
+        try FileManager.default.createDirectory(at: shot, withIntermediateDirectories: true)
+        let picture = "/System/Library/CoreServices/DefaultDesktop.heic"
+        for frame in 1...6 {
+            let sips = Process()
+            sips.executableURL = URL(filePath: "/usr/bin/sips")
+            sips.arguments = ["-s", "format", "png", "-Z", frame == 4 ? "32" : "64", picture, "--out"]
+            sips.arguments! += [shot.appending(path: "a_000\(frame).png").path]
+            (sips.standardOutput, sips.standardError) = (FileHandle.nullDevice, FileHandle.nullDevice)
+            try sips.run()
+            sips.waitUntilExit()
+        }
+        let nowhere = ["BULLPEN_HOME": "/tmp/bullpen-none"]
+        let whole = try await bullpen("check", "shot", "--json", variables: nowhere)
+        let report = try whole.json(CheckCommand.Report.self)
+        #expect(whole.code == 1 && report.sequences.map(\.name) == ["a_####.png"])
+        #expect(report.sequences[0].found.map(\.frame) == [4])
+        #expect(report.sequences[0].found[0].flags.map(\.kind) == [.wrongSize])
+        let cut = shot.appending(path: "a_0002.png")
+        let data = try Data(contentsOf: cut)
+        try data.prefix(data.count / 2).write(to: cut)
+        try FileManager.default.removeItem(at: shot.appending(path: "a_0005.png"))
+        let text = try await bullpen("check", "shot", variables: nowhere)
+        #expect(text.code == 1 && text.output.contains("5 frames") && text.output.contains("3 passed"))
+        #expect(text.output.contains("Damaged file") && text.output.contains("Cut short"), "\(text.output)")
+        #expect(text.output.contains("Not there"))
+        for frame in [2, 4] {
+            try FileManager.default.removeItem(at: shot.appending(path: "a_000\(frame).png"))
+        }
+        // Nothing is wrong with the others, but three are missing in between.
+        let gaps = try await bullpen("check", "shot", variables: nowhere)
+        #expect(gaps.code == 1 && gaps.output.contains("3 passed") && gaps.output.contains("2,4-5"))
+        try FileManager.default.moveItem(
+            at: shot.appending(path: "a_0006.png"), to: shot.appending(path: "a_0005.png"))
+        // Not a frame number.
+        try Data("x".utf8).write(to: shot.appending(path: "b_9223372036854775807.png"))
+        #expect(try await bullpen("check", "shot", variables: nowhere).code == 0, "every second frame")
+        #expect(try await bullpen("check", "nothing", variables: nowhere).aside.contains("can't be opened"))
+    }
+
     @Test("A preset is saved once and used by name")
     func presets() async throws {
         #expect(try await bullpen("presets").output.hasPrefix("No presets yet."))

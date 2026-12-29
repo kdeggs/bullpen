@@ -26,7 +26,7 @@ public final class Store: @unchecked Sendable {
     }
 
     /// The version of the tables. A newer Bullpen adds steps to `prepare`, and never changes an old one.
-    private static let version = 5
+    private static let version = 6
 
     /// - Parameter patience: How long an earlier service may take to let go of the queue.
     public init(folder: URL, patience: Duration = .seconds(5)) throws {
@@ -116,6 +116,15 @@ public final class Store: @unchecked Sendable {
                     CREATE TABLE copy (
                         job INTEGER NOT NULL REFERENCES job (id) ON DELETE CASCADE, frame INTEGER NOT NULL,
                         digest TEXT NOT NULL, files TEXT NOT NULL, PRIMARY KEY (job, frame)) WITHOUT ROWID
+                    """)
+            }
+            if current < 6 {
+                // A picture that macOS can't open has no look, and the digest says that somebody tried.
+                try database.run(
+                    """
+                    CREATE TABLE look (
+                        job INTEGER NOT NULL REFERENCES job (id) ON DELETE CASCADE, frame INTEGER NOT NULL,
+                        digest TEXT NOT NULL, look TEXT, PRIMARY KEY (job, frame)) WITHOUT ROWID
                     """)
             }
             // Only makes a question faster, so older versions don't have to know.
@@ -219,10 +228,10 @@ public final class Store: @unchecked Sendable {
     private var frameChanges: [JobID: Int] = [:]
     func frameChanges(of job: JobID) -> Int { locked { _ in frameChanges[job] ?? 0 } }
 
-    /// Jobs with nothing left to copy, by how many changes their frames had then. Asked every few seconds, and a job can
-    /// have 100,000 frames.
+    /// Jobs whose frames are all copied, or all looked at, by how many changes they had then. Asked every few seconds, and
+    /// a job can have 100,000 frames.
     private var settled: [Settling: [JobID: Int]] = [:]
-    private enum Settling { case copies }
+    private enum Settling { case copies, looks }
 
     /// Only while the lock is held. Runs the question only if something has changed since nothing was due.
     private func due<Row>(_ kind: Settling, _ job: JobID, _ find: () throws -> [Row]) rethrows -> [Row] {
@@ -363,6 +372,78 @@ public final class Store: @unchecked Sendable {
                 "SELECT * FROM frame WHERE job = ? AND state = 'done' AND frame IN (\(numbers)) ORDER BY frame",
                 [Self.value(job)]
             ).map(Self.frame)
+        }
+    }
+
+    // MARK: Looks
+
+    private static let isToSee = """
+        frame.state = 'done' AND (look.digest IS NULL OR look.digest != ifnull(frame.digest, ''))
+        """
+    private static let withLooks = """
+        FROM frame LEFT JOIN look ON look.job = frame.job AND look.frame = frame.frame
+        """
+
+    /// Finished frames that nobody has looked at yet, the newest first.
+    func framesToSee(since: Date, or jobs: Set<JobID>, limit: Int, except: Set<JobID>) throws -> [FrameRecord]
+    {
+        func list(_ ids: Set<JobID>) -> String { ids.map { "\($0.number)" }.joined(separator: ",") }
+        return try locked { database in
+            // Job by job, because the table of frames has no order in time.
+            let known = try database.run(
+                """
+                SELECT id FROM job WHERE (ifnull(endedAt, startedAt) >= ? OR id IN (\(list(jobs))))
+                AND startedAt IS NOT NULL AND id NOT IN (\(list(except))) ORDER BY id DESC
+                """, [Self.value(since)])
+            for job in known {
+                let id = JobID(try job.integer("id"))
+                let found = try due(.looks, id) {
+                    try database.run(
+                        """
+                        SELECT frame.* \(Self.withLooks) WHERE frame.job = ? AND \(Self.isToSee)
+                        ORDER BY frame.frame LIMIT ?
+                        """, [Self.value(id), .integer(Int64(limit))])
+                }
+                if !found.isEmpty { return try found.map(Self.frame) }
+            }
+            return []
+        }
+    }
+
+    func record(look: FrameLook?, of frame: FrameRecord) throws {
+        try locked { database in
+            frameChanges[frame.job, default: 0] += 1
+            _ = try database.run(
+                "INSERT OR REPLACE INTO look (job, frame, digest, look) VALUES (?, ?, ?, ?)",
+                [
+                    Self.value(frame.job), .integer(Int64(frame.frame)), .text(frame.digest ?? ""),
+                    look.map { .text(try! Self.json($0)) } ?? .null,
+                ])
+        }
+    }
+
+    struct SeenFrame: Sendable {
+        var frame: FrameRecord
+        fileprivate var text: String?
+        var isSeen: Bool
+        /// Taken apart only when somebody needs it, because that takes a moment for a long job, and the queue file is locked
+        /// while it is read.
+        var look: FrameLook? { text.flatMap { try? Store.value($0) } }
+    }
+
+    /// Every finished frame with its look, by number.
+    func framesWithLooks(of job: JobID) throws -> [SeenFrame] {
+        try locked { database in
+            try database.run(
+                """
+                SELECT frame.*, look.look AS seen, \(Self.isToSee) AS isToSee \(Self.withLooks)
+                WHERE frame.job = ? AND frame.state = 'done' ORDER BY frame.frame
+                """, [Self.value(job)]
+            ).map { row in
+                let isSeen = try row.integer("isToSee") == 0
+                let text = isSeen && !row.isNull("seen") ? try row.text("seen") : nil
+                return SeenFrame(frame: try Self.frame(row), text: text, isSeen: isSeen)
+            }
         }
     }
 

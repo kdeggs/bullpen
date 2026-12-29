@@ -87,11 +87,18 @@ do {
         }
     }
     let copies = Copies(store: store)
-    await engine.setCopies(copies)
     Task(priority: .utility) {
         while true {
             // A version on trial may still be undone, and then nobody would know what it copied.
             let isMore = isOnTrial && versions.isOnTrial ? false : await copies.copyDue()
+            if !isMore { try? await Task.sleep(for: .seconds(3)) }
+        }
+    }
+    let looks = Looks(store: store)
+    await engine.setHelpers(copies: copies, looks: looks)
+    Task(priority: .utility) {
+        while true {
+            let isMore = isOnTrial && versions.isOnTrial ? false : await looks.lookAtDue()
             if !isMore { try? await Task.sleep(for: .seconds(3)) }
         }
     }

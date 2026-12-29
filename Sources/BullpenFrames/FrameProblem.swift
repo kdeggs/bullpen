@@ -24,6 +24,18 @@ public struct FrameProblem: Error, Hashable, Sendable, CustomStringConvertible {
         self.kind = kind
     }
 
+    /// The same without the name of the file, for a list of frames.
+    public var short: String {
+        switch kind {
+        case .missing: "Missing"
+        case .unreadable(let reason): "Can't be read: \(reason)"
+        case .cutShort: "Cut short"
+        case .damaged(let detail): detail.prefix(1).uppercased() + detail.dropFirst()
+        case .changing: "Still being written"
+        case .wrongSize(let found, let expected): "\(found) instead of \(expected)"
+        }
+    }
+
     public var description: String {
         switch kind {
         case .missing: "\(file) is missing"
