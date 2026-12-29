@@ -22,3 +22,20 @@ public enum FrameDigest {
         return whole.finalize().map { String(format: "%02x", $0) }.joined()
     }
 }
+
+/// When each file of a frame was saved, and how large it is.
+///
+/// Another program that saves the very same picture does so at another moment. Moving a file changes neither.
+public enum FrameStamp {
+    /// `nil` if a file isn't there. `files` are paths relative to `folder`.
+    public static func of(_ files: [String], in folder: URL) -> String? {
+        var stamps: [String] = []
+        for name in files.sorted() {
+            guard let stamp = FileBytes.Stamp(path: folder.appending(path: name).plainPath) else {
+                return nil
+            }
+            stamps.append("\(stamp.modified):\(stamp.size)")
+        }
+        return stamps.isEmpty ? nil : stamps.joined(separator: " ")
+    }
+}

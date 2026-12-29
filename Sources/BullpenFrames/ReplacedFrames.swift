@@ -30,6 +30,12 @@ public struct ReplacedFrames: Hashable, Sendable {
         byteCount = try files.reduce(0) { $0 + (try moves.look(folder.appending(path: $1))?.size ?? 0) }
     }
 
+    /// One of them. `nil` if somebody has taken it away.
+    public static func read(_ name: String, in output: URL) throws -> ReplacedFrames? {
+        guard HiddenFolder.isUsable(id: name) else { return nil }
+        return try ReplacedFrames(named: name, in: HiddenFolder(output: output), with: FileMoves())
+    }
+
     /// All replaced frames of an output folder, oldest first.
     public static func all(in output: URL) throws -> [ReplacedFrames] {
         let hidden = HiddenFolder(output: output)

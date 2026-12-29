@@ -20,33 +20,16 @@ struct Space: Sendable {
 
     // MARK: How much there is
 
-    func list(free: (String) -> Int64?, keep: Int64) async throws -> SpaceAsk.Answer {
-        let known = try store.space()
-        let sums = Dictionary(uniqueKeysWithValues: known.map { ($0.job, $0) })
-        let versions = Dictionary(grouping: try store.replaced(), by: \.job)
-        let jobs = try Set(sums.keys).union(versions.keys).sorted().compactMap { try store.job($0) }
-        // Several jobs may share a folder, and one drive that doesn't answer must not hold up the others.
-        let folders = Dictionary(grouping: jobs) { Self.folder(of: $0) ?? "" }.filter { !$0.key.isEmpty }
-        let found = await withTaskGroup(of: (String, Found).self) { group in
-            for (folder, jobs) in folders {
-                let hasVersions = jobs.contains { versions[$0.id] != nil }
-                group.addTask { (folder, await Self.look(at: folder, hasVersions: hasVersions)) }
-            }
-            return await group.reduce(into: [:]) { $0[$1.0] = $1.1 }
-        }
-        var entries: [SpaceAsk.Entry] = []
-        for job in jobs {
-            guard let folder = Self.folder(of: job) else { continue }
-            let old = (found[folder]?.replaced ?? []).filter { one in
-                versions[job.id]?.contains { $0.isAbout(one, in: store) } == true
-            }.reduce(0) { $0 + $1.byteCount }
-            let sum = sums[job.id]
-            guard (sum?.bytes ?? 0) + old > 0 else { continue }
-            entries.append(
-                .init(
-                    job: job.id, name: job.request.name, folder: folder, frames: sum?.frames ?? 0,
-                    bytes: sum?.bytes ?? 0, replacedBytes: old > 0 ? old : nil,
-                    endedAt: job.state.hasEnded ? job.endedAt : nil))
+    /// - Parameter free: What is free on the drive, for tests.
+    func list(keep: Int64, free: Int64? = nil) async throws -> SpaceAsk.Answer {
+        let sums = Dictionary(uniqueKeysWithValues: try store.space().map { ($0.job, $0) })
+        let old = try store.replaced().reduce(into: [:]) { $0[$1.job, default: 0] += $1.bytes }
+        let entries = try Set(sums.keys).union(old.keys).sorted().compactMap { id -> SpaceAsk.Entry? in
+            guard let job = try store.job(id), let folder = Self.folder(of: job) else { return nil }
+            return .init(
+                job: id, name: job.request.name, folder: folder, frames: sums[id]?.frames ?? 0,
+                bytes: sums[id]?.bytes ?? 0, replacedBytes: old[id].flatMap { $0 > 0 ? $0 : nil },
+                endedAt: job.state.hasEnded ? job.endedAt : nil)
         }
         var answer = SpaceAsk.Answer(
             jobs: entries.sorted {
@@ -56,32 +39,25 @@ struct Space: Sendable {
         let last = entries.filter { $0.bytes > 0 }.max {
             ($0.endedAt ?? .distantFuture, $0.job) < ($1.endedAt ?? .distantFuture, $1.job)
         }
-        if let last, let sum = sums[last.job], sum.framesWithSize > 0, let room = free(last.folder) {
-            answer.freeBytes = room
-            answer.totalBytes = found[last.folder]?.driveBytes
-            answer.framesThatFit = Int(max(0, room - keep) / max(1, sum.bytes / Int64(sum.framesWithSize)))
+        guard let last, let sum = sums[last.job], sum.framesWithSize > 0 else { return answer }
+        let place = URL(filePath: last.folder, directoryHint: .isDirectory)
+        // Nothing about the drive if it is away.
+        let found = await DriveWork.shared.run(in: place, patience: .seconds(3), wait: .init()) {
+            try OutputFolder.look(place)
         }
+        guard let drive = try? found?.get() else { return answer }
+        let room = free ?? drive.freeBytes
+        (answer.freeBytes, answer.totalBytes) = (room, drive.bytes)
+        answer.framesThatFit = Int(max(0, room - keep) / max(1, sum.bytes / Int64(sum.framesWithSize)))
         return answer
     }
 
-    private struct Found: Sendable {
-        var replaced: [ReplacedFrames] = []
-        var driveBytes: Int64?
-    }
-
-    /// Nothing if the drive is away.
-    private static func look(at folder: String, hasVersions: Bool) async -> Found {
-        let place = URL(filePath: folder, directoryHint: .isDirectory)
-        let found = await DriveWork.shared.run(in: place, patience: .seconds(3), wait: .init()) {
-            let drive = try place.resourceValues(forKeys: [.volumeTotalCapacityKey])
-            return Found(
-                replaced: hasVersions ? try ReplacedFrames.all(in: place) : [],
-                driveBytes: drive.volumeTotalCapacity.map(Int64.init))
-        }
-        return (try? found?.get()) ?? Found()
-    }
-
     // MARK: To the Trash
+
+    private enum Step: Sendable {
+        case moved(Int64)
+        case kept, gone
+    }
 
     func trash(_ job: JobRecord, onlyReplaced: Bool) async throws -> TrashAsk.Answer {
         guard job.state.hasEnded else {
@@ -97,7 +73,7 @@ struct Space: Sendable {
         }
         let place = URL(filePath: folder, directoryHint: .isDirectory)
         let volume = job.findings.folder == folder ? job.findings.volume : nil
-        _ = try await work(in: place) { _ in try OutputFolder.check(place, on: volume) }
+        _ = try await work(in: place) { _ in try OutputFolder.look(place, on: volume).bytes }.get()
 
         var answer = TrashAsk.Answer(frames: 0, bytes: 0, framesKept: 0)
         defer {
@@ -108,87 +84,92 @@ struct Space: Sendable {
                     at: Date())
             }
         }
-        if !onlyReplaced {
-            let newer = try store.filesOfOthers(beside: job.id)
-            for frame in try store.frames(of: job.id) where frame.state == .done && !frame.files.isEmpty {
-                // A later job may have rendered the very same picture, and then it is that job's frame.
-                let isOurs = !frame.files.contains { newer[$0].map { $0 > frame.at } ?? false }
-                let bytes = try await work(in: place) { commit in
-                    guard isOurs, let digest = frame.digest,
-                        (try? FrameDigest.of(frame.files, in: place)) == digest
-                    else { return Int64?.none }
-                    try commit()
-                    let bytes = try moveAll(frame.files, in: place)
-                    // On record at once, whatever happens to the next one.
-                    try store.forgetFiles(of: frame.frame, job: job.id)
-                    return bytes
-                } failed: {
-                    answer.reason = $0
+        /// If the first one can't be moved, such as on a drive without a Trash, the others can't be either.
+        func why(_ error: any Error) throws -> String {
+            let why = (error as? PlacementProblem)?.description ?? error.localizedDescription
+            guard answer.bytes > 0 else {
+                throw Problem(.notPossibleNow, "The frames couldn't be moved to the Trash. \(why)")
+            }
+            return why
+        }
+        let frames = onlyReplaced ? [] : try store.frames(of: job.id)
+        for frame in frames where frame.state == .done && !frame.files.isEmpty {
+            let step = try await work(in: place) { commit in
+                let isThere = frame.files.contains {
+                    (try? FileManager.default.attributesOfItem(
+                        atPath: place.appending(path: $0).path(percentEncoded: false))) != nil
                 }
-                answer.frames += bytes == nil ? 0 : 1
-                answer.framesKept += bytes == nil ? 1 : 0
-                answer.bytes += bytes ?? 0
+                guard isThere else {
+                    try store.forgetFiles(of: frame)
+                    return Step.gone
+                }
+                // Another job may have rendered the very same picture there, at this moment even. Then the file was saved
+                // at another time, so that is looked at once more right before the move.
+                func isOurs() -> Bool {
+                    frame.stamp != nil && FrameStamp.of(frame.files, in: place) == frame.stamp
+                }
+                guard isOurs(), let digest = frame.digest,
+                    (try? FrameDigest.of(frame.files, in: place)) == digest, isOurs()
+                else { return .kept }
+                try commit()
+                let bytes = try moveAll(frame.files, in: place)
+                // On record at once, whatever happens to the next one.
+                try store.forgetFiles(of: frame)
+                return .moved(bytes)
+            }
+            switch step {
+            case .success(.moved(let bytes)):
+                (answer.frames, answer.bytes) = (answer.frames + 1, answer.bytes + bytes)
+            case .success(.kept): answer.framesKept += 1
+            case .success(.gone): break
+            case .failure(let error):
+                (answer.framesKept, answer.reason) = (answer.framesKept + 1, try why(error))
             }
         }
-        for version in try store.replaced().filter({ $0.job == job.id }) {
-            let bytes = try await work(in: place) { commit in
-                guard
-                    let old = try ReplacedFrames.all(in: place).first(where: {
-                        version.isAbout($0, in: store)
-                    })
-                else {
+        let versions = try store.replaced().filter { $0.job == job.id }
+        guard !versions.isEmpty else { return answer }
+        let known = try await work(in: place) { _ in try ReplacedFrames.all(in: place) }.get()
+        let names = Dictionary(grouping: known, by: \.id)
+        for version in versions {
+            let name = names[version.name(in: store)]?.first { version.isAbout($0, in: store) }?.name
+            let step = try await work(in: place) { commit in
+                guard let name, let old = try ReplacedFrames.read(name, in: place) else {
                     // Somebody took it away already.
                     try store.forget(version)
-                    return Int64?.none
+                    return Step.gone
                 }
                 let kept = ReplacedFrames.folder(of: old, in: place)
                 guard try !ReplacedFrames.isNeeded(old, in: place),
                     (try? FrameDigest.of(old.files, in: kept)) == version.digest
-                else { return nil }
+                else { return .kept }
                 try commit()
                 // Their folder is Bullpen's own, so only the pictures go to the Trash.
                 let bytes = try moveAll(old.files, in: kept)
                 try store.forget(version)
                 try? ReplacedFrames.delete(old.name, in: place)
-                return bytes
-            } failed: {
-                answer.reason = $0
+                return .moved(bytes)
             }
-            answer.bytes += bytes ?? 0
+            switch step {
+            case .success(.moved(let bytes)): answer.bytes += bytes
+            case .success(.kept): answer.reason = answer.reason ?? "A replaced version has changed since"
+            case .success(.gone): break
+            case .failure(let error): answer.reason = try why(error)
+            }
         }
         return answer
     }
 
     /// Works with the files of one folder, one step at a time, so that a render into the same folder gets its turn.
-    ///
-    /// - Parameter failed: Hears why this step didn't work, and then the next one is tried. Without it, everything stops.
     private func work<Value: Sendable>(
         in place: URL, _ work: @escaping @Sendable (@Sendable () throws -> Void) throws -> Value
-    ) async throws -> Value {
+    ) async throws -> Result<Value, any Error> {
         let result = await DriveWork.shared.run(
             in: place, patience: .seconds(120), wait: .init(), committing: work)
         guard let result else {
             throw Problem(.notPossibleNow, "The drive with \(place.lastPathComponent) doesn't answer")
         }
-        do { return try result.get() } catch {
-            throw Problem(
-                .notPossibleNow,
-                (error as? any CustomStringConvertible & Error)
-                    .map { "\($0)" } ?? error.localizedDescription)
-        }
-    }
-    private func work<Value: Sendable>(
-        in place: URL, _ work: @escaping @Sendable (@Sendable () throws -> Void) throws -> Value?,
-        failed: (String) -> Void
-    ) async throws -> Value? {
-        let result = await DriveWork.shared.run(
-            in: place, patience: .seconds(120), wait: .init(), committing: work)
-        guard let result else {
-            throw Problem(.notPossibleNow, "The drive with \(place.lastPathComponent) doesn't answer")
-        }
-        do { return try result.get() } catch {
-            failed(error.localizedDescription)
-            return nil
+        return result.mapError { error in
+            (error as? FolderProblem).map { Problem(.notPossibleNow, $0.description) } ?? error
         }
     }
 

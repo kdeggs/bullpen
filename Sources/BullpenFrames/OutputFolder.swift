@@ -45,6 +45,30 @@ public struct OutputFolder: Hashable, Sendable {
             volumes: URL(filePath: "/Volumes"))
     }
 
+    /// Whether the folder is there, on the expected drive if one is named. Writes nothing, so it works on a full drive.
+    ///
+    /// Returns the size of the drive and what is free on it. May wait for a drive, like `check`.
+    public static func look(
+        _ url: URL, on expected: Volume? = nil
+    ) throws(FolderProblem) -> (bytes: Int64, freeBytes: Int64) {
+        let name = url.lastPathComponent
+        if let drive = missingDrive(of: url.absoluteURL.standardized, volumes: URL(filePath: "/Volumes")) {
+            throw FolderProblem(folder: name, kind: .driveMissing(drive))
+        }
+        guard let folder = realpath(url) else { throw FolderProblem(folder: name, code: errno) }
+        let volume = try volume(of: folder, name: name)
+        if let expected, expected.id != volume.id {
+            throw FolderProblem(folder: name, kind: .otherDrive(expected: expected.name))
+        }
+        var system = statfs()
+        guard statfs(folder.plainPath, &system) == 0 else { throw FolderProblem(folder: name, code: errno) }
+        func bytes(_ blocks: UInt64) -> Int64 {
+            let all = Int64(clamping: blocks).multipliedReportingOverflow(by: Int64(system.f_bsize))
+            return all.overflow ? Int64.max : all.partialValue
+        }
+        return (bytes(system.f_blocks), bytes(system.f_bavail))
+    }
+
     /// Tests pass other places for the home folder and for drives.
     static func check(
         _ url: URL, needing bytes: Int64?, on expected: Volume?, home: URL, volumes: URL

@@ -1144,7 +1144,8 @@ public actor Engine {
         // While it renders only chosen frames, nobody asked for the others.
         if let job = try store.job(id), !job.rendersOnlyAgain {
             // Frames that went to the Trash are missing again, unless the job is complete anyway.
-            let isMissing = job.state.hasEnded && job.state != .finished
+            let isMissing =
+                job.state.hasEnded && job.state != .finished && job.findings.again?.before?.state != .finished
             let again = try store.frames(of: id).filter {
                 $0.state == .failed || (isMissing && $0.state == .done && $0.files.isEmpty)
             }
@@ -1699,12 +1700,17 @@ public actor Engine {
     }
 
     /// How to ask for free space, and how much of it has to stay.
-    func room() -> (free: @Sendable (String) -> Int64?, keep: Int64) {
-        ({ [mac] in mac.freeSpace(at: $0) }, limits.lowestDiskSpace)
-    }
+    var spaceToKeep: Int64 { limits.lowestDiskSpace }
 
     /// While the frames of a job go to the Trash, it must not start again.
     func beginTrash(_ id: JobID) throws {
+        if let next = try store.queue().first(where: {
+            $0.request.waitsFor.contains(id) && !$0.state.hasEnded
+        }) {
+            throw Problem(
+                .notPossibleNow,
+                "\(next.request.name) waits for job \(id) and may need its frames, so they stay")
+        }
         guard try store.job(id)?.state.hasEnded == true, active[id] == nil, leftOver[id] == nil else {
             throw Problem(.notPossibleNow, "Job \(id) hasn't ended, so its frames stay")
         }

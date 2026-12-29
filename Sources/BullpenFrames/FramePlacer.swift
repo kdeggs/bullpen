@@ -74,6 +74,11 @@ public struct FramePlacer: Sendable {
         return try moves.files(under: folder).filter { $0 != Self.finishedMark }
     }
 
+    /// When the staged files were saved. `FrameStamp` gives the same answer once they are placed.
+    public func stamp(_ id: String) throws -> String? {
+        FrameStamp.of(try staged(id), in: hidden.staging.appending(path: id, directoryHint: .isDirectory))
+    }
+
     /// Identifies the staged files by their names and contents. `FrameDigest` gives the same answer once they are placed.
     public func digest(_ id: String) throws -> String {
         let folder = hidden.staging.appending(path: id, directoryHint: .isDirectory)

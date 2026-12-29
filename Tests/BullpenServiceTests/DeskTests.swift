@@ -596,7 +596,7 @@ struct DeskTests {
         for frame in 1...2 {
             try store.record(
                 FrameRecord(
-                    job: opening, frame: frame, state: .done, files: [], attempts: 1,
+                    job: opening, frame: frame, state: .done, files: ["\(frame).png"], attempts: 1,
                     bytes: Int64(frame) * 20_000_000, at: Date()))
         }
         let details = try #require(try await client.ask(ShowAsk(job: opening)).details)

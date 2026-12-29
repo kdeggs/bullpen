@@ -217,6 +217,8 @@ public struct FrameRecord: Hashable, Sendable, Codable {
     public var scene: String?
     /// Identifies the files by their contents.
     public var digest: String?
+    /// Tells its files from others with the same contents, by when they were saved.
+    public var stamp: String?
     /// False when Bullpen can't check files of this format, so only the render program says that they are whole.
     public var isChecked = true
     /// Whether it replaced a version that was finished.

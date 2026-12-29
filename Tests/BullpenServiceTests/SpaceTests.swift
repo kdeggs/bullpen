@@ -50,7 +50,9 @@ final class SpaceTests {
         try store.record(
             FrameRecord(
                 job: job.id, frame: frame, state: .done, files: files, seconds: 5, attempts: 1,
-                digest: try FrameDigest.of(files, in: frames), bytes: 7, at: Date()))
+                digest: try FrameDigest.of(files, in: frames), stamp: FrameStamp.of(files, in: frames),
+                bytes: 7,
+                at: Date()))
     }
     private func job(_ count: Int, state: JobRecord.State = .finished) throws -> JobRecord {
         let job = try job(state: state)
@@ -97,7 +99,7 @@ final class SpaceTests {
         #expect(try names() == ["2.png", "5.png", "notes.txt"])
         #expect(try inTrash() == ["frame 1", "frame 3", "frame 4"])
         #expect(try store.job(job.id)?.state == .finished && store.frames(of: job.id).count == 5)
-        let left = try await space().list(free: { _ in nil }, keep: 0)
+        let left = try await space().list(keep: 0)
         #expect(left.jobs.map(\.frames) == [2])
         #expect(try store.events(of: job.id).last?.text == "3 frames moved to the Trash, 21 bytes")
         // Once more finds nothing new, and what past frames took still says what new ones will.
@@ -138,7 +140,7 @@ final class SpaceTests {
         #expect(done.frames == 2 && done.framesKept == 1 && done.reason != nil)
         #expect(try names() == ["2.png", "2_depth.exr"])
         #expect(try store.frames(of: job.id).map(\.files.isEmpty) == [true, false, true])
-        #expect(try await space().list(free: { _ in nil }, keep: 0).jobs.map(\.frames) == [1])
+        #expect(try await space().list(keep: 0).jobs.map(\.frames) == [1])
         #expect(try await space().trash(job, onlyReplaced: false).frames == 1)
     }
 
@@ -148,7 +150,7 @@ final class SpaceTests {
         // The very same picture again.
         try finish(3, of: second)
         try finish(4, of: second)
-        let answer = try await space().list(free: { _ in 1000 }, keep: 300)
+        let answer = try await space().list(keep: 300, free: 1000)
         #expect(
             Dictionary(uniqueKeysWithValues: answer.jobs.map { ($0.job, $0.frames) }) == [
                 first.id: 2, second.id: 2,
@@ -160,6 +162,54 @@ final class SpaceTests {
         #expect(try names() == ["3.png", "4.png"])
     }
 
+    @Test(
+        "The same picture from a later job stays, by whatever way that one names the folder",
+        arguments: ["link", "sub"])
+    func otherPath(_ way: String) async throws {
+        let first = try job(2)
+        var request = first.request
+        if way == "link" {
+            let link = root.appending(path: "link")
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: frames)
+            request.folder = link.path
+        } else {
+            request.folder = root.path
+        }
+        let second = try store.add(request, at: Date())
+        try finish(2, of: first)
+        var record = try #require(try store.frames(of: first.id).last)
+        // Saved once more by the second job, with the same contents.
+        try Data("frame 2".utf8).write(to: frames.appending(path: "2.png"))
+        record.job = second.id
+        record.files = [way == "sub" ? "frames/2.png" : "2.png"]
+        record.stamp = FrameStamp.of(["2.png"], in: frames)
+        try store.record(record)
+        let done = try await space().trash(first, onlyReplaced: false)
+        #expect(done.frames == 1 && done.framesKept == 1)
+        #expect(try names() == ["2.png"])
+    }
+
+    @Test("Files that are gone already leave the record, also of the job that rendered them before")
+    func gone() async throws {
+        let (first, second) = (try job(3), try job(3))
+        try FileManager.default.removeItem(at: frames.appending(path: "1.png"))
+        let done = try await space().trash(second, onlyReplaced: false)
+        #expect(done.frames == 2 && done.framesKept == 0)
+        #expect(try await space().list(keep: 0).jobs.isEmpty)
+        #expect(try store.frames(of: first.id).allSatisfy(\.files.isEmpty))
+        #expect(try store.frameSummary(of: second.id).bytes == 0)
+    }
+
+    @Test("Where nothing can go to the Trash, it says so at once, and every file is still there")
+    func noTrash() async throws {
+        let job = try job(3)
+        await #expect(throws: Problem.self) {
+            try await self.space(refuses: "1.png", "2.png", "3.png").trash(job, onlyReplaced: false)
+        }
+        #expect(try names() == ["1.png", "2.png", "3.png"])
+        #expect(try await space().list(keep: 0).jobs.map(\.frames) == [3])
+    }
+
     @Test("Replaced versions go alone if somebody wants that, and only the ones that this job rendered")
     func replaced() async throws {
         let first = try job(3)
@@ -167,7 +217,7 @@ final class SpaceTests {
         // Somebody painted over frame 2, and it renders again.
         try Data("painted".utf8).write(to: frames.appending(path: "2.png"))
         try await render(2, of: first)
-        let list = try await space().list(free: { _ in nil }, keep: 0)
+        let list = try await space().list(keep: 0)
         #expect(list.jobs.first?.replacedBytes == 7)
         // Another job renders over all of it.
         let second = try job()
@@ -181,7 +231,7 @@ final class SpaceTests {
             try ReplacedFrames.all(in: frames).count == 2, "the painted one and the one from the other job")
         #expect(try names() == ["1.png", "2.png", "3.png"])
         #expect(
-            try await space().list(free: { _ in nil }, keep: 0).jobs.allSatisfy { $0.replacedBytes == nil })
+            try await space().list(keep: 0).jobs.allSatisfy { $0.replacedBytes == nil })
     }
 
     @Test("A cancelled job that goes on renders what went to the Trash, and nothing starts in the middle")
@@ -200,6 +250,12 @@ final class SpaceTests {
         await #expect(throws: Problem.self) { try await engine.beginTrash(job.id) }
         _ = try await space().trash(job, onlyReplaced: false)
         await engine.endTrash(job.id)
+        // A job that waits for this one may need its frames.
+        var later = job.request
+        later.waitsFor = [job.id]
+        let waiting = try store.add(later, placement: .byHand(.hold), at: Date())
+        await #expect(throws: Problem.self) { try await engine.beginTrash(job.id) }
+        try store.change(waiting.id) { ($0.state, $0.endedAt) = (.cancelled, Date()) }
         // One that somebody wants again, and then the rest.
         try await engine.rerender(job.id, FrameSet([2]))
         try await waitUntil("it is cancelled again") {
@@ -209,5 +265,24 @@ final class SpaceTests {
         try await waitUntil("it is finished") { try store.job(job.id)?.state == .finished }
         #expect(try names() == ["1.png", "2.png", "3.png"])
         #expect(await workers.withLock { $0.last }?.rendered == [1, 3])
+    }
+
+    @Test("A finished job keeps its history, whatever renders again after its frames went to the Trash")
+    func history() async throws {
+        let engine = try Engine(store: store, mac: PretendMac()) { [store] job in
+            JobRun(job.id, store: store, worker: PretendWorker(frames: "1-3"))
+        }
+        let job = try job(3)
+        try store.change(job.id) { $0.request.frames = FrameSet(1...3) }
+        _ = try await space().trash(job, onlyReplaced: false)
+        try store.change(job.id) {
+            ($0.state, $0.findings.again) = (
+                .cancelled, .init(frames: FrameSet([2]), before: .init(state: .finished))
+            )
+        }
+        try await engine.resume(job.id)
+        try await waitUntil("it is finished") { try store.job(job.id)?.state == .finished }
+        #expect(try store.frames(of: job.id).map(\.frame) == [1, 2, 3])
+        #expect(try names() == ["2.png"])
     }
 }

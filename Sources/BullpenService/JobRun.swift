@@ -682,8 +682,8 @@ public actor JobRun {
         // The program is done with it. If the drive doesn't answer from here on, it is still known to be rendered.
         try store.record(record)
         do {
-            (record.files, record.digest) = try await onDrive(placer.output) {
-                (try placer.staged(name), try placer.digest(name))
+            (record.files, record.digest, record.stamp) = try await onDrive(placer.output) {
+                (try placer.staged(name), try placer.digest(name), try placer.stamp(name))
             }
         } catch let stop as Stop {
             try stayAsBefore(frame.frame)
@@ -713,7 +713,7 @@ public actor JobRun {
             let (checks, isOwn) = try await onDrive(placer.output) {
                 // Somebody may have painted over it, and then it isn't a version of this frame any more.
                 let isOwn = earlier.map {
-                    $0.digest != nil && (try? FrameDigest.of($0.files, in: placer.output)) == $0.digest
+                    $0.stamp != nil && FrameStamp.of($0.files, in: placer.output) == $0.stamp
                 }
                 return (
                     try placer.place(name, replacing: replaces, size: expected, now: now).checks,
@@ -721,7 +721,8 @@ public actor JobRun {
                 )
             }
             if isOwn, let digest = earlier?.digest {
-                try store.record(.init(job: id, frame: record.frame, at: now, digest: digest))
+                try store.record(
+                    .init(job: id, frame: record.frame, at: now, digest: digest, bytes: earlier?.bytes ?? 0))
             }
             let bytes = checks.values.reduce(0) { $0 + $1.byteCount }
             let time = record.seconds.map { " in \(Words.clock($0))" } ?? ""

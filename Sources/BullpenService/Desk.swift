@@ -178,8 +178,7 @@ public actor Desk {
         case PresetsAsk.name: return try await reply(PresetsAsk.self) { try presets($0) }
         case SpaceAsk.name:
             return try await reply(SpaceAsk.self) { _ in
-                let (free, keep) = await engine.room()
-                return try await space.list(free: free, keep: keep)
+                try await space.list(keep: await engine.spaceToKeep)
             }
         case TrashAsk.name:
             return try await reply(TrashAsk.self) { ask in

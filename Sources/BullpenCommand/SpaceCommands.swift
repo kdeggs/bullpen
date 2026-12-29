@@ -20,7 +20,8 @@ struct SpaceCommand: AsyncParsableCommand {
         var lines = answer.jobs.map { one in
             let ended = one.endedAt.map { Reading.day($0, now: now) } ?? "still going on"
             let replaced = one.replacedBytes.map { ", and \(Words.disk($0)) of replaced versions" } ?? ""
-            return "  \("\(one.job)".padded(5))\(Words.disk(one.bytes).padded(10))\(style.bold(one.name))  "
+            return
+                "  \("\(one.job)".padded(5))\((one.bytes > 0 ? Words.disk(one.bytes) : "unknown").padded(10))\(style.bold(one.name))  "
                 + style.dim("\(Words.count(one.frames, "frame")), \(ended)\(replaced)")
         }
         if let free = answer.freeBytes {
@@ -62,7 +63,9 @@ struct TrashCommand: AsyncParsableCommand {
             answer.framesKept > 0
             ? "\n\(Words.count(answer.framesKept, "frame")) stayed, because the files have changed or couldn't be moved.\(why)"
             : why
-        guard answer.bytes > 0 || answer.frames > 0 else { return "There was nothing to move." + kept }
+        guard answer.bytes > 0 || answer.frames > 0 else {
+            return (kept.isEmpty ? "There was nothing to move." : "Nothing was moved.") + kept
+        }
         let what = onlyReplaced ? "Replaced versions" : Words.count(answer.frames, "frame")
         return "\(what) moved to the Trash, \(Words.disk(answer.bytes))." + kept
     }
