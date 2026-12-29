@@ -16,10 +16,11 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 - Settings: GPU jobs at once, memory and disk space to keep free, what happens while somebody uses the Mac, hours for long renders, battery, retries, queue order and quick jobs.
 - Storage: replaces existing frames only when asked and keeps the old ones, notices another drive with the same name, warns about temporary and synced folders, and lists frames from an older version of the scene.
 - Live readings of this Mac, with temperatures, fans and power from macmon.
-- The `bullpen` command: `add`, `run`, `turn`, `checkpoint`, `watch`, `status`, `show`, `log`, `wait`, `priority`, `note`, `pause`, `resume`, `stop`, `cancel`, `approve`, `mac`, `settings`, `guide`, `feedback`, `service` and `uninstall`.
+- The `bullpen` command: `add`, `run`, `turn`, `checkpoint`, `watch`, `status`, `show`, `log`, `wait`, `priority`, `note`, `pause`, `resume`, `stop`, `cancel`, `approve`, `requests`, `mac`, `settings`, `guide`, `feedback`, `service` and `uninstall`.
 - Time left: a range from how much the frames of a render differ, tested on recorded renders, with finish times for each job and the whole queue, and the reason when frames take longer.
 - GPU resets: waits 2 minutes, then runs one GPU job at a time, and lists the frames that were rendering.
 - Updates of the service: `bullpen service install` waits until nothing would be cut off, and goes back to the version before, with the same queue, if the new one doesn't start.
 - Mac app: the Live screen with the queue, the newest frame, frame times and the time left, and the Mac screen with readings, programs, recent issues and history.
+- Requests: changing somebody else's job, or going ahead of it, waits for the owner. `bullpen requests` lists them, with what each one would change.
 - One guide for AI agents, as a skill for Claude Code and Codex and from `bullpen guide`.
 - `make install` and `make uninstall`.

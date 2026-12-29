@@ -130,6 +130,9 @@ public actor Engine {
     private var timings: [JobID: FrameTiming] = [:]
     private var summaries: [JobID: (changes: Int, summary: Store.FrameSummary)] = [:]
     private var frontSince: [JobID: Date] = [:]
+    /// Requests whose answer is being carried out.
+    private var answering: Set<Int> = []
+    private var effects: (decision: Int, known: [String: ChangeRequest.Effect]) = (0, [:])
     /// Counts programs that went away.
     private var changes = 0
     private var isDeciding = false
@@ -1610,13 +1613,64 @@ public actor Engine {
     public func finishPlan() async throws -> FinishPlan {
         if let plan, plan.decision == decisions { return await plan.task.value }
         let ask = try planned()
-        let task = Task.detached(priority: .utility) { ask?() ?? FinishPlan() }
+        let task = Task.detached(priority: .utility) { ask?.plan() ?? FinishPlan() }
         plan = (decisions, task)
         return await task.value
     }
 
+    /// Every client has a desk of its own, and all of them share the queue. Returns false while another answer is under way.
+    func beginAnswer(_ request: Int) -> Bool { answering.insert(request).inserted }
+    func endAnswer(_ request: Int) { answering.remove(request) }
+
+    /// What another place for a job would change, by comparing two runs of the scheduler. Clients ask all the time, so it
+    /// is worked out once after each decision.
+    func effect(of placement: Placement, on job: JobID) async throws -> ChangeRequest.Effect {
+        if effects.decision != decisions { effects = (decisions, [:]) }
+        let (decision, key) = (decisions, "\(job) \(placement)")
+        if let known = effects.known[key] { return known }
+        let found = try await workOutEffect(of: placement, on: job)
+        if decision == decisions { effects.known[key] = found }
+        return found
+    }
+
+    private func workOutEffect(of placement: Placement, on job: JobID) async throws -> ChangeRequest.Effect {
+        let now = try await finishPlan()
+        let ask = try planned(moving: (job, placement))
+        let then = await Task.detached(priority: .utility) { ask?.plan() ?? FinishPlan() }.value
+        func finish(_ plan: FinishPlan, _ id: JobID) -> ChangeRequest.Effect.Finish? {
+            plan.finish[id].map { .init(earliest: $0.lowerBound, latest: $0.upperBound) }
+        }
+        let changes = try store.queue().compactMap { other -> ChangeRequest.Effect.Change? in
+            let (before, after) = (finish(now, other.id), finish(then, other.id))
+            // Less than a minute is nothing anybody would decide by.
+            let isMoved =
+                switch (before, after) {
+                case (let before?, let after?): abs(after.latest.timeIntervalSince(before.latest)) >= 60
+                case (nil, nil): false
+                default: true
+                }
+            guard other.id == job || isMoved else { return nil }
+            return .init(job: other.id, name: other.request.name, finishNow: before, finishThen: after)
+        }
+        // Only the scheduler knows whether they fit beside each other.
+        let pauses = ask.flatMap { Scheduler.decide($0.snapshot).breaks.first { $0.value == job }?.key }
+        return .init(
+            pauses: pauses, changes: changes.filter { $0.job == job } + changes.filter { $0.job != job })
+    }
+
+    /// All that the plan is made from. Working it out takes a moment, and needs nothing else.
+    private struct Planned: Sendable {
+        var snapshot: QueueSnapshot
+        var work: [JobID: FinishPlan.Work]
+        var left: [FinishPlan.LeftOver]
+        var hours: FinishPlan.Hours?
+        func plan() -> FinishPlan { FinishPlan(snapshot, work, leftOver: left, hours: hours) }
+    }
+
     /// The queue as it is now, ready to be planned. Nil while nobody can know anything.
-    private func planned() throws -> (@Sendable () -> FinishPlan)? {
+    ///
+    /// - Parameter move: A job that stands somewhere else than it does, to see what that would change.
+    private func planned(moving move: (job: JobID, to: Placement)? = nil) throws -> Planned? {
         guard let reading = lastReading else { return nil }
         let now = clock()
         var start = now
@@ -1632,6 +1686,9 @@ public actor Engine {
         if isOneAtATime {
             limits.graphicsJobs = 1
             for index in facts.indices { facts[index].workload = .gpu }
+        }
+        if let move, let index = facts.firstIndex(where: { $0.id == move.job }) {
+            (facts[index].placement, facts[index].placedAt) = (move.to, now)
         }
         let stray = countSteps(&facts)
         var (work, left): ([JobID: FinishPlan.Work], [FinishPlan.LeftOver]) = ([:], [])
@@ -1670,7 +1727,7 @@ public actor Engine {
                 longRender: Settings.longRender, contains: { hours.contains($0) },
                 nextChange: { hours.nextChange(after: $0) })
         }
-        return { [work, left] in FinishPlan(snapshot, work, leftOver: left, hours: hours) }
+        return Planned(snapshot: snapshot, work: work, left: left, hours: hours)
     }
 
     /// Seconds until the frame that is rendering should be done.

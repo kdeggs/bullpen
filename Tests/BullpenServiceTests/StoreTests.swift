@@ -24,8 +24,8 @@ struct StoreTests {
         try test(try Store(folder: folder))
     }
 
-    @Test("A queue file from the version before keeps its jobs, and learns what is new")
-    func olderFile() throws {
+    @Test("A queue file from any version before keeps its jobs, and learns what is new", arguments: [1, 2])
+    func olderFile(version: Int) throws {
         let file = folder.appending(path: "bullpen.sqlite").path
         defer { try? FileManager.default.removeItem(at: folder) }
         do {
@@ -33,14 +33,25 @@ struct StoreTests {
         }
         do {
             let old = try Database(path: file)
-            try old.run("DROP TABLE gpuReset")
-            try old.run("PRAGMA user_version = 1")
+            try old.run("DROP TABLE request")
+            if version < 2 { try old.run("DROP TABLE gpuReset") }
+            try old.run("PRAGMA user_version = \(version)")
         }
         let store = try Store(folder: folder)
         #expect(try store.queue().count == 1)
         try store.record(gpuReset: now)
         try store.record(gpuReset: now)
         #expect(try store.gpuResets() == [now])
+        let request = try store.add(
+            .init(
+                kind: .move, job: JobID(1), placement: .byHand(.after(JobID(1))),
+                sender: Sender(name: "Codex"), at: now))
+        #expect(try store.openRequests() == [request])
+        #expect(try store.change(request: request.id, from: .open, to: .allowed, at: now))
+        #expect(
+            try !store.change(request: request.id, from: .open, to: .declined, at: now),
+            "only one answer counts")
+        #expect(try store.request(request.id)?.answeredAt == now)
     }
 
     /// Does the second part with the queue as the next service finds it.

@@ -172,6 +172,8 @@ public struct JobEvent: Hashable, Sendable {
         case approved
         case finished, failed, cancelled, changed
         case gpuReset = "gpu_reset"
+        /// Somebody else wants to change it, and the owner's answer.
+        case requested, answered
     }
 
     /// Counts up over all jobs.

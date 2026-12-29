@@ -114,7 +114,9 @@ struct DeskTests {
         #expect(problem?.code == .needsApproval)
         #expect(
             problem?.message
-                == "Job 1 belongs to Claude Code. Only they or the owner of this Mac can cancel it")
+                == "opening belongs to Claude Code, so the owner of this Mac decides. Request 1 waits for them"
+        )
+        #expect(problem?.request == 1)
         #expect(try store.job(job)?.state == .rendering)
         // A new session of the same agent in the same project goes on with its own work.
         let later = Sender(name: me.name, project: me.project, session: "later")
@@ -143,17 +145,14 @@ struct DeskTests {
             }
             #expect(problem?.code == .needsApproval)
             #expect(problem?.message.contains("belongs to Claude Code") == true)
-            await #expect(throws: Problem.self) {
-                try await client.ask(add("more", from: codex) { $0.placement = placement })
-            }
+            // A new job is there already, in its usual place, and only the place ahead waits.
+            let more = try await client.ask(add("more", from: codex) { $0.placement = placement })
+            #expect(more.request != nil && more.placement == nil)
+            try await engine.cancel(more.job)
         }
-        #expect(try store.queue().count == 3, "a refused job isn't added")
         // The first one renders. Right behind it is ahead of the second one.
         await #expect(throws: Problem.self) {
             try await client.ask(PriorityAsk(job: other, placement: .byHand(.after(first)), sender: codex))
-        }
-        await #expect(throws: Problem.self) {
-            try await client.ask(add("more", from: codex) { $0.placement = .byHand(.after(first)) })
         }
         #expect(
             try await client.ask(PriorityAsk(job: other, placement: .byHand(.after(second)), sender: codex))
@@ -165,6 +164,295 @@ struct DeskTests {
         await #expect(throws: Problem(.noSuchJob, "There is no job 99")) {
             try await client.ask(PriorityAsk(job: first, placement: .byHand(.after(JobID(99))), sender: me))
         }
+        try await close()
+    }
+
+    @Test("A request changes nothing until the owner allows it, and then exactly that, once")
+    func requests() async throws {
+        let client = try client()
+        let first = try await client.ask(add("opening") { $0.frames = FrameSet(1...240) }).job
+        let frames = try await running("opening")
+        let card = try await client.ask(add("title", from: codex)).job
+        func ask(_ placement: Placement, why: String? = nil) async throws -> Int {
+            let problem = await #expect(throws: Problem.self) {
+                try await client.ask(PriorityAsk(job: card, placement: placement, sender: codex, why: why))
+            }
+            return try #require(problem?.request)
+        }
+        func answer(_ request: Int, _ allows: Bool, as sender: Sender? = nil) async throws -> ChangeRequest {
+            try await client.ask(AnswerRequestAsk(request: request, allows: allows, sender: sender ?? person))
+        }
+        let request = try await ask(.first)
+        #expect(try await ask(.first, why: "The noon review needs it") == request, "asked twice, it is one")
+        #expect(try store.job(card)?.placement == .automatic)
+        let open = try #require(try await client.ask(StatusAsk()).requests)
+        #expect(open.map(\.id) == [request] && open[0].why == "The noon review needs it")
+        // The opening takes 2 hours and so does the title, each by the word of whoever added it.
+        let effect = try #require(try await client.ask(RequestsAsk()).open.first?.effect)
+        #expect(effect.pauses == first)
+        try #require(effect.changes.map(\.job) == [card, first])
+        let (title, opening) = (effect.changes[0], effect.changes[1])
+        let (titleNow, titleThen) = (try #require(title.finishNow), try #require(title.finishThen))
+        let (openingNow, openingThen) = (try #require(opening.finishNow), try #require(opening.finishThen))
+        #expect(titleThen.latest < titleNow.latest && openingThen.latest > openingNow.latest)
+        #expect(
+            open[0].requestedBy == "Codex"
+                && Reading.question(open[0]) == "Start title first, ahead of opening?")
+        for agent in [codex, me] {
+            await #expect(throws: Problem(.needsApproval, "Only the owner of this Mac can answer a request"))
+            {
+                _ = try await answer(request, true, as: agent)
+            }
+        }
+
+        #expect(try await answer(request, true).state == .allowed)
+        #expect(try store.job(card)?.placement == .first)
+        #expect(try store.job(card)?.findings.isPlacedByOwner == true)
+        await #expect(throws: Problem(.notPossibleNow, "Request 1 was allowed already")) {
+            _ = try await answer(request, false)
+        }
+        #expect(try await client.ask(StatusAsk()).requests == nil)
+        // It covers that one request. The next one needs an answer of its own.
+        try await engine.place(card, .automatic)
+        let again = try await ask(.first)
+        #expect(again != request)
+        #expect(try await answer(again, false).state == .declined)
+        #expect(try store.job(card)?.placement == .automatic)
+        #expect(try await client.ask(RequestsAsk()).answered.map(\.id) == [again, request])
+        #expect(
+            try store.events(of: card).map(\.text).filter { $0.hasPrefix("Request 1") } == [
+                "Request 1 by Codex: Start title first, ahead of opening?", "Request 1 was allowed",
+            ])
+        for _ in 0..<3 { await frames.finishFrame() }
+        _ = first
+        try await close()
+    }
+
+    @Test("A request ends with its job, and one that can't be done right now stays open")
+    func requestsThatEnd() async throws {
+        let client = try client()
+        let job = try await client.ask(
+            add("opening") { ($0.command, $0.name) = (["./export.sh"], "opening") }
+        ).job
+        let frames = try await running("opening")
+        func ask(_ action: ControlAsk.Action, by sender: Sender) async throws -> Problem? {
+            await #expect(throws: Problem.self) {
+                try await client.ask(ControlAsk(job: job, action: action, sender: sender))
+            }
+        }
+        let pause = try #require(try await ask(.pause, by: codex)?.request)
+        // What makes no sense is refused right away.
+        #expect(try await ask(.approve, by: codex)?.code == .notPossibleNow)
+        let problem = await #expect(throws: Problem.self) {
+            try await client.ask(AnswerRequestAsk(request: pause, allows: true, sender: person))
+        }
+        #expect(problem?.message.contains("can't pause") == true)
+        #expect(try await client.ask(RequestsAsk()).open.map(\.id) == [pause], "it isn't lost")
+        let cancel = try #require(try await ask(.cancel, by: codex)?.request)
+        for _ in 0..<3 { await frames.finishFrame() }
+        try await waitUntil("it ends") { try store.job(job)?.state.hasEnded == true }
+        let after = try await client.ask(RequestsAsk())
+        #expect(after.open.isEmpty && after.answered.map(\.state) == [.expired, .expired])
+        await #expect(
+            throws: Problem(
+                .notPossibleNow, "Request \(cancel) is over, because a job it was about has ended or gone on")
+        ) {
+            _ = try await client.ask(AnswerRequestAsk(request: cancel, allows: true, sender: person))
+        }
+        try await close()
+    }
+
+    @Test("Nobody can bury the owner in requests")
+    func floodOfRequests() async throws {
+        let client = try client()
+        let first = try await client.ask(add("opening") { $0.placement = .byHand(.hold) }).job
+        var last: Problem?
+        for number in 0..<25 {
+            let job = try await client.ask(add("\(number)") { $0.placement = .byHand(.hold) }).job
+            last = await #expect(throws: Problem.self) {
+                try await client.ask(ControlAsk(job: job, action: .cancel, sender: codex))
+            }
+        }
+        #expect(last?.message == "20 of your requests wait for an answer already")
+        let long = String(repeating: "x", count: 1001)
+        let refused = await #expect(throws: Problem.self) {
+            try await client.ask(
+                ControlAsk(job: first, action: .cancel, sender: Sender(name: "Script"), why: long))
+        }
+        #expect(refused?.code == .badRequest)
+        // A refusal changes nothing. A job that is there anyway would be added twice by whoever tries again.
+        let jobs = try store.everyJob().count
+        for (sender, why) in [(codex, nil), (Sender(name: "Script"), long)] {
+            await #expect(throws: Problem.self) {
+                try await client.ask(
+                    add("more", from: sender) { ($0.placement, $0.why) = (.byHand(.next), why) })
+            }
+        }
+        #expect(try store.everyJob().count == jobs)
+        // Also from a sender that says no more than its name.
+        let script = Sender(name: "Script")
+        var numbers: [Int?] = []
+        for _ in 0..<3 {
+            let problem = await #expect(throws: Problem.self) {
+                try await client.ask(ControlAsk(job: first, action: .cancel, sender: script))
+            }
+            numbers.append(problem?.request)
+        }
+        #expect(Set(numbers).count == 1 && numbers[0] != nil)
+        try await close()
+    }
+
+    @Test("A request ends with the jobs that its question names, so an answer never does something else")
+    func requestsAboutOthers() async throws {
+        let client = try client()
+        let first = try await client.ask(add("opening")).job
+        _ = try await client.ask(add("closing"))
+        let own = try await client.ask(add("own", from: codex)).job
+        let mine = try await client.ask(add("mine")).job
+        let title = try await client.ask(add("title", from: codex)).job
+        func ask(_ placement: Placement) async throws -> Int {
+            let problem = await #expect(throws: Problem.self) {
+                try await client.ask(PriorityAsk(job: title, placement: placement, sender: codex))
+            }
+            return try #require(problem?.request)
+        }
+        let (top, behind) = (try await ask(.first), try await ask(.byHand(.after(own))))
+        let questions = try #require(try await client.ask(StatusAsk()).requests).map(Reading.question)
+        #expect(
+            questions == [
+                "Start title first, ahead of opening?", "Move title right behind own, ahead of mine?",
+            ])
+        _ = try await client.ask(ControlAsk(job: first, action: .cancel, sender: person))
+        _ = try await client.ask(ControlAsk(job: own, action: .cancel, sender: codex))
+        _ = mine
+        for request in [top, behind] {
+            await #expect(throws: Problem.self) {
+                try await client.ask(AnswerRequestAsk(request: request, allows: true, sender: person))
+            }
+        }
+        #expect(try store.job(title)?.placement == .automatic)
+        try await close()
+    }
+
+    @Test("A request is about one run. It doesn't reach the next one")
+    func requestsAndRuns() async throws {
+        let client = try client()
+        let job = try await client.ask(add("opening") { $0.placement = .byHand(.hold) }).job
+        func ask(_ action: ControlAsk.Action) async throws {
+            await #expect(throws: Problem.self) {
+                try await client.ask(ControlAsk(job: job, action: action, sender: codex))
+            }
+        }
+        func open() async throws -> [String] {
+            try await client.ask(RequestsAsk()).open.map(\.kind.rawValue)
+        }
+        try await ask(.cancel)
+        _ = try await client.ask(ControlAsk(job: job, action: .cancel, sender: me))
+        try await ask(.resume)
+        // Nobody looked in between.
+        #expect(try store.openRequests().map(\.kind.rawValue) == ["resume"])
+        _ = try await client.ask(ControlAsk(job: job, action: .resume, sender: me))
+        #expect(try await open().isEmpty)
+        try await ask(.cancel)
+        let cancel = try #require(try await client.ask(RequestsAsk()).open.first).id
+        #expect(
+            try await client.ask(AnswerRequestAsk(request: cancel, allows: true, sender: person)).state
+                == .allowed, "it ends the job, and stays an answer")
+        let ended = await #expect(throws: Problem.self) {
+            try await client.ask(PriorityAsk(job: job, placement: .first, sender: codex))
+        }
+        #expect(ended?.code == .notPossibleNow && ended?.request == nil)
+        try await close()
+    }
+
+    @Test("A request that has come true, or can't any more, is over")
+    func requestsThatAreOver() async throws {
+        let client = try client()
+        let job = try await client.ask(add("opening") { $0.placement = .byHand(.hold) }).job
+        func ask(_ action: ControlAsk.Action) async throws {
+            await #expect(throws: Problem.self) {
+                try await client.ask(ControlAsk(job: job, action: action, sender: codex))
+            }
+        }
+        func open() throws -> [String] { try store.openRequests().map(\.kind.rawValue) }
+        try await ask(.pause)
+        try await ask(.resume)
+        _ = try await client.ask(ControlAsk(job: job, action: .pause, sender: me))
+        #expect(try open() == ["resume"], "it is paused already")
+        // Resuming a paused job isn't starting a cancelled one again.
+        _ = try await client.ask(ControlAsk(job: job, action: .cancel, sender: person))
+        #expect(try open().isEmpty)
+        for name in ["closing", "mine"] { _ = try await client.ask(add(name)) }
+        let title = try await client.ask(add("title", from: codex)).job
+        for placement in [Placement.first, .byHand(.next)] {
+            await #expect(throws: Problem.self) {
+                try await client.ask(PriorityAsk(job: title, placement: placement, sender: codex))
+            }
+        }
+        _ = try await client.ask(PriorityAsk(job: title, placement: .first, sender: person))
+        #expect(try store.openRequests().map(\.placement) == [.byHand(.next)])
+        try await close()
+    }
+
+    @Test("Behind a job that has ended is the top of the queue, and the question says so")
+    func behindTheEnded() async throws {
+        let client = try client()
+        _ = try await client.ask(add("rendering"))
+        _ = try await client.ask(add("closing"))
+        let own = try await client.ask(add("own", from: codex)).job
+        let title = try await client.ask(add("title", from: codex)).job
+        _ = try await client.ask(ControlAsk(job: own, action: .cancel, sender: codex))
+        await #expect(throws: Problem.self) {
+            try await client.ask(PriorityAsk(job: title, placement: .byHand(.after(own)), sender: codex))
+        }
+        let more = try await client.ask(add("more", from: codex) { $0.placement = .byHand(.after(own)) })
+        #expect(more.request != nil)
+        let mine = try await client.ask(add("mine")).job
+        await #expect(throws: Problem.self) {
+            try await client.ask(PriorityAsk(job: mine, placement: .byHand(.next), sender: codex))
+        }
+        #expect(
+            try #require(try await client.ask(StatusAsk()).requests).map(Reading.question) == [
+                "Move title to the top of the queue, ahead of closing?",
+                "Move more to the top of the queue, ahead of closing?",
+                "Move mine to the top of the queue, ahead of closing?",
+            ])
+        try await close()
+    }
+
+    @Test("Two answers at the same moment, from two clients, give one result", .timeLimit(.minutes(1)))
+    func twoAnswers() async throws {
+        let (one, two) = (try client(), try client())
+        for round in 0..<20 {
+            let job = try await one.ask(add("\(round)") { $0.placement = .byHand(.hold) }).job
+            let problem = await #expect(throws: Problem.self) {
+                try await one.ask(PriorityAsk(job: job, placement: .background, sender: codex))
+            }
+            let request = try #require(problem?.request)
+            async let allowed = try? one.ask(AnswerRequestAsk(request: request, allows: true, sender: person))
+            async let declined = try? two.ask(
+                AnswerRequestAsk(request: request, allows: false, sender: person))
+            let answers = await [allowed, declined].compactMap(\.self)
+            #expect(answers.count == 1)
+            let isMoved = try store.job(job)?.placement == .background
+            #expect(try store.request(request)?.state == (isMoved ? .allowed : .declined))
+        }
+        try await close()
+    }
+
+    @Test("A render that has room beside it isn't said to pause")
+    func effectBeside() async throws {
+        let client = try client()
+        _ = try await client.ask(add("opening") { $0.frames = FrameSet(1...240) })
+        _ = try await running("opening")
+        let small = try await client.ask(
+            add("small", from: codex) { ($0.workload, $0.memoryBytes) = (.cpu, 1 << 20) }
+        ).job
+        await #expect(throws: Problem.self) {
+            try await client.ask(PriorityAsk(job: small, placement: .first, sender: codex))
+        }
+        let request = try #require(try await client.ask(RequestsAsk()).open.first)
+        #expect(request.effect != nil && request.effect?.pauses == nil)
         try await close()
     }
 

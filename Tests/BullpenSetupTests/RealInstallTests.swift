@@ -43,6 +43,7 @@ struct RealInstallTests {
         }
         try await agent.install(program: try #require(program))
         #expect(agent.isInstalled && agent.isLoaded)
+        #expect(try await ask(AboutAsk()).isOnTrial == nil, "jobs start right away")
         for (name, value) in [
             ("memory-free", "1MB"), ("in-use", "no-limits"), ("battery", "off"), ("disk-free", "1MB"),
         ] {

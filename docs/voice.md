@@ -46,7 +46,7 @@ These are Bullpen's own terms. Keep them, and explain each one once, where it is
 | --- | --- | --- |
 | Status | The state first | Waiting for 18 GB of memory, 15 GB is available |
 | Error | What failed, where, and what is safe | Blender crashed on frame 95. Frames 1 to 94 are saved |
-| Request | Name both sides | Move Title card ahead of Opening shot? |
+| Request | Name both sides | Start Title card first, ahead of Opening shot? |
 | After a choice | What is true now | Title card renders after frame 97 |
 | Empty screen | The state, and one way to start | No renders yet |
 | Setting | The property, with its unit | Free memory to keep, 8 GB |

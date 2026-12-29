@@ -25,7 +25,7 @@ public final class Store: @unchecked Sendable {
     }
 
     /// The version of the tables. A newer Bullpen adds steps to `prepare`, and never changes an old one.
-    private static let version = 2
+    private static let version = 3
 
     /// - Parameter patience: How long an earlier service may take to let go of the queue.
     public init(folder: URL, patience: Duration = .seconds(5)) throws {
@@ -93,6 +93,16 @@ public final class Store: @unchecked Sendable {
                 try database.run("CREATE TABLE setting (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
             }
             if current < 2 { try database.run("CREATE TABLE gpuReset (at REAL PRIMARY KEY)") }
+            if current < 3 {
+                try database.run(
+                    """
+                    CREATE TABLE request (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT, state TEXT NOT NULL, kind TEXT NOT NULL,
+                        job INTEGER NOT NULL REFERENCES job (id) ON DELETE CASCADE, placement TEXT,
+                        ahead INTEGER, sender TEXT NOT NULL, why TEXT, at REAL NOT NULL, answeredAt REAL)
+                    """)
+                try database.run("CREATE INDEX requestState ON request (state, id)")
+            }
             // Only makes a question faster, so older versions don't have to know.
             try database.run("CREATE INDEX IF NOT EXISTS eventKind ON event (kind, number)")
             try database.run("PRAGMA user_version = \(version)")
@@ -129,6 +139,7 @@ public final class Store: @unchecked Sendable {
             try database.together {
                 let rows = try database.run("SELECT * FROM job WHERE id = ?", [Self.value(id)])
                 guard var record = try rows.first.map(Self.job) else { return nil }
+                let old = record
                 try change(&record)
                 try database.run(
                     """
@@ -142,6 +153,7 @@ public final class Store: @unchecked Sendable {
                         record.reason.map { .text($0) } ?? .null, .integer(record.isApproved ? 1 : 0),
                         .text(try Self.json(record.findings)), Self.value(id),
                     ])
+                try Self.endRequests(about: record, was: old, in: database)
                 return record
             }
         }
@@ -351,6 +363,120 @@ public final class Store: @unchecked Sendable {
                         kind: try Self.state(try row.text("kind")), text: try row.text("text")),
                     JobID(try row.integer("job"))
                 )
+            }
+        }
+    }
+
+    // MARK: Requests
+
+    struct RequestRecord: Hashable, Sendable {
+        var id = 0
+        var state = ChangeRequest.State.open
+        var kind: ChangeRequest.Kind
+        var job: JobID
+        var placement: Placement?
+        var ahead: JobID?
+        var sender: Sender
+        var why: String?
+        var at: Date
+        var answeredAt: Date?
+    }
+
+    func add(_ request: RequestRecord) throws -> RequestRecord {
+        try locked { database in
+            try database.run(
+                """
+                INSERT INTO request (state, kind, job, placement, ahead, sender, why, at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    .text(request.state.rawValue), .text(request.kind.rawValue), Self.value(request.job),
+                    request.placement.map { .text($0.description) } ?? .null,
+                    request.ahead.map(Self.value) ?? .null, .text(try Self.json(request.sender)),
+                    request.why.map { .text($0) } ?? .null, Self.value(request.at),
+                ])
+            var request = request
+            request.id = database.lastID
+            return request
+        }
+    }
+
+    /// A request is about a job as it was when somebody asked. Once that is over, or the change is there already, nobody has
+    /// to decide any more, and an answer must not reach what came after.
+    private static func endRequests(about job: JobRecord, was old: JobRecord, in database: Database) throws {
+        guard old.state != job.state || old.placement != job.placement else { return }
+        func end(_ which: String, _ values: Database.Value...) throws {
+            try database.run(
+                "UPDATE request SET state = 'expired', answeredAt = ? WHERE state = 'open' AND \(which)",
+                [value(Date())] + values)
+        }
+        func end(_ actions: ControlAsk.Action...) throws {
+            for action in actions { try end("job = ? AND kind = ?", value(job.id), .text(action.rawValue)) }
+        }
+        if job.state.hasEnded, !old.state.hasEnded {
+            // Nobody goes ahead of it any more either, and behind it there is no place.
+            try end(
+                "(job = ? OR ahead = ? OR placement = ?)", value(job.id), value(job.id),
+                .text(Placement.byHand(.after(job.id)).description))
+        }
+        let couldResume = old.state.hasEnded || old.state == .paused || old.placement == .byHand(.hold)
+        let canResume = job.state.hasEnded || job.state == .paused || job.placement == .byHand(.hold)
+        if couldResume, !canResume { try end(.resume, .resumeReplacing) }
+        if job.state == .paused { try end(.pause) }
+        if old.state == .needsApproval, job.state != .needsApproval { try end(.approve) }
+        if old.placement != job.placement {
+            try end(
+                "job = ? AND kind = ? AND placement = ?", value(job.id),
+                .text(ChangeRequest.Kind.move.rawValue),
+                .text(job.placement.description))
+        }
+    }
+
+    /// Oldest first.
+    func openRequests() throws -> [RequestRecord] { try requests("WHERE state = 'open' ORDER BY id") }
+    /// Newest first.
+    func answeredRequests(limit: Int) throws -> [RequestRecord] {
+        try requests(
+            "WHERE state != 'open' ORDER BY answeredAt DESC, id DESC LIMIT ?", [.integer(Int64(limit))])
+    }
+    func request(_ id: Int) throws -> RequestRecord? {
+        try requests("WHERE id = ?", [.integer(Int64(id))]).first
+    }
+
+    /// Goes from one state to another, unless somebody else was faster. Returns whether it did.
+    func change(request id: Int, from old: ChangeRequest.State, to new: ChangeRequest.State, at now: Date?)
+        throws -> Bool
+    {
+        try locked { database in
+            try database.together {
+                let found = try database.run(
+                    "SELECT id FROM request WHERE id = ? AND state = ?",
+                    [.integer(Int64(id)), .text(old.rawValue)])
+                guard !found.isEmpty else { return false }
+                try database.run(
+                    "UPDATE request SET state = ?, answeredAt = ? WHERE id = ?",
+                    [.text(new.rawValue), Self.value(now), .integer(Int64(id))])
+                return true
+            }
+        }
+    }
+    func change(request id: Int, why: String) throws {
+        _ = try locked {
+            try $0.run("UPDATE request SET why = ? WHERE id = ?", [.text(why), .integer(Int64(id))])
+        }
+    }
+
+    private func requests(_ which: String, _ values: [Database.Value] = []) throws -> [RequestRecord] {
+        try locked { database in
+            try database.run("SELECT * FROM request \(which)", values).map { row in
+                RequestRecord(
+                    id: try row.integer("id"), state: .init(rawValue: try row.text("state")),
+                    kind: .init(rawValue: try row.text("kind")), job: JobID(try row.integer("job")),
+                    placement: row.isNull("placement") ? nil : Placement(try row.text("placement")),
+                    ahead: row.isNull("ahead") ? nil : JobID(try row.integer("ahead")),
+                    sender: try Self.value(try row.text("sender")),
+                    why: row.isNull("why") ? nil : try row.text("why"), at: Self.date(try row.real("at")),
+                    answeredAt: row.isNull("answeredAt") ? nil : Self.date(try row.real("answeredAt")))
             }
         }
     }

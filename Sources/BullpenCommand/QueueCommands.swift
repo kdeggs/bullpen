@@ -46,6 +46,14 @@ struct StatusCommand: AsyncParsableCommand {
             let words = [when.map { "Estimated \($0)" }, without].compactMap(\.self)
             parts.append("\(style.bold("Whole queue"))\n  \(words.joined(separator: ". "))")
         }
+        if let requests = status.requests, !requests.isEmpty {
+            let lines = requests.map { "  \($0.requestedBy) asks: \(Reading.question($0))" }
+            parts.append(
+                ([style.bold("Waiting for approval")] + lines + [
+                    style.dim("  More about them:  bullpen requests")
+                ])
+                .joined(separator: "\n"))
+        }
         add("Recent", Array(status.ended.prefix(5)))
         return parts.joined(separator: "\n\n")
     }
@@ -337,10 +345,11 @@ struct WaitCommand: AsyncParsableCommand {
 // MARK: - Changing a job
 
 /// Asks for one change, and says what is true now.
-private func change(_ job: JobArgument, _ action: ControlAsk.Action, _ who: AsOption, _ common: Common)
-    async throws
-{
-    let report = try await Service.ask(ControlAsk(job: job.id, action: action, sender: who.sender))
+private func change(
+    _ job: JobArgument, _ action: ControlAsk.Action, _ who: AsOption, _ why: WhyOption, _ common: Common
+) async throws {
+    let ask = ControlAsk(job: job.id, action: action, sender: who.sender, why: why.text)
+    let report = try await WhyOption.explain(common) { try await Service.ask(ask) }
     if common.json { return try printJSON(report) }
     let style = Style.usual()
     let reason = report.reason.map { " \(style.dim($0 + "."))" } ?? ""
@@ -352,8 +361,9 @@ struct PauseCommand: AsyncParsableCommand {
         commandName: "pause", abstract: "Pause a job after the frame it is on.")
     @OptionGroup var job: JobArgument
     @OptionGroup var who: AsOption
+    @OptionGroup var why: WhyOption
     @OptionGroup var common: Common
-    func run() async throws { try await change(job, .pause, who, common) }
+    func run() async throws { try await change(job, .pause, who, why, common) }
 }
 
 struct ResumeCommand: AsyncParsableCommand {
@@ -363,8 +373,9 @@ struct ResumeCommand: AsyncParsableCommand {
     @OptionGroup var job: JobArgument
     @Flag(name: .long, help: "Replace files that are in the way. The old ones are kept.") var replace = false
     @OptionGroup var who: AsOption
+    @OptionGroup var why: WhyOption
     @OptionGroup var common: Common
-    func run() async throws { try await change(job, replace ? .resumeReplacing : .resume, who, common) }
+    func run() async throws { try await change(job, replace ? .resumeReplacing : .resume, who, why, common) }
 }
 
 struct StopCommand: AsyncParsableCommand {
@@ -372,8 +383,9 @@ struct StopCommand: AsyncParsableCommand {
         commandName: "stop", abstract: "End a job after the frame it is on.")
     @OptionGroup var job: JobArgument
     @OptionGroup var who: AsOption
+    @OptionGroup var why: WhyOption
     @OptionGroup var common: Common
-    func run() async throws { try await change(job, .stopAfterFrame, who, common) }
+    func run() async throws { try await change(job, .stopAfterFrame, who, why, common) }
 }
 
 struct CancelCommand: AsyncParsableCommand {
@@ -382,8 +394,9 @@ struct CancelCommand: AsyncParsableCommand {
         abstract: "End a job right away. The frame it is on is lost, finished frames stay.")
     @OptionGroup var job: JobArgument
     @OptionGroup var who: AsOption
+    @OptionGroup var why: WhyOption
     @OptionGroup var common: Common
-    func run() async throws { try await change(job, .cancel, who, common) }
+    func run() async throws { try await change(job, .cancel, who, why, common) }
 }
 
 struct ApproveCommand: AsyncParsableCommand {
@@ -391,8 +404,9 @@ struct ApproveCommand: AsyncParsableCommand {
         commandName: "approve", abstract: "Accept the test frames of a job and render the rest.")
     @OptionGroup var job: JobArgument
     @OptionGroup var who: AsOption
+    @OptionGroup var why: WhyOption
     @OptionGroup var common: Common
-    func run() async throws { try await change(job, .approve, who, common) }
+    func run() async throws { try await change(job, .approve, who, why, common) }
 }
 
 struct PriorityCommand: AsyncParsableCommand {
@@ -409,11 +423,13 @@ struct PriorityCommand: AsyncParsableCommand {
     @OptionGroup var job: JobArgument
     @Argument(help: "first, next, after:<job>, background, hold or automatic.") var place: String
     @OptionGroup var who: AsOption
+    @OptionGroup var why: WhyOption
     @OptionGroup var common: Common
 
     func run() async throws {
         let placement = try NewJob.placement(place)
-        let report = try await Service.ask(PriorityAsk(job: job.id, placement: placement, sender: who.sender))
+        let ask = PriorityAsk(job: job.id, placement: placement, sender: who.sender, why: why.text)
+        let report = try await WhyOption.explain(common) { try await Service.ask(ask) }
         if common.json { return try printJSON(report) }
         let style = Style.usual()
         let reason = report.reason.map { " \(style.dim($0 + "."))" } ?? ""

@@ -13,6 +13,8 @@ public struct StatusAsk: Ask {
         public var ended: [JobReport]
         /// When everything should be done.
         public var finish: Finish?
+        /// What waits for the owner to decide, oldest first. Missing if there is nothing.
+        public var requests: [ChangeRequest]?
 
         public struct Finish: Codable, Hashable, Sendable {
             /// Missing if nobody can say it for any job.
@@ -98,7 +100,10 @@ public struct AddAsk: Ask {
     public var allowPauses: Bool?
     /// Whether frames that are there already make room for the new ones. The old ones are kept apart.
     public var replaces: Bool?
+    /// If that needs the owner, the job is added with an automatic place, and `request` in the answer says who decides.
     public var placement: Placement?
+    /// For the owner, if they have to decide.
+    public var why: String?
     public var note: String?
 
     public init(command: [String], directory: String, environment: [String: String], sender: Sender) {
@@ -123,11 +128,14 @@ public struct ControlAsk: Ask {
     public var job: JobID
     public var action: Action
     public var sender: Sender
+    /// For the owner, if they have to decide.
+    public var why: String?
 
-    public init(job: JobID, action: Action, sender: Sender) {
+    public init(job: JobID, action: Action, sender: Sender, why: String? = nil) {
         self.job = job
         self.action = action
         self.sender = sender
+        self.why = why
     }
 }
 
@@ -138,11 +146,14 @@ public struct PriorityAsk: Ask {
     public var job: JobID
     public var placement: Placement
     public var sender: Sender
+    /// For the owner, if they have to decide.
+    public var why: String?
 
-    public init(job: JobID, placement: Placement, sender: Sender) {
+    public init(job: JobID, placement: Placement, sender: Sender, why: String? = nil) {
         self.job = job
         self.placement = placement
         self.sender = sender
+        self.why = why
     }
 }
 

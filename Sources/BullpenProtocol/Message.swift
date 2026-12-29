@@ -30,10 +30,13 @@ public struct Problem: Error, Codable, Hashable, Sendable {
     public var code: Code
     /// A plain sentence for a person.
     public var message: String
+    /// With `needs_approval`: the request that waits for the owner now.
+    public var request: Int?
 
-    public init(_ code: Code, _ message: String) {
+    public init(_ code: Code, _ message: String, request: Int? = nil) {
         self.code = code
         self.message = message
+        self.request = request
     }
 }
 

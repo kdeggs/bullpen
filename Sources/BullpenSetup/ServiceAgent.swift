@@ -111,6 +111,10 @@ public struct ServiceAgent: Sendable {
                     + "\(error)")
         }
         try versions.confirm()
+        // The service notices within a moment. From then on jobs start, and nobody hears about an update that is over.
+        for _ in 0..<50 where await about()?.isOnTrial == true {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
     }
 
     /// Finishes an install that was interrupted: a version that answers stays, and any other is undone.

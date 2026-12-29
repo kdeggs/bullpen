@@ -18,6 +18,10 @@ enum Describe {
         case .held: sentences.append("It is on hold. To start it:  bullpen resume \(job.job)")
         default: break
         }
+        if let request = job.request {
+            sentences.append(
+                "Going ahead of somebody else's job waits for the owner of this Mac, as request \(request).")
+        }
         if let left = job.timeLeft {
             sentences.append("Estimated \(Reading.timeLeft(left)), \(Reading.basis(left.basedOn)).")
         }
