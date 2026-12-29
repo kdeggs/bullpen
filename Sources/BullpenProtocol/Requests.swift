@@ -21,7 +21,7 @@ public struct ChangeRequest: Codable, Hashable, Sendable, Identifiable {
         public static let open = State(rawValue: "open")
         public static let allowed = State(rawValue: "allowed")
         public static let declined = State(rawValue: "declined")
-        /// Nobody has to decide any more, because the job has ended.
+        /// Nobody has to decide any more, because a job it was about has ended or gone on.
         public static let expired = State(rawValue: "expired")
     }
 
@@ -65,7 +65,9 @@ public struct ChangeRequest: Codable, Hashable, Sendable, Identifiable {
     /// Of the job.
     public var name: String
     public var placement: Placement?
-    /// The job it would go ahead of.
+    /// Of the job it would stand behind, if that is the place.
+    public var behindName: String?
+    /// The first job of somebody else that it would go ahead of.
     public var ahead: JobID?
     public var aheadName: String?
     public var requestedBy: String
@@ -78,7 +80,8 @@ public struct ChangeRequest: Codable, Hashable, Sendable, Identifiable {
 
     public init(
         id: Int, state: State, kind: Kind, job: JobID, name: String, placement: Placement? = nil,
-        ahead: JobID? = nil, aheadName: String? = nil, requestedBy: String, why: String? = nil, at: Date,
+        behindName: String? = nil, ahead: JobID? = nil, aheadName: String? = nil, requestedBy: String,
+        why: String? = nil, at: Date,
         answeredAt: Date? = nil
     ) {
         self.id = id
@@ -87,6 +90,7 @@ public struct ChangeRequest: Codable, Hashable, Sendable, Identifiable {
         self.job = job
         self.name = name
         self.placement = placement
+        self.behindName = behindName
         self.ahead = ahead
         self.aheadName = aheadName
         self.requestedBy = requestedBy
@@ -142,7 +146,18 @@ extension Reading {
         case nil: break
         }
         guard request.kind == .move else { return "Change \(request.name)?" }
-        if let other = request.aheadName { return "Move \(request.name) ahead of \(other)?" }
-        return "Move \(request.name)?"
+        let name = request.name
+        // Says the whole place, because that is what the owner allows. Naming one job that it passes isn't enough.
+        let place =
+            switch request.placement {
+            case .automatic?: "Let Bullpen find the place of \(name)"
+            case .first?: "Start \(name) first"
+            case .background?: "Run \(name) only when nothing else can"
+            case .byHand(.next)?: "Move \(name) to the top of the queue"
+            case .byHand(.after)?: "Move \(name) right behind \(request.behindName ?? "another job")"
+            case .byHand(.hold)?: "Hold \(name) until somebody starts it"
+            case nil: "Move \(name)"
+            }
+        return place + (request.aheadName.map { ", ahead of \($0)?" } ?? "?")
     }
 }

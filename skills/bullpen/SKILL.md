@@ -57,7 +57,7 @@ Never stop a render you didn't start, inside or outside Bullpen. Bullpen lets yo
 bullpen priority 14 first --why "The noon review needs this card. It takes about 25 minutes"
 ```
 
-It returns at once with exit code `4` and the number of the request, and nothing changes until they answer. `bullpen requests` says how. Say why in one or two sentences, tell the user that you asked, and go on with something else. Never answer a request yourself, and don't change `bullpen settings` unless the user asks for it.
+It returns at once with exit code `4` and the number of the request, and nothing changes until they answer in the Bullpen app. `bullpen add` with a place ahead of others adds the job, returns `0`, and asks for the place. `bullpen requests` shows the answer. Say why in one or two sentences, tell the user that you asked, and go on with something else. Don't change `bullpen settings` unless the user asks for it.
 
 ## When something doesn't work
 

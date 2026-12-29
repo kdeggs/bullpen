@@ -1610,16 +1610,16 @@ public actor Engine {
     public func finishPlan() async throws -> FinishPlan {
         if let plan, plan.decision == decisions { return await plan.task.value }
         let ask = try planned()
-        let task = Task.detached(priority: .utility) { ask?() ?? FinishPlan() }
+        let task = Task.detached(priority: .utility) { ask?.plan() ?? FinishPlan() }
         plan = (decisions, task)
         return await task.value
     }
 
     /// What another place for a job would change, by comparing two runs of the scheduler.
-    func effect(of placement: Placement, on job: JobID, ahead: JobID?) async throws -> ChangeRequest.Effect {
+    func effect(of placement: Placement, on job: JobID) async throws -> ChangeRequest.Effect {
         let now = try await finishPlan()
         let ask = try planned(moving: (job, placement))
-        let then = await Task.detached(priority: .utility) { ask?() ?? FinishPlan() }.value
+        let then = await Task.detached(priority: .utility) { ask?.plan() ?? FinishPlan() }.value
         func finish(_ plan: FinishPlan, _ id: JobID) -> ChangeRequest.Effect.Finish? {
             plan.finish[id].map { .init(earliest: $0.lowerBound, latest: $0.upperBound) }
         }
@@ -1635,22 +1635,25 @@ public actor Engine {
             guard other.id == job || isMoved else { return nil }
             return .init(job: other.id, name: other.request.name, finishNow: before, finishThen: after)
         }
-        let pauses = ahead.flatMap { id in
-            let isRendering = active[id]?.mustRender == true
-            let canPause =
-                (try? store.job(id)).map { $0.whyNoPause == nil && $0.request.allowPauses } ?? false
-            return placement == .first && isRendering && canPause ? id : nil
-        }
+        // Only the scheduler knows whether they fit beside each other.
+        let pauses = ask.flatMap { Scheduler.decide($0.snapshot).breaks.first { $0.value == job }?.key }
         return .init(
             pauses: pauses, changes: changes.filter { $0.job == job } + changes.filter { $0.job != job })
+    }
+
+    /// All that the plan is made from. Working it out takes a moment, and needs nothing else.
+    private struct Planned: Sendable {
+        var snapshot: QueueSnapshot
+        var work: [JobID: FinishPlan.Work]
+        var left: [FinishPlan.LeftOver]
+        var hours: FinishPlan.Hours?
+        func plan() -> FinishPlan { FinishPlan(snapshot, work, leftOver: left, hours: hours) }
     }
 
     /// The queue as it is now, ready to be planned. Nil while nobody can know anything.
     ///
     /// - Parameter move: A job that stands somewhere else than it does, to see what that would change.
-    private func planned(moving move: (job: JobID, to: Placement)? = nil) throws
-        -> (@Sendable () -> FinishPlan)?
-    {
+    private func planned(moving move: (job: JobID, to: Placement)? = nil) throws -> Planned? {
         guard let reading = lastReading else { return nil }
         let now = clock()
         var start = now
@@ -1707,7 +1710,7 @@ public actor Engine {
                 longRender: Settings.longRender, contains: { hours.contains($0) },
                 nextChange: { hours.nextChange(after: $0) })
         }
-        return { [work, left] in FinishPlan(snapshot, work, leftOver: left, hours: hours) }
+        return Planned(snapshot: snapshot, work: work, left: left, hours: hours)
     }
 
     /// Seconds until the frame that is rendering should be done.

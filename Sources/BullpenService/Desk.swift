@@ -14,6 +14,8 @@ public actor Desk {
     private let caller: ProcessIdentity?
     /// Turns that this client holds or waits for. They end with it.
     private var turns: Set<JobID> = []
+    /// Requests whose answer is being carried out.
+    private var answering: Set<Int> = []
     /// Scripts of this client that run inside another job.
     private var steps: Set<UUID> = []
     /// The scripts of those turns, once they run.
@@ -178,6 +180,9 @@ public actor Desk {
         case PriorityAsk.name:
             return try await reply(PriorityAsk.self) { ask in
                 let job = try find(ask.job)
+                guard !job.state.hasEnded else {
+                    throw Problem(.notPossibleNow, "\(job.request.name) has ended already")
+                }
                 if case .byHand(.after(let other)) = ask.placement { _ = try find(other) }
                 guard ask.sender.owns(job.request.sender) else {
                     throw try requests.ask(.move, job, to: ask.placement, by: ask.sender, why: ask.why)
@@ -192,7 +197,12 @@ public actor Desk {
         case RequestsAsk.name: return try await reply(RequestsAsk.self) { _ in try await requests.list() }
         case AnswerRequestAsk.name:
             return try await reply(AnswerRequestAsk.self) { ask in
-                try await requests.answer(ask) { try await self.perform($0) }
+                // One at a time, so that two answers at the same moment do it once.
+                guard answering.insert(ask.request).inserted else {
+                    throw Problem(.notPossibleNow, "Request \(ask.request) is being answered already")
+                }
+                defer { answering.remove(ask.request) }
+                return try await requests.answer(ask) { try await self.perform($0) }
             }
         case NoteAsk.name:
             return try await reply(NoteAsk.self) { ask in
@@ -287,7 +297,7 @@ public actor Desk {
                 earliest: finish.map(\.lowerBound).max(), latest: finish.map(\.upperBound).max(),
                 unknownJobs: max(0, others))
         }
-        let open = try requests.open().compactMap(requests.shown)
+        let open = try store.openRequests().compactMap(requests.shown)
         answer.requests = open.isEmpty ? nil : open
         return answer
     }
@@ -419,6 +429,7 @@ public actor Desk {
         request.replaces = ask.replaces ?? false
         let placement = ask.placement ?? .automatic
         let other = try await overtaken(by: nil, at: placement, asking: ask.sender)
+        if other != nil { try requests.check(.move, nil, to: placement, by: ask.sender, why: ask.why) }
         // It can wait in its usual place until somebody has decided.
         let job = try await engine.add(request, placement: other == nil ? placement : .automatic)
         var report = try await report(job.id, isDetailed: true)

@@ -96,16 +96,52 @@ struct WordingTests {
             why: "The noon review needs this card", at: now)
         let time = Reading.day(now)
         let waiting = [
-            "Waiting for approval", "  3    Move Title card ahead of Opening shot?", "       Codex, \(time)",
+            "Waiting for approval", "  3    Start Title card first, ahead of Opening shot?",
+            "       Codex, \(time)",
             "       The noon review needs this card",
         ].joined(separator: "\n")
         #expect(RequestsCommand.text(.init(open: [open], answered: []), plain) == waiting)
+        func finish(_ hours: Double) -> ChangeRequest.Effect.Finish {
+            .init(earliest: now, latest: now + hours * 3600)
+        }
+        open.effect = .init(
+            pauses: JobID(12),
+            changes: [
+                .init(job: JobID(14), name: "Title card", finishNow: finish(30), finishThen: finish(1)),
+                .init(job: JobID(12), name: "Opening shot", finishNow: nil, finishThen: finish(29)),
+            ])
+        #expect(
+            RequestsCommand.text(.init(open: [open], answered: []), plain) == waiting
+                + "\n       Opening shot would pause after its frame"
+                + "\n       Title card would be done by about \(Reading.day(now + 3600)), instead of "
+                + "\(Reading.day(now + 30 * 3600))"
+                + "\n       Opening shot would be done by about \(Reading.day(now + 29 * 3600))")
+        open.effect = nil
         (open.state, open.kind, open.why, open.answeredAt) = (.declined, .init(.pause), nil, now)
         #expect(
             RequestsCommand.text(.init(open: [], answered: [open]), plain)
                 == "Answered\n  3    Declined. Pause Title card?\n       Codex, \(time)")
         #expect(
             RequestsCommand.text(.init(open: [], answered: []), plain) == "Nothing waits for approval.")
+    }
+
+    @Test("The question names the whole place that the owner would allow")
+    func places() {
+        func question(_ placement: Placement, ahead: String?) -> String {
+            Reading.question(
+                ChangeRequest(
+                    id: 1, state: .open, kind: .move, job: JobID(14), name: "Shot", placement: placement,
+                    behindName: "Title", aheadName: ahead, requestedBy: "Codex", at: Date()))
+        }
+        #expect(question(.first, ahead: nil) == "Start Shot first?")
+        #expect(
+            question(.byHand(.next), ahead: "Logo") == "Move Shot to the top of the queue, ahead of Logo?")
+        #expect(
+            question(.byHand(.after(JobID(2))), ahead: "Logo")
+                == "Move Shot right behind Title, ahead of Logo?")
+        #expect(question(.background, ahead: nil) == "Run Shot only when nothing else can?")
+        #expect(question(.byHand(.hold), ahead: nil) == "Hold Shot until somebody starts it?")
+        #expect(question(.automatic, ahead: nil) == "Let Bullpen find the place of Shot?")
     }
 
     @Test("Everything a new session needs to pick up a job")

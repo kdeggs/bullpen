@@ -49,8 +49,10 @@ struct StatusCommand: AsyncParsableCommand {
         if let requests = status.requests, !requests.isEmpty {
             let lines = requests.map { "  \($0.requestedBy) asks: \(Reading.question($0))" }
             parts.append(
-                ([style.bold("Waiting for approval")] + lines + [style.dim("  To answer:  bullpen requests")])
-                    .joined(separator: "\n"))
+                ([style.bold("Waiting for approval")] + lines + [
+                    style.dim("  More about them:  bullpen requests")
+                ])
+                .joined(separator: "\n"))
         }
         add("Recent", Array(status.ended.prefix(5)))
         return parts.joined(separator: "\n\n")

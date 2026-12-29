@@ -139,6 +139,7 @@ public final class Store: @unchecked Sendable {
             try database.together {
                 let rows = try database.run("SELECT * FROM job WHERE id = ?", [Self.value(id)])
                 guard var record = try rows.first.map(Self.job) else { return nil }
+                let old = record.state
                 try change(&record)
                 try database.run(
                     """
@@ -152,6 +153,7 @@ public final class Store: @unchecked Sendable {
                         record.reason.map { .text($0) } ?? .null, .integer(record.isApproved ? 1 : 0),
                         .text(try Self.json(record.findings)), Self.value(id),
                     ])
+                if old != record.state { try Self.endRequests(about: record, was: old, in: database) }
                 return record
             }
         }
@@ -396,6 +398,33 @@ public final class Store: @unchecked Sendable {
             var request = request
             request.id = database.lastID
             return request
+        }
+    }
+
+    /// A request is about one run of a job. When that is over, nobody has to decide any more, and an answer must not reach
+    /// the next run.
+    private static func endRequests(about job: JobRecord, was old: JobRecord.State, in database: Database)
+        throws
+    {
+        let (id, now) = (value(job.id), value(Date()))
+        func end(_ which: String, _ values: [Database.Value]) throws {
+            try database.run(
+                "UPDATE request SET state = 'expired', answeredAt = ? WHERE state = 'open' AND \(which)",
+                [now] + values)
+        }
+        let resumes = [ControlAsk.Action.resume, .resumeReplacing].map { "'\($0.rawValue)'" }.joined(
+            separator: ", ")
+        if job.state.hasEnded {
+            // Resuming is about a job that has ended, as long as something is left of it.
+            try end("job = ?" + (job.state == .finished ? "" : " AND kind NOT IN (\(resumes))"), [id])
+            // Nobody goes ahead of it any more, and behind it there is no place.
+            try end(
+                "(ahead = ? OR placement = ?)", [id, .text(Placement.byHand(.after(job.id)).description)])
+        } else if old.hasEnded || old == .paused {
+            try end("job = ? AND kind IN (\(resumes))", [id])
+        }
+        if old == .needsApproval {
+            try end("job = ? AND kind = '\(ControlAsk.Action.approve.rawValue)'", [id])
         }
     }
 

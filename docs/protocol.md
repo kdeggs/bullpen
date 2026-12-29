@@ -63,7 +63,7 @@ A script goes on while the service restarts, and keeps its place. Connect again 
 
 `add`, `control`, `priority`, `note` and `turn` carry a `sender`: a `name`, and the `project` folder if there is one. The same name in the same project counts as the same sender. Without a project, only the same `session` does. `"is_person": true` stands for the owner of the Mac, who may change every job. This prevents mistakes between agents of one person. It isn't a security barrier.
 
-`control` and `priority` about somebody else's job, or going ahead of one, are kept as a request. The service refuses with `needs_approval`, and `request` in the problem is its number. `why` tells the owner the reason. `add` puts the job in its usual place and names the request in the answer. A request ends when its job does. `status` lists the open ones in `requests`.
+`control` and `priority` about somebody else's job, or going ahead of one, are kept as a request. The service refuses with `needs_approval`, and `request` in the problem is its number. `why` tells the owner the reason. `add` puts the job in its usual place and names the request in the answer. A request ends when its job does, or the job it would go ahead of or stand behind. `status` lists the open ones in `requests`.
 
 ## Rules
 

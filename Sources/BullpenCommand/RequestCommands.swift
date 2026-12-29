@@ -32,10 +32,7 @@ struct RequestsCommand: AsyncParsableCommand {
         commandName: "requests",
         abstract: "Show what waits for the owner of this Mac, and how it was answered.",
         discussion: """
-            Changing somebody else's job, or going ahead of it, takes the owner's approval. They answer in the app, or here:
-
-              bullpen allow 3
-              bullpen decline 3
+            Changing somebody else's job, or going ahead of it, takes the owner's approval. They answer in the Bullpen app.
             """)
     @OptionGroup var common: Common
 
@@ -45,6 +42,19 @@ struct RequestsCommand: AsyncParsableCommand {
         Out.line(Self.text(answer, .usual()))
     }
 
+    /// What would happen, worked out by the scheduler.
+    private static func effect(_ request: ChangeRequest) -> [String] {
+        guard let effect = request.effect else { return [] }
+        let paused =
+            effect.changes.first { $0.job == effect.pauses }?.name ?? effect.pauses.map { "Job \($0)" }
+        return (paused.map { ["\($0) would pause after its frame"] } ?? [])
+            + effect.changes.compactMap { change in
+                guard let then = change.finishThen else { return nil }
+                let now = change.finishNow.map { ", instead of \(Reading.day($0.latest))" } ?? ""
+                return "\(change.name) would be done by about \(Reading.day(then.latest))\(now)"
+            }
+    }
+
     static func text(_ answer: RequestsAsk.Answer, _ style: Style, now: Date = Date()) -> String {
         func line(_ request: ChangeRequest) -> [String] {
             let state =
@@ -52,7 +62,7 @@ struct RequestsCommand: AsyncParsableCommand {
                 case .open: ""
                 case .allowed: style.good("Allowed. ")
                 case .declined: style.warn("Declined. ")
-                case .expired: style.dim("Over, the job has ended. ")
+                case .expired: style.dim("Over, because a job has ended or gone on. ")
                 default: request.state.rawValue + ". "
                 }
             let who = "\(request.requestedBy), \(Reading.day(request.answeredAt ?? request.at, now: now))"
@@ -60,6 +70,7 @@ struct RequestsCommand: AsyncParsableCommand {
                 "  \("\(request.id)".padded(5))\(state)\(style.bold(Reading.question(request)))",
                 "       \(style.dim(who))",
             ] + (request.why.map { ["       \($0)"] } ?? [])
+                + effect(request).map { "       \(style.dim($0))" }
         }
         if answer.open.isEmpty, answer.answered.isEmpty { return "Nothing waits for approval." }
         var lines: [String] = []
@@ -70,31 +81,4 @@ struct RequestsCommand: AsyncParsableCommand {
         }
         return lines.joined(separator: "\n")
     }
-}
-
-/// Both answers work the same way.
-private func answer(_ request: Int, allows: Bool, _ common: Common) async throws {
-    // Only a person at this Mac may answer, and never an agent in their name.
-    let sender = Caller.sender(as: nil)
-    let answered = try await Service.ask(AnswerRequestAsk(request: request, allows: allows, sender: sender))
-    if common.json { return try printJSON(answered) }
-    let style = Style.usual()
-    let question = Reading.question(answered)
-    Out.line("\(allows ? style.good("Allowed.") : style.warn("Declined.")) \(style.dim(question))")
-}
-
-struct AllowCommand: AsyncParsableCommand {
-    static let configuration = CommandConfiguration(
-        commandName: "allow", abstract: "Allow what somebody asked for. It applies to this request only.")
-    @Argument(help: "The number of the request.") var request: Int
-    @OptionGroup var common: Common
-    func run() async throws { try await answer(request, allows: true, common) }
-}
-
-struct DeclineCommand: AsyncParsableCommand {
-    static let configuration = CommandConfiguration(
-        commandName: "decline", abstract: "Decline what somebody asked for. The job stays as it is.")
-    @Argument(help: "The number of the request.") var request: Int
-    @OptionGroup var common: Common
-    func run() async throws { try await answer(request, allows: false, common) }
 }

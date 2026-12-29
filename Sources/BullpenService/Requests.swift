@@ -18,6 +18,7 @@ struct Requests: Sendable {
         _ kind: ChangeRequest.Kind, _ job: JobRecord, to placement: Placement? = nil, ahead: JobRecord? = nil,
         by sender: Sender, why: String?
     ) throws -> Problem {
+        try check(kind, job.id, to: placement, by: sender, why: why)
         let request = try keep(kind, job, to: placement, ahead: ahead, by: sender, why: why)
         let whose = ahead ?? job
         return Problem(
@@ -26,22 +27,40 @@ struct Requests: Sendable {
                 + "Request \(request.id) waits for them", request: request.id)
     }
 
+    /// Whether a request would be kept. Asked before anything else happens, so that a refusal changes nothing.
+    func check(
+        _ kind: ChangeRequest.Kind, _ job: JobID?, to placement: Placement? = nil, by sender: Sender,
+        why: String?
+    ) throws {
+        guard why?.count ?? 0 <= 1000 else {
+            throw Problem(.badRequest, "A reason can have up to 1,000 characters")
+        }
+        let open = try open(by: sender)
+        if let job, Self.same(kind, job, placement, in: open) != nil { return }
+        guard open.count < Self.mostOpen else {
+            throw Problem(.notPossibleNow, "\(open.count) of your requests wait for an answer already")
+        }
+    }
+
+    /// Two scripts that say no more than a name don't own each other's jobs, and still count as one here.
+    private func open(by sender: Sender) throws -> [Store.RequestRecord] {
+        try store.openRequests().filter { sender.owns($0.sender) || sender == $0.sender }
+    }
+    private static func same(
+        _ kind: ChangeRequest.Kind, _ job: JobID, _ placement: Placement?, in open: [Store.RequestRecord]
+    ) -> Store.RequestRecord? {
+        open.first { $0.kind == kind && $0.job == job && $0.placement == placement }
+    }
+
+    /// Keeps what `check` let through.
     func keep(
         _ kind: ChangeRequest.Kind, _ job: JobRecord, to placement: Placement? = nil, ahead: JobRecord? = nil,
         by sender: Sender, why: String?
     ) throws -> Store.RequestRecord {
         let why = why.flatMap { $0.isEmpty ? nil : $0 }
-        guard why?.count ?? 0 <= 1000 else {
-            throw Problem(.badRequest, "A reason can have up to 1,000 characters")
-        }
-        let open = try open().filter { sender.owns($0.sender) }
-        if let same = open.first(where: { $0.kind == kind && $0.job == job.id && $0.placement == placement })
-        {
+        if let same = Self.same(kind, job.id, placement, in: try open(by: sender)) {
             if let why { try store.change(request: same.id, why: why) }
             return same
-        }
-        guard open.count < Self.mostOpen else {
-            throw Problem(.notPossibleNow, "\(open.count) of your requests wait for an answer already")
         }
         let now = Date()
         let request = try store.add(
@@ -53,24 +72,12 @@ struct Requests: Sendable {
         return request
     }
 
-    /// Requests about jobs that have ended need no answer any more.
-    func open() throws -> [Store.RequestRecord] {
-        try store.openRequests().filter { request in
-            guard let job = try store.job(request.job) else { return false }
-            // Some of them are about exactly that, such as resuming one that failed.
-            let isAboutEnded = [.resume, .resumeReplacing].contains(request.kind.action)
-            let isOver = job.state.hasEnded && !(isAboutEnded && job.state != .finished)
-            if isOver { _ = try store.change(request: request.id, from: .open, to: .expired, at: Date()) }
-            return !isOver
-        }
-    }
-
     func list() async throws -> RequestsAsk.Answer {
         var open: [ChangeRequest] = []
-        for request in try self.open() {
+        for request in try store.openRequests() {
             guard var shown = try shown(request) else { continue }
             if let placement = request.placement {
-                shown.effect = try await engine.effect(of: placement, on: request.job, ahead: request.ahead)
+                shown.effect = try await engine.effect(of: placement, on: request.job)
             }
             open.append(shown)
         }
@@ -85,25 +92,23 @@ struct Requests: Sendable {
         guard ask.sender.isPerson == true else {
             throw Problem(.needsApproval, "Only the owner of this Mac can answer a request")
         }
-        _ = try open()
         guard let request = try store.request(ask.request) else {
             throw Problem(.badRequest, "There is no request \(ask.request)")
         }
-        // Before anything happens, so that two answers at the same moment do it once.
-        let answer: ChangeRequest.State = ask.allows ? .allowed : .declined
-        guard try store.change(request: request.id, from: .open, to: answer, at: Date()) else {
-            let state = try store.request(request.id)?.state ?? request.state
+        guard request.state == .open else {
             throw Problem(
                 .notPossibleNow,
-                state == .expired
-                    ? "Request \(request.id) is over, because its job has ended"
-                    : "Request \(request.id) was \(state.rawValue) already")
+                request.state == .expired
+                    ? "Request \(request.id) is over, because a job it was about has ended or gone on"
+                    : "Request \(request.id) was \(request.state.rawValue) already")
         }
-        if ask.allows {
-            do { try await perform(request) } catch {
-                _ = try? store.change(request: request.id, from: answer, to: .open, at: nil)
-                throw error
-            }
+        // The change comes first. If the service stops in between, the request is still open, and allowing it once more
+        // does no harm. The other way round, the answer would be there and the change wouldn't.
+        if ask.allows { try await perform(request) }
+        let answer: ChangeRequest.State = ask.allows ? .allowed : .declined
+        // What was allowed can end the request by itself, such as cancelling the job.
+        if try !store.change(request: request.id, from: .open, to: answer, at: Date()) {
+            _ = try store.change(request: request.id, from: .expired, to: answer, at: Date())
         }
         store.note(.answered, "Request \(request.id) was \(answer.rawValue)", for: request.job, at: Date())
         guard let answered = try store.request(request.id).flatMap(shown) else {
@@ -121,8 +126,13 @@ struct Requests: Sendable {
         return ChangeRequest(
             id: request.id, state: request.state, kind: request.kind, job: request.job,
             name: job.request.name,
-            placement: request.placement, ahead: request.ahead,
+            placement: request.placement, behindName: try behind(request.placement), ahead: request.ahead,
             aheadName: try request.ahead.flatMap(store.job)?.request.name, requestedBy: request.sender.name,
             why: request.why, at: request.at, answeredAt: request.answeredAt)
+    }
+
+    private func behind(_ placement: Placement?) throws -> String? {
+        guard case .byHand(.after(let other))? = placement else { return nil }
+        return try store.job(other)?.request.name
     }
 }

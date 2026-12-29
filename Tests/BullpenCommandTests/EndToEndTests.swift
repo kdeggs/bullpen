@@ -306,7 +306,7 @@ final class EndToEndTests: Sendable {
         #expect(text().split(separator: "\n").last == "next" && text().contains("end"), "\(text())")
     }
 
-    @Test("Changing somebody else's job returns with a request, and nobody but the owner answers it")
+    @Test("Changing somebody else's job returns with a request, and no command answers it")
     func requests() async throws {
         #expect(
             try await bullpen("add", "--cpu", "--priority", "hold", "--name", "Shot", "--", "/bin/echo").code
@@ -320,14 +320,11 @@ final class EndToEndTests: Sendable {
         let list = try await bullpen("requests")
         #expect(list.output.contains("Cancel Shot?") && list.output.contains("It uses the old scene"))
         #expect(try await bullpen("status").output.contains("Codex asks: Pause Shot?"))
-        for word in ["allow", "decline"] {
-            let answer = try await bullpen(word, "1")
-            #expect(answer.code == 4 && answer.aside.contains("Only the owner of this Mac"))
-        }
+        for word in ["allow", "decline"] { #expect(try await bullpen(word, "1").code == 2) }
         #expect(try await bullpen("requests", "--json").json(RequestsAsk.Answer.self).open.count == 2)
         // The one it belongs to doesn't have to ask.
         #expect(try await bullpen("cancel", "1").code == 0)
-        #expect(try await bullpen("requests").output.contains("Over, the job has ended"))
+        #expect(try await bullpen("requests").output.contains("Over, because a job has ended"))
     }
 
     @Test("A script that waits for a job behind its own is told so, and doesn't wait forever")
