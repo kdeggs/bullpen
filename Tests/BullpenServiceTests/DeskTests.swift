@@ -465,6 +465,41 @@ struct DeskTests {
         try await close()
     }
 
+    @Test("Jobs are found by every word, and a frame by its number, also long after they ended")
+    func find() async throws {
+        let client = try client()
+        let opening = try await client.ask(
+            add("opening") { ($0.frames, $0.folder) = (FrameSet(1...3), "/films/One") }
+        )
+        .job
+        try store.record(
+            FrameRecord(job: opening, frame: 1, state: .done, files: ["0001.png"], attempts: 1, at: Date()))
+        let title = try await client.ask(add("title", from: codex)).job
+        func find(_ text: String) async throws -> ([JobID], [Int]) {
+            let found = try await client.ask(FindAsk(text: text))
+            return (found.jobs.map(\.job), found.frames.map(\.frame.frame))
+        }
+        // Job 1, and frame 1 of every job that has it.
+        for (text, jobs, numbers) in [
+            ("OPEN", [opening], []), ("codex", [title], []), ("codex open", [], []),
+            ("films/one", [opening], []), ("opening.blend", [opening], []),
+            ("1", [opening], [1]), ("title 1", [], []), ("opening 1", [opening], [1]), ("opening 2", [], []),
+            ("  ", [], []),
+        ] as [(String, [JobID], [Int])] {
+            #expect(try await find(text) == (jobs, numbers), "\(text)")
+        }
+        _ = try await client.ask(ControlAsk(job: opening, action: .cancel, sender: person))
+        #expect(try await find("opening") == ([opening], []))
+        // Many newer ones without that frame don't hide it.
+        let request = try #require(try store.job(opening)).request
+        for _ in 0..<35 { _ = try store.add(request, at: Date()) }
+        let one = try await find("opening 1").1
+        let any = try await find("1").1
+        #expect(one == [1] && any == [1])
+        #expect(try await client.ask(FindAsk(text: "opening")).isCut == true)
+        try await close()
+    }
+
     @Test("A preview says where a job would stand, refuses what adding would, and saves nothing")
     func preview() async throws {
         let client = try client()

@@ -15,7 +15,8 @@ public struct BullpenCommand: AsyncParsableCommand {
             ShowCommand.self, LogCommand.self, WaitCommand.self, PriorityCommand.self, NoteCommand.self,
             PauseCommand.self, ResumeCommand.self, StopCommand.self, CancelCommand.self, ApproveCommand.self,
             RequestsCommand.self,
-            CheckpointCommand.self, MacCommand.self, SettingsCommand.self, GuideCommand.self,
+            CheckpointCommand.self, MacCommand.self, SettingsCommand.self, FindCommand.self,
+            GuideCommand.self,
             AgentsCommand.self,
             FeedbackCommand.self, ServiceCommand.self, UninstallCommand.self,
         ])

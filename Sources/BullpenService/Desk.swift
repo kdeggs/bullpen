@@ -174,6 +174,7 @@ public actor Desk {
             }
         case LogAsk.name: return try await reply(LogAsk.self) { try log($0) }
         case AddAsk.name: return try await reply(AddAsk.self) { try await add($0) }
+        case FindAsk.name: return try await reply(FindAsk.self) { try await find($0.text) }
         case PreviewAsk.name:
             return try await reply(PreviewAsk.self) { ask in
                 let (request, placement) = (try request(ask.job), try real(ask.job.placement ?? .automatic))
@@ -612,6 +613,50 @@ public actor Desk {
             settings: keys.map {
                 .init(name: $0.name, title: $0.title, value: $0.typed(settings), text: $0.shown(settings))
             })
+    }
+
+    private static let mostFound = 30
+
+    private func find(_ text: String) async throws -> FindAsk.Answer {
+        guard text.count <= 200 else { throw Problem(.badRequest, "Search for up to 200 characters") }
+        let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !words.isEmpty else { return .init(jobs: [], frames: []) }
+        func has(_ job: JobRecord, _ words: [String]) -> Bool {
+            // The command has the name of the scene or script.
+            let texts: [String?] = [
+                job.request.name, job.request.sender.name, job.request.folder ?? job.findings.folder,
+                job.request.command.joined(separator: " "),
+            ]
+            return words.allSatisfy { word in
+                texts.contains { $0?.localizedStandardContains(word) == true } || word == "\(job.id)"
+            }
+        }
+        let all = Array(try store.everyJob().reversed())
+        let jobs = all.filter { has($0, words) }
+        var frames: [FindAsk.Frame] = []
+        var hasMore = jobs.count > Self.mostFound
+        if let number = words.last.flatMap({ Int($0) }) {
+            let names = Array(words.dropLast())
+            for job in all where names.isEmpty || has(job, names) {
+                guard let frame = try store.finished(FrameSet([number]), of: job.id, limit: 1).first else {
+                    continue
+                }
+                guard frames.count < Self.mostFound else {
+                    hasMore = true
+                    break
+                }
+                frames.append(
+                    .init(
+                        job: job.id, name: job.request.name,
+                        frame: Engine.shown(frame, in: job.findings.folder ?? job.request.folder)))
+            }
+        }
+        let plan = try await engine.finishPlan()
+        var reports: [JobReport] = []
+        for job in jobs.prefix(Self.mostFound) {
+            reports.append(try await engine.report(job, plan: plan, log: workshop.log))
+        }
+        return .init(jobs: reports, frames: frames, isCut: hasMore ? true : nil)
     }
 
     /// Resets that hit no job stand in no log, so they are added here.

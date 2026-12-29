@@ -51,6 +51,8 @@ struct NewRenderTests {
         (own.source, own.directory) = (.command, "/usr/share")
         own.command = #"./render.sh --name "a 'b' c" --out \$x '' "#
         drafts.append(own)
+        own.command = "./render.sh 'a}' '{{a},b}' '~name' {}"
+        drafts.append(own)
         own.command = "./render.sh 'out.{png,exr}' '{1..3}' '=ls' \\\n  --name \"two \\\nlines\""
         drafts.append(own)
         own.command = "./render.sh --frame {frame} --out {into}"
@@ -119,20 +121,19 @@ struct NewRenderTests {
         "A typed command has the words that a shell would see",
         arguments: [
             "a b  c", #"a 'b c' "d e""#, #"a\ b \'"#, #""a \"b\" \\ \n""#, "'' \"\"", "a'b'\"c\"d",
-            "~ ~/x a~ ~x{y}",
+            "~ ~/x a~", "a\u{A0}b c", "{} {a}b",
             "--out={into} {frame}", "a=~/b", "é 'ü'", "a \\\n b\\\nc",
             "'{a,b}' {frame},1 a..b \\{a,b\\} \\=x",
         ])
     func words(_ line: String) throws {
-        // `~x` names another account, which a shell looks up.
-        let line = line.replacing("~x{y}", with: "")
         #expect(try CommandLineText.words(line) == inShell("bullpen add " + line).words)
     }
 
     @Test(
         "What only a shell can do is refused",
         arguments: [
-            "a | b", "a > b", "a $HOME", "\"$x\"", "a `b`", "*.png", "a; b", "out.{png,exr}", "x{1..3}",
+            "a | b", "a > b", "a $HOME", "\"$x\"", "a `b`", "a}", "{{a},b}", "{a", "~name", "~name/x",
+            "*.png", "a; b", "out.{png,exr}", "x{1..3}",
             "=ls", "a\nb", "'a", "a\\",
         ])
     func refused(_ line: String) {

@@ -43,7 +43,8 @@ struct ScreenshotTests {
         let pictures = FileManager.default.temporaryDirectory.appending(path: "bullpen-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: pictures, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: pictures) }
-        let queue = Queue(try busyQueue(frames: pictures))
+        let service = try busyQueue(frames: pictures)
+        let queue = Queue(service)
         await queue.look()
         try await draw("live-\(look)", queue, isDark: isDark)
         try await draw(
@@ -59,6 +60,19 @@ struct ScreenshotTests {
         queue.screen = .mac
         await queue.look()
         try await draw("mac-\(look)", queue, isDark: isDark)
+        queue.screen = .live
+        queue.search = "o"
+        await queue.find()
+        try await draw("find-\(look)", queue, isDark: isDark)
+        queue.search = ""
+        try await draw(
+            "log-short-\(look)",
+            LogSheet(job: try #require(queue.rendering.first), queue: queue).modifier(Looks()),
+            isDark: isDark, size: CGSize(width: 720, height: 560))
+        service.state.withLock { $0.frameLines = Array(3...3000) }
+        try await draw(
+            "log-\(look)", LogSheet(job: try #require(queue.rendering.first), queue: queue).modifier(Looks()),
+            isDark: isDark, size: CGSize(width: 720, height: 560))
         queue.screen = .new
         (queue.draft.scene, queue.draft.frames) = ("~/Movies/shot07.blend", "1-240")
         (queue.draft.testFrames, queue.draft.folder) = ("1, 120, 240", "~/Movies/shot07/frames")

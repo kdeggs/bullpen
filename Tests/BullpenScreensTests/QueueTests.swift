@@ -263,6 +263,53 @@ struct QueueTests {
         #expect(queue.screen == .live && queue.current == JobID(77) && queue.draft == NewRender())
     }
 
+    @Test(
+        "Search finds jobs and frames, opens them on the Live screen, and leaves no trace when it is cleared")
+    func search() async throws {
+        let service = try busyQueue()
+        let queue = Queue(service)
+        await queue.look()
+        queue.screen = .settings
+        queue.search = "title"
+        await queue.find()
+        #expect(queue.screen == .live && queue.found?.jobs.map(\.name) == ["Title card"])
+        await queue.openFirstFound()
+        #expect(queue.shown?.name == "Title card")
+        queue.search = "88"
+        await queue.find()
+        await queue.openFirstFound()
+        #expect(queue.current == JobID(12) && queue.pickedOlderFrame?.frame == 88)
+        // It stays, also when that render ends and another one begins.
+        service.state.withLock {
+            var done = $0.status.rendering.removeFirst()
+            (done.state, done.endedAt) = (.finished, Date())
+            $0.status.ended.insert(done, at: 0)
+        }
+        await queue.look()
+        #expect(queue.shown?.job == JobID(12) && queue.pickedOlderFrame?.frame == 88)
+        // Return opens what is typed now, not what was found before.
+        queue.search = "export"
+        await queue.openFirstFound()
+        #expect(queue.shown?.name == "Export")
+        // Another job begins with its newest frame.
+        queue.pick(try #require(queue.waiting.first).job)
+        #expect(queue.pickedOlderFrame == nil)
+        queue.search = "nothing like it"
+        await queue.find()
+        #expect(queue.found?.jobs.isEmpty == true && queue.isSearching)
+        service.state.withLock { $0.unreachable = .notRunning }
+        queue.search = "title"
+        await queue.find()
+        #expect(queue.found == nil && queue.hasSearched, "old results would look like the answer")
+        service.state.withLock { $0.unreachable = nil }
+        queue.search = "  "
+        await queue.find()
+        #expect(queue.found == nil && !queue.isSearching)
+        await queue.openLog(of: JobID(12))
+        #expect(queue.logOf?.id == JobID(12))
+        #expect(try await queue.log(of: JobID(12), after: 1).map(\.text) == ["Started"])
+    }
+
     @Test("A preview of a long queue shows the start and where the new job is")
     func nearby() {
         func shown(_ count: Int, new: Int) -> [Int] {
@@ -292,7 +339,9 @@ struct QueueTests {
             return job
         }
         service.state.withLock {
-            $0.status.ended = [job(91, addedAt: Date()), job(3, addedAt: Date(timeIntervalSinceNow: -9e5))]
+            // The service sends whole seconds.
+            let second = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
+            $0.status.ended = [job(91, addedAt: second), job(3, addedAt: Date(timeIntervalSinceNow: -9e5))]
         }
         await queue.look()
         #expect(heard == ["Job 91 failed"], "the other one is old, and only back in the list")

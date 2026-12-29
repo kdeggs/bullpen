@@ -1,0 +1,177 @@
+import BullpenCore
+import BullpenProtocol
+import SwiftUI
+
+/// Finds a job or a frame from anywhere in the app.
+struct SearchField: View {
+    @Bindable var queue: Queue
+    @FocusState private var isFocused: Bool
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        HStack(spacing: 6) {
+            TextField(
+                "Find a job or frame", text: $queue.search,
+                prompt: Text("Find a job or frame").foregroundStyle(palette.quiet)
+            )
+            .labelsHidden().textFieldStyle(.plain).autocorrectionDisabled()
+            .focused($isFocused)
+            .onSubmit { Task { await queue.openFirstFound() } }
+            .onExitCommand {
+                queue.search = ""
+                isFocused = false
+            }
+            .accessibilityLabel("Find a job or frame")
+            if !queue.search.isEmpty {
+                Button {
+                    queue.search = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                }
+                .buttonStyle(.plain).foregroundStyle(palette.quiet).accessibilityLabel("Clear the search")
+            }
+        }
+        .padding(.horizontal, 10).frame(width: 230, height: 32)
+        .background(palette.button, in: .rect(cornerRadius: 6))
+        .overlay {
+            RoundedRectangle(cornerRadius: 6).strokeBorder(isFocused ? palette.text : palette.line)
+        }
+        .background {
+            Button("Find") { isFocused = true }.keyboardShortcut("f").opacity(0).accessibilityHidden(true)
+        }
+        // Waits for a pause while somebody types.
+        .task(id: queue.search) {
+            try? await Task.sleep(for: .milliseconds(200))
+            // The queue goes on while somebody reads the results.
+            while !Task.isCancelled {
+                await queue.find()
+                guard queue.isSearching else { return }
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+    }
+}
+
+/// What was found, in the place of the queue.
+struct FoundList: View {
+    let queue: Queue
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                if queue.found == nil, queue.hasSearched {
+                    Text("The service didn't answer the search").foregroundStyle(palette.quiet).padding(16)
+                }
+                if let found = queue.found {
+                    if found.jobs.isEmpty, found.frames.isEmpty {
+                        Text("Nothing matches").foregroundStyle(palette.quiet).padding(16)
+                    }
+                    if !found.jobs.isEmpty {
+                        title("Jobs")
+                        ForEach(found.jobs, id: \.job) { JobRow(job: $0, queue: queue) }
+                    }
+                    if !found.frames.isEmpty {
+                        title("Frames")
+                        ForEach(found.frames, id: \.self) { frame in row(frame) }
+                    }
+                    if found.isCut == true {
+                        Text("There are more. Add another word to narrow it down.")
+                            .font(.small).foregroundStyle(palette.quiet)
+                            .padding(.horizontal, 16).padding(.vertical, 8)
+                    }
+                }
+            }
+            .padding(.bottom, 14)
+        }
+        .background { Stripes() }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Search results")
+    }
+
+    private func title(_ text: String) -> some View {
+        Text(text).font(.strong).accessibilityAddTraits(.isHeader)
+            .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 6)
+    }
+
+    private func row(_ found: FindAsk.Frame) -> some View {
+        let isPicked = queue.current == found.job && queue.pickedOlderFrame == found.frame
+        return Button {
+            queue.open(found)
+        } label: {
+            HStack {
+                Text(found.name).lineLimit(1)
+                Spacer()
+                Text("Frame \(found.frame.frame)").foregroundStyle(palette.quiet)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 8)
+            .background(isPicked ? palette.button : .clear)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isPicked ? .isSelected : [])
+    }
+}
+
+/// What happened to a job, line by line.
+struct LogSheet: View {
+    let job: JobReport
+    let queue: Queue
+    @State private var lines: [LogAsk.Line] = []
+    @State private var problem: String?
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Log of \(job.name)").font(.title).lineLimit(1).accessibilityAddTraits(.isHeader)
+            Group {
+                if lines.isEmpty {
+                    Text(problem ?? "").foregroundStyle(palette.amber).padding(12)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                } else {
+                    // Only once there are lines, so that it opens at the newest one, which is what somebody looks for.
+                    // Whoever reads further up stays there.
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 4) {
+                            ForEach(lines, id: \.number) { line in row(line) }
+                        }
+                        .padding(12)
+                    }
+                    .defaultScrollAnchor(.bottom).defaultScrollAnchor(.top, for: .alignment)
+                }
+            }
+            .frame(height: 420)
+            .background(palette.box)
+            HStack(spacing: 8) {
+                if let file = job.log, FileManager.default.fileExists(atPath: file) {
+                    Button("Open what the program printed") {
+                        NSWorkspace.shared.open(URL(filePath: file))
+                    }
+                    .buttonStyle(PlainButton())
+                }
+                Spacer()
+                Button("Done") { queue.logOf = nil }.buttonStyle(PlainButton(isOn: true))
+                    .keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 720)
+        .background(palette.panel)
+        .task {
+            while !Task.isCancelled {
+                do {
+                    lines += try await queue.log(of: job.job, after: lines.last?.number)
+                    problem = nil
+                } catch { problem = NewRenderScreen.words(error) }
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+    private func row(_ line: LogAsk.Line) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(Wording.when(line.at)).foregroundStyle(palette.quiet).frame(width: 130, alignment: .leading)
+            Text(line.text).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}

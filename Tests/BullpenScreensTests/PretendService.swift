@@ -22,6 +22,8 @@ final class PretendService: Answering {
             ("hours", "22:00-07:00"), ("battery", "20%"), ("retries", "3"), ("reset-wait", "2m"),
             ("order", "automatic"), ("quick-job", "5m"), ("quick-share", "10m"),
         ].map { .init(name: $0, title: $0, value: $1, text: $1) }
+        /// Numbers of further lines in every log.
+        var frameLines: [Int] = []
         var unreachable: Client.Unreachable?
         /// What the next change is answered with, instead of being done.
         var refusal: Problem?
@@ -66,6 +68,28 @@ final class PretendService: Answering {
                 }
                 answer = SettingsAsk.Answer(
                     settings: state.settings.filter { ask.name == nil || $0.name == ask.name })
+            case let ask as FindAsk:
+                let all = state.status.rendering + state.status.line + state.status.ended + state.older
+                var found = FindAsk.Answer(
+                    jobs: all.filter { $0.name.localizedStandardContains(ask.text) }, frames: [])
+                if let number = Int(ask.text), let job = all.first {
+                    found.frames = [
+                        .init(
+                            job: job.job, name: job.name,
+                            frame: .init(
+                                frame: number, file: nil, seconds: 60, at: Date(timeIntervalSince1970: 0)))
+                    ]
+                }
+                answer = found
+            case let ask as LogAsk:
+                answer = LogAsk.Answer(
+                    lines: [
+                        .init(number: 1, at: Date(), kind: "added", text: "Added by Claude Code"),
+                        .init(number: 2, at: Date(), kind: "started", text: "Started"),
+                    ].filter { $0.number > ask.after ?? 0 }
+                        + state.frameLines.filter { $0 > ask.after ?? 0 }.map {
+                            .init(number: $0, at: Date(), kind: "frame", text: "Frame \($0) in 1 min")
+                        })
             case let ask as PreviewAsk:
                 if let refusal = state.refusal { throw refusal }
                 var preview = PreviewAsk.Answer(name: "Shot 7", freeDiskBytes: 216_000_000_000)

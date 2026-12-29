@@ -88,6 +88,8 @@ public actor Engine {
     private var plan: (decision: Int, task: Task<FinishPlan, Never>)?
     private var isHot = false
     private var hotSince: Date?
+    private var heat = Trouble()
+    private var shortage = Trouble()
     private var progress: [JobID: Progress] = [:]
     /// Resets up to here have been dealt with.
     private var lastReset: Date
@@ -259,6 +261,7 @@ public actor Engine {
         outsideSince = outside.isEmpty ? nil : outsideSince ?? now
         isHot = reading.isHot
         hotSince = isHot ? hotSince ?? now : nil
+        noteTrouble(reading, now)
         progress = progress.filter { queued.contains($0.key) }
         isOneAtATime = settings.isOneAtATime(reading)
         let decision = decide(
@@ -499,6 +502,40 @@ public actor Engine {
             $0.findings.quickBreaks =
                 ($0.findings.quickBreaks ?? []).filter { $0.upperBound > window } + [start...max(start, now)]
             $0.findings.breakSince = nil
+        }
+    }
+
+    /// Something that comes and goes counts as one until it has been away for a while.
+    private struct Trouble {
+        private var last: Date?
+        private var told: Set<JobID> = []
+        /// The jobs that render in it and haven't heard of it yet.
+        mutating func reaches(_ jobs: [JobID], _ isThere: Bool, _ now: Date) -> [JobID] {
+            guard isThere else { return [] }
+            if let last, now.timeIntervalSince(last) > Engine.sameTrouble { told = [] }
+            last = now
+            return jobs.filter { told.insert($0).inserted }
+        }
+    }
+    private static let sameTrouble: Double = 10 * 60
+
+    /// Writes down that the Mac got hot or ran out of memory, once for each job that rendered then.
+    private func noteTrouble(_ reading: MacReading, _ now: Date) {
+        let rendering = active.filter { $0.value.mustRender }.keys.sorted()
+        func note(_ kind: JobEvent.Kind, _ text: String, _ id: JobID) {
+            // An earlier service may have written it down already.
+            let last = try? store.events(of: id).last { $0.kind == kind }
+            if let last, now.timeIntervalSince(last.at) <= Self.sameTrouble { return }
+            store.note(kind, text, for: id, at: now)
+        }
+        for id in heat.reaches(rendering, reading.isHot, now) {
+            note(.hot, "The Mac is hot, so macOS slows it down", id)
+        }
+        for id in shortage.reaches(rendering, reading.isShortOfMemory, now) {
+            let used = active[id]?.memory ?? 0
+            note(
+                .lowMemory,
+                "macOS is low on memory" + (used > 0 ? ". This job uses \(Words.memory(used))" : ""), id)
         }
     }
 
@@ -1458,7 +1495,7 @@ public actor Engine {
         return report
     }
 
-    private static func shown(_ frame: FrameRecord, in folder: String?) -> JobReport.LatestFrame {
+    static func shown(_ frame: FrameRecord, in folder: String?) -> JobReport.LatestFrame {
         // Loose files, such as passes in subfolders, come after the image itself.
         let file = frame.files.min { ($0.count { $0 == "/" }, $0) < ($1.count { $0 == "/" }, $1) }
         return .init(
@@ -1685,17 +1722,19 @@ public actor Engine {
         defer { progress[id] = nil }
         var answer = PreviewAsk.Answer(name: request.name, freeDiskBytes: freeSpace(request.folder))
         guard let ask = try planned(adding: job, evenOnHold: true) else { return answer }
-        let decision = Scheduler.decide(ask.snapshot)
+        // The plan is about later. This is about now, with whatever keeps jobs from starting.
+        var snapshot = ask.snapshot
+        snapshot.mac.hold = hold
+        let decision = Scheduler.decide(snapshot)
         let rendering = active.filter { $0.value.mustRender }.keys.sorted().filter {
             !decision.line.contains($0)
         }
         answer.line = (rendering + decision.line.filter { !rendering.contains($0) }).map {
             $0 == id ? nil : $0
         }
-        // The order is the same while nothing can start.
-        answer.startsNow = hold == nil && decision.start.contains(id)
-        answer.pauses = hold == nil ? decision.breaks.first { $0.value == id }?.key : nil
-        answer.reason = (hold.map { .mac($0) } ?? decision.waiting[id])?.sentence { other in
+        answer.startsNow = decision.start.contains(id)
+        answer.pauses = decision.breaks.first { $0.value == id }?.key
+        answer.reason = decision.waiting[id]?.sentence { other in
             (try? store.job(other))?.request.name ?? "job \(other)"
         }
         // How long most of these last, nobody knows.

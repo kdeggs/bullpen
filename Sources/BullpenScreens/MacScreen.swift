@@ -291,12 +291,12 @@ private struct Issues: View {
                 palette.line.frame(height: 1).padding(.top, 8)
                 if let job = issue.job {
                     Button {
-                        queue.open(job)
+                        Task { await queue.openLog(of: job) }
                     } label: {
                         row(issue).contentShape(.rect)
                     }
                     .buttonStyle(.plain)
-                    .help("Show this job")
+                    .help("Open the log of this job")
                 } else {
                     row(issue)
                 }

@@ -31,7 +31,9 @@ public struct News: Hashable, Sendable {
         for job in new.rendering + new.line + new.ended {
             let last = before[job.job]
             // One that wasn't there is new, or it is an old one that comes back into the list of the last few.
-            guard last != nil || job.addedAt >= at else { continue }
+            // Dates come in whole seconds.
+            guard last != nil || job.addedAt.timeIntervalSince1970 >= at.timeIntervalSince1970.rounded(.down)
+            else { continue }
             func add(_ kind: Kind, _ title: String, _ text: String?) {
                 news.append(.init(kind: kind, title: title, text: text ?? "", job: job.job))
             }

@@ -420,6 +420,51 @@ struct SharingTests {
         try await engine.cancel(job.id)
     }
 
+    @Test("A hot Mac and little memory are written down once each time, with the jobs that rendered then")
+    func trouble() async throws {
+        defer { remove() }
+        let time = Shared(Date(timeIntervalSince1970: 1_800_000_000))
+        let engine = try engine(clock: { time.withLock { $0 } })
+        func set(hot: Bool, short: Bool, after seconds: Double) async throws {
+            mac.state.withLock { ($0.isHot, $0.isShortOfMemory) = (hot, short) }
+            time.withLock { $0 += seconds }
+            await engine.decide()
+            try await settle()
+        }
+        // While nothing renders, it is no issue of Bullpen.
+        try await set(hot: true, short: true, after: 1)
+        let shot = try await engine.add(request("shot"))
+        let export = try await engine.add(request("export") { $0.workload = .cpu })
+        _ = try await running("shot")
+        _ = try await running("export")
+        let waiting = try await engine.add(request("waiting"))
+        func issues(_ kind: JobEvent.Kind) throws -> [JobID] {
+            try store.issues(since: .distantPast, limit: 50).filter { $0.event.kind == kind }.map(\.job)
+                .sorted()
+        }
+        try await set(hot: false, short: false, after: 3600)
+        let before = try issues(.hot).count
+        for _ in 0..<5 { try await set(hot: true, short: false, after: 60) }
+        #expect(try issues(.hot).count == before + 2)
+        // It cools down for a moment, and that is still the same time.
+        try await set(hot: false, short: false, after: 60)
+        try await set(hot: true, short: false, after: 60)
+        #expect(try issues(.hot).count == before + 2)
+        let memory = try issues(.lowMemory).count
+        try await set(hot: false, short: true, after: 1200)
+        #expect(try issues(.lowMemory).count == memory + 2 && issues(.hot).count == before + 2)
+        try await set(hot: true, short: false, after: 1200)
+        #expect(try issues(.hot).count == before + 4)
+        // One that starts while it is still hot is hit too, and once.
+        let late = try await engine.add(request("late") { $0.workload = .cpu })
+        _ = try await running("late")
+        for _ in 0..<3 { try await set(hot: true, short: false, after: 60) }
+        #expect(try issues(.hot).filter { $0 == late.id }.count == 1 && issues(.hot).count == before + 5)
+        try await engine.cancel(late.id)
+        #expect(try !issues(.hot).contains(waiting.id) && !issues(.lowMemory).contains(waiting.id))
+        for id in [shot.id, export.id, waiting.id] { try await engine.cancel(id) }
+    }
+
     @Test("While somebody uses the Mac, one job runs at a time, whatever it uses")
     func oneAtATime() async throws {
         defer { remove() }
