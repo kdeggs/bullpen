@@ -1,0 +1,461 @@
+import AppKit
+import BullpenCore
+import BullpenProtocol
+import CoreGraphics
+import Foundation
+import ImageIO
+import SwiftUI
+import Synchronization
+import Testing
+
+@testable import BullpenScreens
+
+@Suite("Looking through frames") @MainActor
+struct FramesTests {
+    private func frame(_ number: Int, _ change: (inout FramesAsk.Frame) -> Void = { _ in }) -> FramesAsk.Frame
+    {
+        var frame = FramesAsk.Frame(
+            frame: number, file: nil, seconds: 10, at: Date(timeIntervalSince1970: 0), brightness: 0.5)
+        change(&frame)
+        return frame
+    }
+    private func list(_ frames: [FramesAsk.Frame], version: String = "1") -> FrameList {
+        var list = FrameList()
+        list.take(.init(version: version, frames: frames, framesLeft: 0), of: JobID(1))
+        return list
+    }
+
+    @Test("Filters and orders show what they say, and the newest frame comes first")
+    func filters() {
+        var list = list([
+            frame(1) { $0.isMarked = true }, frame(2) { ($0.flags, $0.seconds) = ([.init(.slow)], 60) },
+            frame(3) { $0.isAgain = true }, frame(4) { ($0.flags, $0.change) = ([.init(.jump)], 0.5) },
+            frame(5),
+        ])
+        #expect(list.picked == 5)
+        for (filter, frames) in [
+            (FrameList.Filter.marked, [1]), (.slow, [2]), (.rerendered, [3]), (.flagged, [4]),
+            (.all, [1, 2, 3, 4, 5]),
+        ] {
+            list.filter = filter
+            #expect(list.shown.map(\.frame) == frames && list.count(filter) == frames.count)
+        }
+        list.order = .slowest
+        #expect(list.shown.map(\.frame) == [2, 1, 3, 4, 5])
+        list.order = .change
+        #expect(list.shown.first?.frame == 4)
+        #expect(list.marked == FrameSet([1]))
+    }
+
+    @Test(
+        "Whoever looks at a frame stays with it, whatever comes in, and the arrows go through what is shown")
+    func picking() {
+        var list = list([frame(1), frame(2), frame(3)])
+        list.pick(2)
+        list.take(
+            .init(version: "2", frames: [frame(1), frame(2), frame(3), frame(4)], framesLeft: 1), of: JobID(1)
+        )
+        #expect(list.picked == 2 && list.left == 1)
+        list.take(.init(version: "2", frames: nil, framesLeft: 0), of: JobID(1))
+        #expect(list.all.count == 4 && list.picked == 2)
+        list.move(by: 1)
+        list.move(by: 1)
+        list.move(by: 1)
+        #expect(list.picked == 4)
+        list.mark(1, true)
+        list.filter = .marked
+        #expect(list.picked == 4, "the picture doesn't change under somebody's eyes")
+        list.move(by: -1)
+        #expect(list.picked == 1)
+        list.pick(99)
+        #expect(list.picked == 1)
+        // Taking a mark away goes on from there.
+        for frame in [1, 3, 4] { list.mark(frame, true) }
+        list.pick(3)
+        list.mark(3, false)
+        #expect(list.shown.map(\.frame) == [1, 4] && list.picked == 3)
+        list.move(by: 1)
+        #expect(list.picked == 4)
+        // Another job begins with its own.
+        list.take(.init(version: "9", frames: [frame(7)], framesLeft: 0), of: JobID(2))
+        #expect(list.picked == 7 && list.filter == .all)
+        list.take(.init(version: "10", frames: [], framesLeft: 0), of: JobID(2))
+        #expect(list.picked == nil && list.current == nil)
+        list.move(by: 1)
+    }
+
+    @Test("With the slowest first, another job begins with its slowest")
+    func slowest() {
+        var list = list([frame(1)])
+        list.order = .slowest
+        list.take(
+            .init(version: "9", frames: [frame(7), frame(8) { $0.seconds = 90 }, frame(9)], framesLeft: 0),
+            of: JobID(2))
+        #expect(list.picked == 8)
+        list.move(by: 1)
+        #expect(list.picked == 7)
+    }
+
+    @Test(
+        "Few pictures are read at a time, the last one asked for first, and none waits for a drive that hangs"
+    )
+    func slots() async throws {
+        let slots = Pictures.Slots()
+        let state = Mutex((now: 0, most: 0, order: [Int]()))
+        let gate = DispatchSemaphore(value: 0)
+        await withTaskGroup(of: Void.self) { group in
+            for number in 0..<20 {
+                group.addTask {
+                    await slots.use {
+                        state.withLock { ($0.now, $0.most) = ($0.now + 1, max($0.most, $0.now + 1)) }
+                        if number < 6 { gate.wait() }
+                        state.withLock {
+                            $0.now -= 1
+                            $0.order.append(number)
+                        }
+                    }
+                }
+                // Each stands in line, or has begun, before the next one comes.
+                while state.withLock({ $0.now }) + (await slots.waitingCount) <= number {
+                    try? await Task.sleep(for: .milliseconds(1))
+                }
+            }
+            for _ in 0..<6 { gate.signal() }
+        }
+        let (most, order) = state.withLock { ($0.most, $0.order) }
+        #expect(most == 6 && order.count == 20)
+        #expect(order.firstIndex(of: 19)! < order.firstIndex(of: 6)!)
+        // One that hangs gives its place away after a while.
+        let impatient = Pictures.Slots(places: 1, patience: .milliseconds(50))
+        let hanging = Task { await impatient.use { gate.wait() } }
+        let first = Task { await impatient.use(for: "a") { state.withLock { $0.order.append(100) } } }
+        while await impatient.waitingCount < 1 { try await Task.sleep(for: .milliseconds(1)) }
+        let second = Task { await impatient.use(for: "b") { state.withLock { $0.order.append(200) } } }
+        while await impatient.waitingCount < 2 { try await Task.sleep(for: .milliseconds(1)) }
+        // Somebody comes back to the first one.
+        await impatient.moveUp("a")
+        await first.value
+        await second.value
+        #expect(state.withLock { $0.order.suffix(2) } == [100, 200])
+        gate.signal()
+        await hanging.value
+        let task = Task { await Pictures.shared.picture(.init(path: "/none", at: Date(), side: 9)) }
+        task.cancel()
+        #expect(await task.value == nil)
+    }
+
+    @Test("Large pictures never push out the small ones, and the ones used last stay")
+    func cache() throws {
+        func picture(_ side: Int) throws -> Pictures.Picture {
+            let context = CGContext(
+                data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            return .init(image: try #require(context.makeImage()), width: side, height: side)
+        }
+        func key(_ number: Int) -> Pictures.Key {
+            .init(path: "\(number)", at: Date(timeIntervalSince1970: 0), side: 9)
+        }
+        var cache = Pictures.Cache(limit: 3 * 40_000)
+        for number in 1...3 { cache.keep(try picture(100), for: key(number)) }
+        #expect(cache.use(key(1)) != nil)
+        cache.keep(try picture(100), for: key(4))
+        #expect(cache.use(key(2)) == nil && cache.use(key(1)) != nil && cache.use(key(3)) != nil)
+        cache.keep(try picture(400), for: key(5))
+        #expect(cache.use(key(5)) != nil && cache.use(key(1)) == nil, "one always stays")
+    }
+
+    @Test("The picture is the one of the frame that is named, also if an earlier one arrives late")
+    func latePicture() async throws {
+        let folder = URL.temporaryDirectory.appending(path: "bullpen-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // The first one takes long to read.
+        for (name, gray, side) in [("slow", 1.0, 9000), ("fast", 0.0, 64)] {
+            let context = CGContext(
+                data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            context.setFillColor(gray: gray, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: side, height: side))
+            let file = CGImageDestinationCreateWithURL(
+                folder.appending(path: name) as CFURL, "public.png" as CFString, 1, nil)!
+            CGImageDestinationAddImage(file, context.makeImage()!, nil)
+            #expect(CGImageDestinationFinalize(file))
+        }
+        let job = JobReport(
+            job: JobID(1), name: "Shot", state: .finished, submittedBy: "You", addedAt: Date(), command: ["x"]
+        )
+        func view(_ name: String, _ number: Int) -> FrameView {
+            FrameView(
+                job: job,
+                chosen: .init(
+                    frame: number, file: folder.appending(path: name).path, seconds: nil,
+                    at: Date(timeIntervalSince1970: 0)),
+                overlay: .off, hasGrid: false)
+        }
+        let host = NSHostingView(rootView: view("slow", 95))
+        let window = NSWindow(
+            contentRect: CGRect(x: -9000, y: -9000, width: 200, height: 200), styleMask: [.borderless],
+            backing: .buffered, defer: false)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(60))
+        host.rootView = view("fast", 94)
+        for _ in 0..<20 {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        let middle = try #require(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2))
+        #expect(middle.redComponent < 0.1, "the white one came late")
+    }
+
+    @Test(
+        "Timecodes",
+        arguments: [(809, 24.0, "00:00:33:17"), (0, 25, "00:00:00:00"), (90_061, 25, "01:00:02:11")])
+    func timecode(_ frame: Int, _ fps: Double, _ text: String) {
+        #expect(FrameList.timecode(frame, fps: fps) == text)
+        #expect(FrameList.timecode(frame, fps: nil) == nil && FrameList.timecode(-1, fps: 24) == nil)
+    }
+
+    @Test("A check that nobody has made yet doesn't pass")
+    func checks() {
+        let job = JobReport(
+            job: JobID(1), name: "Shot", state: .finished, submittedBy: "You", addedAt: Date(), command: ["x"]
+        )
+        func results(_ frame: FramesAsk.Frame, isSeen: Bool = true) -> [String: Bool?] {
+            Dictionary(
+                uniqueKeysWithValues: FrameFacts.checks(frame, job, isSeen: isSeen).map {
+                    ($0.name, $0.isGood)
+                })
+        }
+        #expect(results(frame(1)).values.allSatisfy { $0 == true })
+        let unseen = results(frame(1), isSeen: false)
+        #expect(
+            unseen["Not empty or a solid color"] == .some(nil)
+                && unseen["Rendered from the current scene"] == true)
+        let bad = results(
+            frame(1) { ($0.flags, $0.isChecked) = ([.init(.oneColor), .init(.slow, "1:41")], false) })
+        #expect(
+            bad["Not empty or a solid color"] == false && bad["Render time beside adjacent frames"] == false)
+        #expect(bad["Read back in full"] == .some(nil))
+        // The first frame has none before it, and a short job has too few to compare.
+        let alone = results(frame(1) { $0.notChecked = [.jump, .slow, .wrongSize, .olderScene] })
+        #expect(alone.filter { $0.value == .some(nil) }.count == 4)
+        #expect(FrameFacts.command(JobID(12), 95, FrameSet()) == "bullpen rerender 12 95")
+        #expect(FrameFacts.command(JobID(12), 95, FrameSet([3, 4, 9])) == "bullpen rerender 12 3-4,9")
+    }
+
+    @Test("Marking and re-rendering reach the service, and a mark shows at once")
+    func service() async throws {
+        let service = try busyQueue()
+        let queue = Queue(service)
+        queue.screen = .frames
+        await queue.look()
+        #expect(queue.frames.job == JobID(12) && queue.frames.all.count == 96)
+        await queue.mark(95, true)
+        #expect(queue.frames.marked.contains(95))
+        await queue.rerender(queue.frames.marked)
+        #expect(service.state.withLock { $0.changes }.suffix(2) == ["mark 95", "rerender 71,91,95"])
+    }
+
+    @Test("A mark that doesn't reach the service goes away again")
+    func failedMark() async throws {
+        let service = try busyQueue()
+        let queue = Queue(service)
+        queue.screen = .frames
+        await queue.look()
+        let before = queue.frames.marked
+        service.state.withLock { $0.refusal = Problem(.notPossibleNow, "Not now") }
+        await queue.mark(95, !before.contains(95))
+        #expect(queue.frames.marked == before && queue.problem != nil)
+    }
+
+    @Test("The screen stays with one job, and frames never stand under the name of another")
+    func oneJob() async throws {
+        let service = try busyQueue()
+        let queue = Queue(service)
+        queue.screen = .frames
+        await queue.look()
+        let first = try #require(queue.frames.job)
+        // The render ends, and something else runs.
+        service.state.withLock { state in
+            let job = state.status.rendering.removeFirst()
+            state.status.ended.insert(job, at: 0)
+        }
+        await queue.look()
+        #expect(queue.current == first && queue.frames.job == first)
+        let other = try #require(queue.ended.last?.job)
+        queue.pick(other)
+        #expect(queue.frames.job == nil && queue.frames.all.isEmpty)
+        queue.pick(first)
+        await queue.look()
+        queue.screen = .live
+        #expect(queue.picked == first, "picked by hand, it stays")
+        let fresh = Queue(service)
+        fresh.screen = .frames
+        await fresh.look()
+        #expect(fresh.picked != nil)
+        fresh.screen = .live
+        #expect(fresh.picked == nil, "elsewhere the app goes on with whatever renders")
+    }
+
+    @Test("The line shows which frames are there, in whatever order they come")
+    func track() {
+        let line = FramesScreen.Line(FrameSet(1...21))
+        let parts = line.parts(FrameSet([1, 11, 12, 21]))
+        #expect(parts.count == 3 && parts[0].lowerBound == 0 && parts[2].upperBound == 1)
+        #expect(abs(parts[1].lowerBound - 0.475) < 1e-9 && abs(parts[1].upperBound - 0.575) < 1e-9)
+        #expect(FramesScreen.Line(FrameSet([5])).parts(FrameSet([5])).count == 1)
+        #expect(line.frame(at: 0.5) == 11 && line.frame(at: 2) == 21 && line.frame(at: -1) == 1)
+        // Every tenth frame of a shot is all of its job, so nothing is missing in between.
+        let tenth = FramesScreen.Line(FrameSet((0..<24).map { $0 * 10 + 1 }))
+        let whole = tenth.parts(tenth.all)
+        #expect(
+            whole.count == 24
+                && zip(whole.dropFirst(), whole).allSatisfy { abs($0.lowerBound - $1.upperBound) < 1e-9 })
+        #expect(tenth.place(231) == 1 && tenth.frame(at: tenth.place(101)) == 101)
+        #expect(FramesScreen.Line(FrameSet()).frame(at: 0.5) == nil)
+    }
+
+    @Test("M marks the frame that is on screen, however somebody got there")
+    func shortcut() async throws {
+        let service = try busyQueue()
+        let queue = Queue(service)
+        queue.screen = .frames
+        await queue.look()
+        let view = NSHostingView(rootView: FramesScreen(queue: queue))
+        let window = NSWindow(
+            contentRect: CGRect(x: -9000, y: -9000, width: 1200, height: 800), styleMask: [.borderless],
+            backing: .buffered, defer: false)
+        window.contentView = view
+        func pressM() async throws {
+            view.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(300))
+            let key = try #require(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                    windowNumber: window.windowNumber, context: nil, characters: "m",
+                    charactersIgnoringModifiers: "m", isARepeat: false, keyCode: 46))
+            #expect(window.performKeyEquivalent(with: key))
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        // On screen first with another frame, whose button says the same.
+        view.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(queue.frames.picked == 96 && queue.frames.current?.isMarked == nil)
+        for _ in 0..<4 { queue.frames.move(by: -1) }
+        #expect(queue.frames.picked == 92)
+        try await pressM()
+        #expect(service.state.withLock { $0.changes.last } == "mark 92")
+    }
+
+    @Test("What is drawn at 100% has the pixels of the file, on every screen", arguments: [1.0, 2.0])
+    func drawnPixels(_ scale: Double) throws {
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        func bytes(_ image: CGImage) -> [UInt8] {
+            var all = [UInt8](repeating: 0, count: image.width * image.height * 4)
+            all.withUnsafeMutableBytes {
+                CGContext(
+                    data: $0.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8,
+                    bytesPerRow: image.width * 4, space: space,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                    .draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            }
+            return all
+        }
+        let context = CGContext(
+            data: nil, width: 211, height: 119, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        for place in 0..<(211 * 119) {
+            context.setFillColor(gray: place % 3 == 0 ? 1 : Double(place * 7 % 97) / 97, alpha: 1)
+            context.fill(CGRect(x: place % 211, y: place / 211, width: 1, height: 1))
+        }
+        let image = try #require(context.makeImage())
+        let size = CGSize(width: 60, height: 40)
+        for spot in [UnitPoint.center, .topLeading, UnitPoint(x: 0.7, y: 0.9)] {
+            let renderer = ImageRenderer(
+                content: FullFrame.Pixels(image: image, spot: spot, size: size, scale: scale)
+                    .frame(width: 60 / scale, height: 40 / scale))
+            renderer.scale = scale
+            let drawn = try #require(renderer.cgImage)
+            #expect(drawn.width == 60 && drawn.height == 40)
+            let part = FullFrame.part(of: image, around: spot, 60, 40)
+            #expect(bytes(drawn) == bytes(try #require(image.cropping(to: part))))
+        }
+        // From a corner, the first step back moves the picture.
+        let corner = FullFrame.within(.topLeading, image, size)
+        #expect(abs(corner.x - 30.0 / 211) < 1e-9 && abs(corner.y - 20.0 / 119) < 1e-9)
+        #expect(FullFrame.within(.bottomTrailing, image, CGSize(width: 900, height: 900)) == .center)
+    }
+
+    @Test(
+        "At 100%, every pixel is the one in the file",
+        arguments: [
+            ("public.png", 8, false), ("public.png", 16, false), ("public.jpeg", 8, false),
+            ("public.tiff", 16, false),
+            ("com.ilm.openexr-image", 16, true),
+        ])
+    func pixels(_ type: String, _ bits: Int, _ isFloat: Bool) throws {
+        var info = CGImageAlphaInfo.premultipliedLast.rawValue
+        if isFloat { info |= CGBitmapInfo.floatComponents.rawValue }
+        if bits == 16 { info |= CGBitmapInfo.byteOrder16Little.rawValue }
+        let space = CGColorSpace(name: isFloat ? CGColorSpace.extendedLinearSRGB : CGColorSpace.sRGB)!
+        let context = CGContext(
+            data: nil, width: 211, height: 119, bitsPerComponent: bits, bytesPerRow: 0, space: space,
+            bitmapInfo: info)!
+        for place in 0..<(211 * 119) {
+            context.setFillColor(
+                red: Double(place * 7 % 97) / 97, green: Double(place * 13 % 89) / 89,
+                blue: Double(place % 83) / 83,
+                alpha: 1)
+            context.fill(CGRect(x: place % 211, y: place / 211, width: 1, height: 1))
+        }
+        let file = URL.temporaryDirectory.appending(path: "bullpen-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let made = CGImageDestinationCreateWithURL(file as CFURL, type as CFString, 1, nil)!
+        CGImageDestinationAddImage(made, context.makeImage()!, nil)
+        #expect(CGImageDestinationFinalize(made))
+
+        let source = try #require(CGImageSourceCreateWithURL(file as CFURL, nil))
+        let truth = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        let opened = try #require(Pictures.open(file.path))
+        #expect(opened.width == 211 && opened.height == 119)
+        for spot in [UnitPoint.center, .topLeading, .bottomTrailing, UnitPoint(x: 0.2, y: 0.9)] {
+            let part = FullFrame.part(of: opened, around: spot, 60, 40)
+            #expect(
+                part.width == 60 && part.height == 40
+                    && CGRect(x: 0, y: 0, width: 211, height: 119).contains(part))
+            #expect(part.origin.x == part.origin.x.rounded() && part.origin.y == part.origin.y.rounded())
+            let cut = try #require(opened.cropping(to: part))
+            // A copy of its own, because a cut picture shares the bytes of the whole one.
+            for (x, y) in [(0, 0), (59, 39), (17, 23)] {
+                let own = try #require(cut.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)))
+                let same = try #require(
+                    truth.cropping(
+                        to: CGRect(x: Int(part.minX) + x, y: Int(part.minY) + y, width: 1, height: 1)))
+                #expect(drawn(own) == drawn(same))
+            }
+        }
+        #expect(
+            FullFrame.part(of: opened, around: .center, 900, 900)
+                == CGRect(x: 0, y: 0, width: 211, height: 119))
+    }
+
+    /// One pixel with all its depth.
+    private func drawn(_ image: CGImage) -> [Float] {
+        var values = [Float](repeating: 0, count: 4)
+        let info =
+            CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.floatComponents.rawValue
+            | CGBitmapInfo.byteOrder32Little.rawValue
+        values.withUnsafeMutableBytes {
+            CGContext(
+                data: $0.baseAddress, width: 1, height: 1, bitsPerComponent: 32, bytesPerRow: 16,
+                space: image.colorSpace!, bitmapInfo: info)!.draw(
+                    image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
+        return values
+    }
+}

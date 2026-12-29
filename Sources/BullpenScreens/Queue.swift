@@ -11,7 +11,7 @@ public final class Queue {
         case notRunning
         case refused(String)
     }
-    public enum Screen: String, CaseIterable, Sendable { case live, mac, settings, new }
+    public enum Screen: String, CaseIterable, Sendable { case live, frames, mac, settings, new }
 
     private(set) var connection = Connection.looking
     private(set) var status: StatusAsk.Answer?
@@ -19,6 +19,8 @@ public final class Queue {
     private(set) var issues: IssuesAsk.Answer?
     /// What somebody looks for. While there is something, the results stand in the place of the queue.
     var search = ""
+    /// How often somebody left the search field with Escape. The keys then belong to the screen again.
+    var leftSearch = 0
     private(set) var found: FindAsk.Answer?
     /// What `found` answers. Somebody may have typed on since.
     private var foundFor = ""
@@ -36,6 +38,8 @@ public final class Queue {
         var job: JobReport
         var id: JobID { job.job }
     }
+    /// The frames of the job that is shown, on the Frames screen.
+    var frames = FrameList()
     /// What somebody has filled in for a new job. It stays while they look at another screen.
     var draft = NewRender()
     private(set) var presets: [Preset] = []
@@ -54,8 +58,15 @@ public final class Queue {
     /// Why the last thing somebody asked for didn't happen.
     var problem: String?
     public var screen = Screen.live {
-        didSet { if screen != oldValue { macReadAt = nil } }
+        didSet {
+            guard screen != oldValue else { return }
+            macReadAt = nil
+            // Elsewhere the app goes on with whatever renders.
+            if oldValue == .frames, isHeldByFrames { (picked, isHeldByFrames) = (nil, false) }
+        }
     }
+    /// Whoever looks through the frames of a job stays with it, also when it ends and the next one begins.
+    private var isHeldByFrames = false
     /// The job somebody picked. Otherwise the app follows whatever is rendering.
     private(set) var picked: JobID?
 
@@ -181,7 +192,8 @@ public final class Queue {
     func pick(_ job: JobID) {
         (pickedRequest, pickedFound) = (nil, nil)
         // Whoever picks the render that is running wants to go on with the next one afterwards.
-        picked = job == rendering.first?.job ? nil : job
+        (picked, isHeldByFrames) = (job == rendering.first?.job ? nil : job, false)
+        if frames.job != job { frames = FrameList(order: frames.order) }
         if shown?.job != job {
             shown = everyJob.first { $0.job == job } ?? found?.jobs.first { $0.job == job }
             frameTimes = []
@@ -236,6 +248,7 @@ public final class Queue {
             } else {
                 (shown, frameTimes, timesFor) = (nil, [], nil)
             }
+            if screen == .frames { try await lookAtFrames() }
             try await lookAtRequests()
             let isDue = macReadAt.map { ContinuousClock.now - $0 > .milliseconds(2500) } ?? true
             if isDue {
@@ -263,6 +276,34 @@ public final class Queue {
         } catch {
             // One answer that can't be read. The next look may do better.
         }
+    }
+
+    private func lookAtFrames() async throws {
+        guard let job = current else { return }
+        if picked == nil { (picked, isHeldByFrames) = (job, true) }
+        let since = frames.job == job ? frames.version : nil
+        let answer = try await service.ask(FramesAsk(job: job, since: since))
+        guard current == job else { return }
+        frames.take(answer, of: job)
+    }
+
+    func mark(_ frame: Int, _ isMarked: Bool) async {
+        guard let job = frames.job else { return }
+        frames.mark(frame, isMarked)
+        await tell {
+            do {
+                _ = try await $0.ask(
+                    MarkAsk(job: job, frames: FrameSet([frame]), isMarked: isMarked, sender: Self.person))
+            } catch {
+                if frames.job == job { frames.mark(frame, !isMarked) }
+                throw error
+            }
+        }
+    }
+
+    func rerender(_ some: FrameSet) async {
+        guard let job = frames.job else { return }
+        await change { try await $0.ask(RerenderAsk(job: job, frames: some, sender: Self.person)) }
     }
 
     private func lookAtRequests() async throws {

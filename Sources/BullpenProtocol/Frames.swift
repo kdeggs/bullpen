@@ -25,6 +25,8 @@ public struct FramesAsk: Ask {
         /// Whether it replaced a version that was finished.
         public var isAgain: Bool?
         public var flags: [FrameFlag]?
+        /// Checks that couldn't be made, such as for a jump without a frame on both sides.
+        public var notChecked: [FrameFlag.Kind]?
         /// From 0 for black to 1 for white. Missing until somebody has looked at it.
         public var brightness: Double?
         /// How much it differs from the frame right before it, from 0 to 1.
@@ -35,7 +37,8 @@ public struct FramesAsk: Ask {
 
         public init(
             frame: Int, file: String?, seconds: Double?, at: Date, bytes: Int64? = nil, tries: Int = 1,
-            isMarked: Bool? = nil, isAgain: Bool? = nil, flags: [FrameFlag]? = nil, brightness: Double? = nil,
+            isMarked: Bool? = nil, isAgain: Bool? = nil, flags: [FrameFlag]? = nil,
+            notChecked: [FrameFlag.Kind]? = nil, brightness: Double? = nil,
             change: Double? = nil,
             isChecked: Bool = true
         ) {
@@ -48,6 +51,7 @@ public struct FramesAsk: Ask {
             self.isMarked = isMarked
             self.isAgain = isAgain
             self.flags = flags
+            self.notChecked = notChecked
             self.brightness = brightness
             self.change = change
             self.isChecked = isChecked

@@ -15,6 +15,8 @@ struct FrameView: View {
     let overlay: Overlay
     let hasGrid: Bool
     @State private var picture: (job: JobID, frame: Int, picture: Pictures.Picture)?
+    /// The file that couldn't be read.
+    @State private var unreadable: Pictures.Key?
     @Environment(\.palette) private var palette
 
     private var key: Pictures.Key? {
@@ -51,18 +53,26 @@ struct FrameView: View {
         .accessibilityLabel(known.map { "Frame \($0.frame) of \(job.name)" } ?? placeholder)
         .task(id: key) {
             guard let key, let frame = shownFrame?.frame else { return }
-            // While the next one loads, the frame before stays. A frame that somebody chose is that one or none.
-            if let new = await Pictures.shared.picture(key) {
-                picture = (job.job, frame, new)
-            } else if chosen != nil {
-                picture = nil
-            }
+            let new = await Pictures.shared.picture(key)
+            // Another one may be on screen by now, and this one came too late.
+            guard !Task.isCancelled else { return }
+            if let new { picture = (job.job, frame, new) }
+            unreadable = new == nil ? key : nil
         }
     }
 
     private var known: (frame: Int, picture: Pictures.Picture)? {
-        // Without a file nothing loads, and the frame before would stay.
-        if let chosen, chosen.file == nil { return nil }
+        if let chosen {
+            // A frame that somebody chose is that one or none. The small one from the strip can stand in for a moment.
+            guard let key, key != unreadable else { return nil }
+            if let picture, picture.job == job.job, picture.frame == chosen.frame {
+                return (chosen.frame, picture.picture)
+            }
+            var small = key
+            small.side = StripFrame.side
+            return (Pictures.shared.known(key) ?? Pictures.shared.known(small)).map { (chosen.frame, $0) }
+        }
+        // While the next one loads, the frame before stays.
         if let picture, picture.job == job.job { return (picture.frame, picture.picture) }
         return key.flatMap(Pictures.shared.known).flatMap { picture in
             shownFrame.map { ($0.frame, picture) }
@@ -70,7 +80,11 @@ struct FrameView: View {
     }
 
     private var placeholder: String {
-        if let chosen { return "The picture of frame \(chosen.frame) can't be opened" }
+        if let chosen {
+            if chosen.file == nil { return "There is no picture of frame \(chosen.frame)" }
+            return key == unreadable
+                ? "The picture of frame \(chosen.frame) can't be opened" : "Frame \(chosen.frame) is loading"
+        }
         if shownFrame?.file != nil { return "The last frame can't be shown" }
         return job.framesTotal == nil ? "This job has no frames to show" : "No frame is finished yet"
     }

@@ -14,9 +14,9 @@ struct SettingsTests {
         #expect(queue.settings.isEmpty, "nobody looks at them")
         queue.screen = .settings
         await queue.look()
-        #expect(queue.settings.count == 11 && queue.settings["gpu-jobs"]?.value == "1")
+        #expect(queue.settings.count == 12 && queue.settings["gpu-jobs"]?.value == "1")
         await queue.set("gpu-jobs", to: "2")
-        #expect(queue.settings["gpu-jobs"]?.value == "2" && queue.settings.count == 11)
+        #expect(queue.settings["gpu-jobs"]?.value == "2" && queue.settings.count == 12)
         service.state.withLock { $0.refusal = Problem(.badRequest, "gpu-jobs takes a number from 1 to 8") }
         await queue.set("gpu-jobs", to: "9")
         #expect(queue.settings["gpu-jobs"]?.value == "2")

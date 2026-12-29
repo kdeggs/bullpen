@@ -1,0 +1,607 @@
+import AppKit
+import BullpenCore
+import BullpenProtocol
+import SwiftUI
+
+/// Every finished frame of a job: to look through, to check, and to render again.
+struct FramesScreen: View {
+    let queue: Queue
+    @AppStorage("overlay") private var overlay = Overlay.basic
+    @AppStorage("grid") private var hasGrid = false
+    @State private var isFull = false
+    @State private var stripPlace = ScrollPosition(idType: Int.self)
+    /// The middle of what is shown at 100%, as a part of the picture.
+    @State private var spot = UnitPoint.center
+    @State private var steps = FullFrame.Steps()
+    @FocusState private var isFocused: Bool
+    @Environment(\.palette) private var palette
+    @Environment(\.colorScheme) private var scheme
+
+    private var list: FrameList { queue.frames }
+
+    var body: some View {
+        if let job = queue.shown, list.job != job.job, job.framesTotal != nil || job.latestFrame != nil {
+            // Nothing of another job may stand under this name.
+            VStack(spacing: 10) {
+                WhichJob(queue: queue)
+                Text("Reading the frames").foregroundStyle(palette.quiet)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity).background(palette.stage)
+        } else if let job = queue.shown, list.job == job.job, job.framesTotal != nil || !list.all.isEmpty {
+            HStack(spacing: 0) {
+                stage(job).frame(maxWidth: .infinity, maxHeight: .infinity)
+                palette.line.frame(width: 1)
+                FrameFacts(job: job, queue: queue, spot: $spot).frame(width: 290)
+            }
+        } else {
+            VStack(spacing: 10) {
+                Text(queue.shown == nil ? "No render yet" : "This job runs as one piece").font(.title)
+                Text("Frames of a render appear here as soon as they are finished.").foregroundStyle(
+                    palette.quiet)
+                WhichJob(queue: queue)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background { Stripes() }
+        }
+    }
+
+    private func stage(_ job: JobReport) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            head(job)
+            if let problem = queue.problem { Notice(text: problem) { queue.problem = nil } }
+            Group {
+                if isFull, let file = list.current?.file {
+                    FullFrame(
+                        frame: list.current!.frame, path: file, at: list.current!.at, spot: $spot,
+                        steps: steps)
+                } else {
+                    FrameView(
+                        job: job, chosen: list.current.map(Self.latest), overlay: overlay, hasGrid: hasGrid
+                    )
+                    .overlay {
+                        GeometryReader { place in
+                            Color.clear.contentShape(.rect).onTapGesture { point in
+                                spot = UnitPoint(
+                                    x: point.x / place.size.width, y: point.y / place.size.height)
+                            }
+                        }
+                    }
+                    .help("Click a place to see it at 100% on the right")
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            controls(job)
+            strip
+            track(job)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .background(palette.stage)
+        .focusable().focusEffectDisabled().focused($isFocused)
+        .onMoveCommand { direction in
+            switch direction {
+            case .left: queue.frames.move(by: -1)
+            case .right: queue.frames.move(by: 1)
+            default: break
+            }
+        }
+        .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow], phases: [.down, .repeat]) {
+            press in
+            guard isFull, press.modifiers.contains(.shift) else { return .ignored }
+            switch press.key {
+            case .leftArrow: steps.x -= 1
+            case .rightArrow: steps.x += 1
+            case .upArrow: steps.y -= 1
+            default: steps.y += 1
+            }
+            return .handled
+        }
+        .onAppear { isFocused = true }
+        // After the search field, the keys are for the frames again.
+        .onChange(of: queue.leftSearch) { isFocused = true }
+    }
+
+    static func latest(_ frame: FramesAsk.Frame) -> JobReport.LatestFrame {
+        .init(frame: frame.frame, file: frame.file, seconds: frame.seconds, at: frame.at)
+    }
+
+    // MARK: Above the picture
+
+    private func head(_ job: JobReport) -> some View {
+        HStack(spacing: 8) {
+            AppIcon(path: AppIcon.path(of: job.program), size: 22)
+            WhichJob(queue: queue)
+            Spacer(minLength: 12)
+            ForEach(FrameList.Filter.allCases, id: \.self) { filter in
+                let count = list.count(filter)
+                if filter == .all || count > 0 || list.filter == filter {
+                    Button("\(filter.title) \(count)") { queue.frames.filter = filter }
+                        .buttonStyle(PlainButton(isOn: list.filter == filter))
+                        .accessibilityAddTraits(list.filter == filter ? .isSelected : [])
+                }
+            }
+            Choice(
+                title: "Order", shown: list.order.title,
+                options: FrameList.Order.allCases.map { ($0.rawValue, $0.title) }
+            ) { queue.frames.order = FrameList.Order(rawValue: $0) ?? .number }
+        }
+        .lineLimit(1)
+    }
+
+    // MARK: Below it
+
+    private func controls(_ job: JobReport) -> some View {
+        HStack(spacing: 8) {
+            if let frame = list.current {
+                Button(frame.isMarked == true ? "Take the mark away" : "Mark for re-render") {
+                    // Looked up now, because a shortcut can keep what the button said for an earlier frame.
+                    guard let now = queue.frames.current else { return }
+                    Task { await queue.mark(now.frame, now.isMarked != true) }
+                }
+                .buttonStyle(PlainButton()).keyboardShortcut("m", modifiers: [])
+            }
+            Button("Composition grid") { hasGrid.toggle() }.buttonStyle(PlainButton(isOn: hasGrid)).disabled(
+                isFull)
+            Button("100%") { isFull.toggle() }.buttonStyle(PlainButton(isOn: isFull))
+                .help(
+                    "One pixel of the file is one pixel of the screen. Drag to move, or press Shift and an arrow"
+                )
+            Spacer()
+            if let again = job.details?.framesAgain {
+                Text("\(Words.count(again.count, "frame")) will render again").foregroundStyle(
+                    palette.quietOnStage)
+            }
+            let marked = list.marked
+            if !marked.isEmpty {
+                Button("Re-render marked (\(marked.count))") { Task { await queue.rerender(marked) } }
+                    .buttonStyle(PlainButton(isOn: true))
+            }
+        }
+    }
+
+    private var strip: some View {
+        ScrollView(.horizontal) {
+            LazyHStack(spacing: 6) {
+                ForEach(list.shown) { frame in
+                    StripFrame(frame: frame, isPicked: frame.frame == list.picked, hasKeys: isFocused) {
+                        queue.frames.pick(frame.frame)
+                        isFocused = true
+                    }
+                }
+            }
+            .scrollTargetLayout()
+            .padding(2)
+        }
+        .scrollPosition($stripPlace, anchor: .center)
+        .frame(height: 76)
+        // Again when the list is another one, because the frame then stands somewhere else.
+        .onChange(of: [list.picked, list.shown.count, list.shown.first?.frame], initial: true) {
+            if let picked = list.picked { stripPlace.scrollTo(id: picked, anchor: .center) }
+        }
+        .overlay {
+            if list.shown.isEmpty {
+                Text(list.all.isEmpty ? "No frame is finished yet" : "No frames here").foregroundStyle(
+                    palette.quietOnStage)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Frames")
+    }
+
+    /// Where frames stand on a line for all frames of a job. A job of every tenth frame has no gaps between them.
+    struct Line {
+        let all: FrameSet
+        /// How many frames come before each range.
+        private let before: [Int]
+        init(_ all: FrameSet) {
+            self.all = all
+            before = all.ranges.reduce(into: [0]) { $0.append($0.last! + $1.count) }
+        }
+        private var steps: Double { Double(max(1, before.last! - 1)) }
+        private func rank(_ frame: Int) -> Int {
+            let index = all.ranges.firstIndex { $0.upperBound >= frame } ?? all.ranges.count
+            guard index < all.ranges.count else { return max(0, before.last! - 1) }
+            return before[index] + max(0, frame - all.ranges[index].lowerBound)
+        }
+        func place(_ frame: Int) -> Double { Double(rank(frame)) / steps }
+        /// Each is as wide as one frame.
+        func parts(_ frames: FrameSet) -> [ClosedRange<Double>] {
+            frames.intersection(all).ranges.map { range in
+                let (start, end) = (
+                    Double(rank(range.lowerBound)) - 0.5, Double(rank(range.upperBound)) + 0.5
+                )
+                return min(1, max(0, start / steps))...min(1, max(0, end / steps))
+            }
+        }
+        /// The frame at a part of the line.
+        func frame(at part: Double) -> Int? {
+            let wanted = Int((min(1, max(0, part)) * steps).rounded())
+            guard let index = before.lastIndex(where: { $0 <= wanted }), index < all.ranges.count else {
+                return all.last
+            }
+            return all.ranges[index].lowerBound + wanted - before[index]
+        }
+    }
+
+    private func track(_ job: JobReport) -> some View {
+        let frames = job.details?.frames ?? FrameSet(list.all.map(\.frame))
+        let (first, last) = (frames.first ?? 0, frames.last ?? 0)
+        let line = Line(frames)
+        return VStack(spacing: 2) {
+            Seam(
+                part: nil, hasBall: false,
+                done: line.parts(FrameSet(list.all.map(\.frame)))
+            )
+            .overlay {
+                Canvas { context, size in
+                    for frame in list.marked.frames {
+                        // Wider than the white bar, which may stand on it.
+                        let width = frame == list.picked ? 8.0 : 3
+                        let bar = CGRect(
+                            x: line.place(frame) * size.width - width / 2, y: 0, width: width, height: 24)
+                        context.fill(Path(bar), with: .color(palette.amber))
+                    }
+                }
+                GeometryReader { room in
+                    if let picked = list.picked {
+                        palette.text.frame(width: 2, height: 26).position(
+                            x: line.place(picked) * room.size.width, y: 12)
+                    }
+                    Color.clear.contentShape(.rect).gesture(
+                        DragGesture(minimumDistance: 0).onChanged { drag in
+                            guard let wanted = line.frame(at: drag.location.x / max(1, room.size.width))
+                            else { return }
+                            let near = list.all.min { abs($0.frame - wanted) < abs($1.frame - wanted) }
+                            if let near { queue.frames.pick(near.frame) }
+                        })
+                }
+            }
+            HStack {
+                Text("\(first)")
+                Spacer()
+                Text(
+                    "\(scheme == .dark ? "White" : "Black"): this frame. Amber: marked for re-render. Gray: not rendered yet"
+                )
+                Spacer()
+                Text("\(last)")
+            }
+            .font(.small).foregroundStyle(palette.quietOnStage)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// The name of the job, to choose another one.
+private struct WhichJob: View {
+    let queue: Queue
+
+    var body: some View {
+        Menu {
+            ForEach(queue.unfinished + (queue.status?.ended ?? []), id: \.job) { job in
+                Button("\(job.name), \(Reading.state(job))") { queue.pick(job.job) }
+            }
+        } label: {
+            HStack(spacing: 7) {
+                Text(queue.shown?.name ?? "Choose a job").font(.title)
+                Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold))
+            }
+        }
+        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
+        .accessibilityLabel("Job").accessibilityValue(queue.shown?.name ?? "None")
+    }
+}
+
+struct StripFrame: View {
+    static let side = 160
+    let frame: FramesAsk.Frame
+    let isPicked: Bool
+    /// Whether the arrow keys go from frame to frame.
+    let hasKeys: Bool
+    let pick: () -> Void
+    @State private var picture: Pictures.Picture?
+    @Environment(\.palette) private var palette
+
+    private var key: Pictures.Key? { frame.file.map { .init(path: $0, at: frame.at, side: Self.side) } }
+    private var words: String {
+        ([
+            "Frame \(frame.frame)", frame.seconds.map { "rendered in \(Words.clock($0))" },
+            frame.isMarked == true ? "marked" : nil, frame.isAgain == true ? "rendered again" : nil,
+        ].compactMap(\.self) + (frame.flags ?? []).map(\.title)).joined(separator: ", ")
+    }
+
+    var body: some View {
+        Button(action: pick) {
+            VStack(spacing: 3) {
+                ZStack {
+                    Color.hex(0x101111)
+                    if let picture = picture ?? key.flatMap(Pictures.shared.known) {
+                        Image(decorative: picture.image, scale: 1).resizable().scaledToFill()
+                    }
+                }
+                .frame(width: 92, height: 52).clipped()
+                .overlay(alignment: .topTrailing) {
+                    if frame.flags?.isEmpty == false { Light(kind: .look).padding(4) }
+                }
+                .overlay(alignment: .bottom) {
+                    if frame.isMarked == true { palette.amber.frame(height: 5) }
+                }
+                .overlay {
+                    if isPicked { Rectangle().stroke(palette.text.opacity(hasKeys ? 1 : 0.5), lineWidth: 2) }
+                }
+                HStack {
+                    Text("\(frame.frame)")
+                    Spacer(minLength: 0)
+                    Text(frame.seconds.map { Words.clock($0) } ?? "")
+                }
+                .font(.small)
+            }
+            .frame(width: 92)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .task(id: key) { if let key, let new = await Pictures.shared.picture(key) { picture = new } }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(words)
+        .accessibilityAddTraits(isPicked ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction(.default, pick)
+    }
+}
+
+// MARK: - 100%
+
+/// The whole picture with one pixel of the file on one pixel of the screen.
+struct FullFrame: View {
+    let frame: Int
+    let path: String
+    let at: Date
+    @Binding var spot: UnitPoint
+    /// How far somebody has gone with the keys.
+    struct Steps: Equatable { var (x, y) = (0, 0) }
+    var steps = Steps()
+    @State private var image: CGImage?
+    @State private var isGone = false
+    @State private var began: UnitPoint?
+    @Environment(\.displayScale) private var scale
+
+    var body: some View {
+        GeometryReader { place in
+            let size = CGSize(width: place.size.width * scale, height: place.size.height * scale)
+            spoken(movable(size), size)
+        }
+        .clipped()
+        .task(id: "\(path)\(at)") {
+            // The picture before belongs to another frame.
+            (image, isGone) = (nil, false)
+            // Whoever goes through many frames quickly wants to see the last one, and not wait for all the others.
+            guard (try? await Task.sleep(for: .milliseconds(60))) != nil else { return }
+            let new = await Pictures.shared.full(path, at)
+            guard !Task.isCancelled else { return }
+            (image, isGone) = (new, new == nil)
+        }
+    }
+
+    private func movable(_ size: CGSize) -> some View {
+        let gesture = DragGesture().onChanged { drag(by: $0.translation, size) }.onEnded { _ in began = nil }
+        return picture(size).contentShape(.rect).gesture(gesture)
+            .onChange(of: steps) { old, new in
+                let (x, y): (Double, Double) = (Double(new.x - old.x), Double(new.y - old.y))
+                move(x, y, size)
+            }
+    }
+
+    /// For whoever can't drag.
+    private func spoken(_ view: some View, _ size: CGSize) -> some View {
+        view.accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isImage)
+            .accessibilityLabel(
+                isGone
+                    ? "The picture of frame \(frame) can't be opened"
+                    : image == nil ? "Frame \(frame) is loading" : "Frame \(frame) at 100%"
+            )
+            .accessibilityAction(named: "Move left") { move(-1, 0, size) }
+            .accessibilityAction(named: "Move right") { move(1, 0, size) }
+            .accessibilityAction(named: "Move up") { move(0, -1, size) }
+            .accessibilityAction(named: "Move down") { move(0, 1, size) }
+    }
+
+    /// - Parameter size: In pixels of the screen, as everywhere here.
+    @ViewBuilder private func picture(_ size: CGSize) -> some View {
+        ZStack {
+            Color.hex(0x101111)
+            if let image {
+                Pixels(image: image, spot: spot, size: size, scale: scale)
+            } else if isGone {
+                Text("This picture can't be opened").foregroundStyle(Color.hex(0xc9cecb))
+            }
+        }
+    }
+
+    struct Pixels: View {
+        let image: CGImage
+        let spot: UnitPoint
+        let size: CGSize
+        let scale: Double
+        var body: some View {
+            if let cut = image.cropping(to: FullFrame.part(of: image, around: spot, size.width, size.height))
+            {
+                Image(decorative: cut, scale: scale).interpolation(.none)
+            }
+        }
+    }
+
+    private func drag(by way: CGSize, _ size: CGSize) {
+        guard let image else { return }
+        let start = began ?? Self.within(spot, image, size)
+        began = start
+        let next = UnitPoint(
+            x: start.x - way.width * scale / Double(image.width),
+            y: start.y - way.height * scale / Double(image.height))
+        spot = Self.within(next, image, size)
+    }
+
+    /// A quarter of what is visible with each step.
+    private func move(_ x: Double, _ y: Double, _ size: CGSize) {
+        guard let image else { return }
+        let start = Self.within(spot, image, size)
+        let next = UnitPoint(
+            x: start.x + x * size.width / 4 / Double(image.width),
+            y: start.y + y * size.height / 4 / Double(image.height))
+        spot = Self.within(next, image, size)
+    }
+
+    /// The nearest place that can stand in the middle. From one beyond, the first steps back would show nothing new.
+    static func within(_ spot: UnitPoint, _ image: CGImage, _ size: CGSize) -> UnitPoint {
+        func limit(_ value: Double, _ whole: Int, _ part: Double) -> Double {
+            let half = min(0.5, part / 2 / Double(whole))
+            return min(1 - half, max(half, value))
+        }
+        return UnitPoint(
+            x: limit(spot.x, image.width, size.width), y: limit(spot.y, image.height, size.height))
+    }
+
+    /// Whole pixels around a spot, never past an edge.
+    static func part(of image: CGImage, around spot: UnitPoint, _ width: Double, _ height: Double) -> CGRect {
+        let size = (
+            min(Double(image.width), width.rounded(.down)), min(Double(image.height), height.rounded(.down))
+        )
+        func start(_ middle: Double, _ whole: Int, _ part: Double) -> Double {
+            min(Double(whole) - part, max(0, (middle * Double(whole) - part / 2).rounded()))
+        }
+        return CGRect(
+            x: start(spot.x, image.width, size.0), y: start(spot.y, image.height, size.1), width: size.0,
+            height: size.1)
+    }
+}
+
+// MARK: - What is known about it
+
+struct FrameFacts: View {
+    let job: JobReport
+    let queue: Queue
+    @Binding var spot: UnitPoint
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        ScrollView {
+            if let frame = queue.frames.current {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 14) {
+                        board("Frame", "\(frame.frame)", 100)
+                        if let seconds = frame.seconds { board("Render time", Words.clock(seconds), nil) }
+                    }
+                    .padding(.bottom, 10)
+                    rows(frame)
+                    heading("Automatic checks")
+                    ForEach(Self.checks(frame, job, isSeen: frame.brightness != nil), id: \.name) { check in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(check.name).foregroundStyle(palette.quiet)
+                            Spacer(minLength: 0)
+                            if let isGood = check.isGood { Light(kind: isGood ? .good : .look) }
+                            Text(check.result).multilineTextAlignment(.trailing)
+                        }
+                        .padding(.vertical, 4)
+                        .accessibilityElement(children: .combine)
+                    }
+                    if let file = frame.file {
+                        heading("Frame \(frame.frame) at 100%")
+                        FullFrame(frame: frame.frame, path: file, at: frame.at, spot: $spot).frame(
+                            height: 160)
+                        VStack(alignment: .leading, spacing: 8) {
+                            Button("Show in Finder") {
+                                NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: file)])
+                            }
+                            Button("Copy re-render command") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(
+                                    Self.command(job.job, frame.frame, queue.frames.marked), forType: .string)
+                            }
+                            Button("Open log") { queue.logOf = Queue.OpenLog(job: job) }
+                        }
+                        .buttonStyle(PlainButton()).padding(.top, 14)
+                    }
+                }
+                .padding(.horizontal, 16).padding(.vertical, 14)
+            }
+        }
+        .background(palette.panel)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("About this frame")
+    }
+
+    /// The marked ones, or this one if none are.
+    static func command(_ job: JobID, _ frame: Int, _ marked: FrameSet) -> String {
+        "bullpen rerender \(job) \(marked.isEmpty ? "\(frame)" : "\(marked)")"
+    }
+
+    private func board(_ title: String, _ text: String, _ width: CGFloat?) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).foregroundStyle(palette.quiet)
+            Flap(text: text, size: 38, height: 54, width: width)
+        }
+        .spoken("\(title) \(text)")
+    }
+
+    private func heading(_ text: String) -> some View {
+        Text(text).font(.strong).padding(.top, 16).padding(.bottom, 6).accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder private func rows(_ frame: FramesAsk.Frame) -> some View {
+        let scene = job.details?.scene
+        Row("Timecode", FrameList.timecode(frame.frame, fps: scene?.fps))
+        Row(
+            "File",
+            [
+                frame.bytes.map { Words.disk($0) },
+                [scene?.bitDepth.map { "\($0)-bit" }, scene?.format.map(Reading.format)].compactMap(\.self)
+                    .joined(separator: " "),
+            ].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: ", "))
+        Row("Saved", Reading.day(frame.at))
+        Row("Samples", scene?.samples.map { "\($0)" })
+        Row("Average brightness", frame.brightness.map { Wording.percent($0 * 100) })
+        Row("Tries", frame.tries > 1 ? "\(frame.tries)" : nil)
+    }
+
+    struct Check: Equatable {
+        var name: String
+        var result: String
+        /// `nil` if nobody knows yet.
+        var isGood: Bool?
+    }
+
+    /// Each says what was really checked, and says so if it wasn't.
+    static func checks(_ frame: FramesAsk.Frame, _ job: JobReport, isSeen: Bool) -> [Check] {
+        let flags = Dictionary(
+            (frame.flags ?? []).map { ($0.kind, $0) }, uniquingKeysWith: { first, _ in first })
+        /// - Parameter without: What to say if there was nothing to compare with.
+        func check(
+            _ name: String, _ kinds: [FrameFlag.Kind], needsLook: Bool = false,
+            without: String = "Can't be checked"
+        )
+            -> Check
+        {
+            if let flag = kinds.compactMap({ flags[$0] }).first {
+                return Check(name: name, result: flag.detail ?? flag.title, isGood: false)
+            }
+            if needsLook, !isSeen { return Check(name: name, result: "Not looked at yet", isGood: nil) }
+            // What the picture check says stands for both of its kinds.
+            return kinds.contains { frame.notChecked?.contains($0) == true }
+                ? Check(name: name, result: without, isGood: nil)
+                : Check(name: name, result: "Passed", isGood: true)
+        }
+        var checks = [
+            frame.isChecked
+                ? check("Read back in full", [.damaged])
+                : Check(name: "Read back in full", result: "Can't be checked", isGood: nil),
+            check("Has the right size", [.wrongSize], needsLook: true, without: "No size to compare with"),
+            check("Not empty or a solid color", [.transparent, .oneColor], needsLook: true),
+            check("No sudden jump", [.jump], needsLook: true, without: "Needs a frame on both sides"),
+        ]
+        if job.workload != .cpu { checks.append(check("No GPU reset while rendering", [.gpuReset])) }
+        checks.append(
+            check("Rendered from the current scene", [.olderScene], without: "The version isn't known"))
+        if frame.seconds != nil {
+            checks.append(
+                check("Render time beside adjacent frames", [.slow], without: "Too little to compare with"))
+        }
+        return checks
+    }
+}

@@ -140,6 +140,28 @@ public enum FrameChecks {
         return flags
     }
 
+    /// Checks that couldn't be made, for want of something to compare with. Nobody can say that a frame passed them.
+    public static func notMade(
+        _ frames: [Facts], size: (width: Int, height: Int)? = nil
+    ) -> [Int: [FrameFlag.Kind]] {
+        let hasSize = (size ?? usualSize(frames)) != nil
+        let changes = changes(frames)
+        var all: [Int: [FrameFlag.Kind]] = [:]
+        for (index, one) in frames.enumerated() {
+            var kinds: [FrameFlag.Kind] = []
+            if one.look == nil { kinds += [.oneColor] }
+            if one.look == nil || !hasSize { kinds.append(.wrongSize) }
+            if changes[index] == nil || index + 1 >= frames.count || changes[index + 1] == nil {
+                kinds.append(.jump)
+            }
+            if one.isFirst || one.seconds == nil || timesBeside(index, frames).count < leastTimes {
+                kinds.append(.slow)
+            }
+            if !kinds.isEmpty { all[one.frame] = kinds }
+        }
+        return all
+    }
+
     private static func usualSize(_ frames: [Facts]) -> (width: Int, height: Int)? {
         var counts: [[Int]: Int] = [:]
         for look in frames.compactMap(\.look) { counts[[look.width, look.height], default: 0] += 1 }
@@ -226,11 +248,17 @@ public enum FrameChecks {
     /// What the frames around a slow one took. `nil` if it isn't slow, or if there are too few to tell.
     private static func slowBeside(_ index: Int, _ frames: [Facts]) -> Double? {
         guard let seconds = frames[index].seconds else { return nil }
-        let near = (max(0, index - 6)...min(frames.count - 1, index + 6)).filter { $0 != index }
-        let times = near.compactMap { frames[$0].seconds }
-        guard times.count >= 4, let usual = middle(times) else { return nil }
+        let times = timesBeside(index, frames)
+        guard times.count >= leastTimes, let usual = middle(times) else { return nil }
         let spread = middle(times.map { abs($0 - usual) }) ?? 0
         return seconds > usual + max(0.35 * usual, 6 * spread, 3) ? usual : nil
+    }
+
+    private static let leastTimes = 4
+    private static func timesBeside(_ index: Int, _ frames: [Facts]) -> [Double] {
+        (max(0, index - 6)...min(frames.count - 1, index + 6)).filter { $0 != index }.compactMap {
+            frames[$0].seconds
+        }
     }
 
     private static func middle(_ values: [Double]) -> Double? {

@@ -115,6 +115,14 @@ struct SettingsScreen: View {
             number(
                 .count("retries", in: 0...20), "Retries for a failed frame",
                 "Then it is set aside, and the rest goes on")
+            if let flagged = queue.settings["rerender-flagged"] {
+                line("Render flagged frames again", "Once, if a check finds something wrong with the picture")
+                {
+                    Switch(title: "Render flagged frames again", isOn: flagged.value == "on") {
+                        change("rerender-flagged", $0 ? "on" : "off")
+                    }
+                }
+            }
             number(
                 .init(
                     name: "reset-wait", step: 1, range: 0...60, unit: "min",
