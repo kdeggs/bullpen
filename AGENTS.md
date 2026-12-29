@@ -4,7 +4,7 @@ Instructions for AI agents and people changing this repository. To *use* Bullpen
 
 ## Commands
 
-- `make check` runs everything a pull request must pass.
+- `make check` runs everything a pull request must pass. Run it on your Mac: GitHub runs it on a Mac only when somebody starts it with `gh workflow run check.yml --ref <branch>`.
 - `make test` runs the fast tests. They never start a real renderer.
 - `make format` formats Swift code.
 - `BULLPEN_NIGHTS=4000 make test` tries far more simulated nights. Run it after changing the scheduler.
