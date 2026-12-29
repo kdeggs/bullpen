@@ -70,6 +70,10 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         public var isScriptNamed: Bool?
         /// Graphics steps inside its program that may still run.
         var steps: [Steps.Running]?
+        /// How often a frame failed that isn't finished or set aside yet.
+        public var failedTries: [Int: Int]?
+        /// How often the program didn't start, since it did last.
+        public var failedStarts: Int?
         /// One frame was given this many seconds and didn't finish.
         public var frameTakesMoreThan: Double?
 

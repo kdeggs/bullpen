@@ -47,6 +47,8 @@ public struct MacReport: Codable, Hashable, Sendable {
     public var isOnBattery: Bool?
     /// The last time the GPU was reset while Bullpen looked.
     public var gpuResetAt: Date?
+    /// Whether resets go unnoticed, because this account can't read the reports macOS writes about them.
+    public var areGPUResetsHidden: Bool?
     public var rendering: [Render]
     /// Why nothing can start right now, if that is so.
     public var hold: String?

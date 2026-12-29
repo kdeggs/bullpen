@@ -393,6 +393,21 @@ struct JobRunTests {
         #expect(try store.frames(of: job).map(\.attempts) == [1, 2, 4])
     }
 
+    @Test("A program that has to start again between two tries doesn't make them count from the beginning")
+    func triesAcrossStarts() async throws {
+        defer { remove() }
+        let job = try add()
+        let worker = SlowStarter()
+        let jobRun = makeRun(job, worker)
+        var runs = 0
+        while await jobRun.run(shouldPause: { await worker.hasJustFailedToStart }) == .paused, runs < 10 {
+            runs += 1
+        }
+        #expect(await worker.tries == 4)
+        #expect(try store.frames(of: job).first?.state == .failed)
+        #expect(try store.job(job)?.findings.failedTries?.isEmpty != false)
+    }
+
     @Test("When nothing works, it stops instead of trying every frame")
     func hopeless() async throws {
         defer { remove() }
@@ -836,4 +851,30 @@ struct ThisMacTests {
         try await settle()
         #expect(mac.freeSpace(at: "/Volumes/bullpen-not-connected/out") == nil)
     }
+}
+
+/// Crashes with every frame, and then needs two tries to start again.
+private actor SlowStarter: FrameWorker {
+    let program: ChildProcess? = nil
+    private(set) var tries = 0
+    private(set) var hasJustFailedToStart = false
+    private var hasCrashed = false
+
+    func open(willRun: @escaping ChildProcess.WillRun) async throws -> SceneFacts {
+        hasJustFailedToStart = hasCrashed
+        hasCrashed = false
+        if hasJustFailedToStart { throw FrameFailure.ended(.exited(1)) }
+        var facts = SceneFacts(files: [])
+        facts.frames = FrameSet([1])
+        return facts
+    }
+    func render(
+        _ frame: Int, into folder: String, progress: @escaping @Sendable (Int, Int) -> Void
+    ) async throws {
+        tries += 1
+        hasCrashed = true
+        throw FrameFailure.ended(.signaled(SIGABRT))
+    }
+    func close() {}
+    func interrupt() {}
 }

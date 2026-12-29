@@ -65,8 +65,6 @@ public actor JobRun {
     private var isInterrupted = false
     private var rest = Rest()
     private var shouldPause: @Sendable () async -> Bool = { false }
-    /// How often a frame failed before the job paused. Without a frame, it is the program that didn't start.
-    private var failures: [Int?: Int] = [:]
     private let wait = DriveWork.Wait()
     private var canReadScene = true
 
@@ -222,9 +220,9 @@ public actor JobRun {
     // MARK: Before the first frame
 
     private func open() async throws -> JobRecord {
-        let before = failures.removeValue(forKey: nil) ?? 0
+        let before = min(try store.job(id)?.findings.failedStarts ?? 0, rules.retries)
         for attempt in before... {
-            if attempt > before { try await waitForRetry(of: nil, after: attempt) }
+            if attempt > before { try await waitForRetry() }
             try goOn()
             let began = clock()
             do {
@@ -243,6 +241,7 @@ public actor JobRun {
                     note(.changed, "The scene has changed since it was loaded last")
                 }
                 let job = try store.change(id) {
+                    $0.findings.failedStarts = nil
                     $0.findings.scene = facts
                     $0.findings.version = version?.id
                     $0.findings.sceneSavedAt = version?.savedAt
@@ -261,6 +260,8 @@ public actor JobRun {
                 throw Self.stop(for: failure)
             } catch let failure as FrameFailure {
                 try goOn()
+                // On record, so it also counts across pauses and restarts.
+                try store.change(id) { $0.findings.failedStarts = attempt + 1 }
                 guard attempt < rules.retries else { throw Stop(outcome: .failed(failure.sentence)) }
                 note(.retry, "\(failure.sentence). Retry \(attempt + 1) of \(rules.retries)")
             }
@@ -459,14 +460,12 @@ public actor JobRun {
 
     /// Waits a moment before something is tried again. If the job should pause, such as after a GPU reset, it does so
     /// here. Otherwise one reset could use up every retry.
-    private func waitForRetry(of frame: Int?, after failed: Int) async throws {
+    private func waitForRetry() async throws {
         await rest.begin(rules.pauseBeforeRetry).value
         try goOn()
         retrying.withLock { $0 = true }
         defer { retrying.withLock { $0 = false } }
-        guard await shouldPause() else { return }
-        failures[frame] = failed
-        throw Stop(outcome: .paused)
+        if await shouldPause() { throw Stop(outcome: .paused) }
     }
 
     /// Afterwards the frame is in place, or set aside.
@@ -474,9 +473,9 @@ public actor JobRun {
         let name = stagingName(frame)
         defer { now.withLock { $0 = nil } }
         var reason: String?
-        let before = failures.removeValue(forKey: frame) ?? 0
+        let before = min(try store.job(id)?.findings.failedTries?[frame] ?? 0, rules.retries)
         for attempt in (before + 1)...(rules.retries + 1) {
-            if attempt > before + 1 { try await waitForRetry(of: frame, after: attempt - 1) }
+            if attempt > before + 1 { try await waitForRetry() }
             try goOn()
             if !isOpen { _ = try await open() }
             let began = clock()
@@ -496,8 +495,11 @@ public actor JobRun {
                     seconds: clock().timeIntervalSince(began), attempts: attempt, scene: job.findings.version,
                     at: clock())
                 try await place(record, with: placer, job: job)
+                if before > 0 || attempt > 1 { try forgetTries(of: frame) }
                 return
             } catch let failure as FrameFailure {
+                // On record, so it also counts across pauses, trials and restarts.
+                try store.change(id) { $0.findings.failedTries = [frame: attempt] }
                 if case .failed = failure {} else { isOpen = false }
                 reason = failure.sentence
                 if !isInterrupted {
@@ -519,6 +521,11 @@ public actor JobRun {
             FrameRecord(
                 job: id, frame: frame, state: .failed, files: [], attempts: rules.retries + 1,
                 scene: try store.job(id)?.findings.version, reason: reason, at: clock()))
+        try forgetTries(of: frame)
+    }
+
+    private func forgetTries(of frame: Int) throws {
+        try store.change(id) { $0.findings.failedTries?[frame] = nil }
     }
 
     /// Clears a failed try away, and finds out whether the drive was the reason.

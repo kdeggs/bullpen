@@ -180,6 +180,10 @@ struct SharingTests {
             ""
         }
         #expect(report.details?.framesDuringReset == FrameSet([2]))
+        try store.change(job.id) { $0.request.workload = .cpu }
+        let onCPU = try await engine().report(try #require(try store.job(job.id)), isDetailed: true) { _ in ""
+        }
+        #expect(onCPU.details?.framesDuringReset == nil)
     }
 
     @Test("While somebody uses the Mac, one job runs at a time, whatever it uses")

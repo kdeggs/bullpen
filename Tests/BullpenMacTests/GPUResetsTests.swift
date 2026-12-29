@@ -40,6 +40,7 @@ struct GPUResetsTests {
             // A file in the place of a folder can't be read, and doesn't hide the other one.
             let watch = GPUResetWatch(in: [folder.appending(path: "gpuEvent-A-1.ips"), folder])
             #expect(watch.resets().map(\.timeIntervalSince1970) == [1000])
+            #expect(watch.isBlind && !GPUResetWatch(in: [folder, folder.appending(path: "none")]).isBlind)
             try Data(report(2000).utf8).write(to: folder.appending(path: "gpuEvent-A-2.ips"))
             #expect(watch.resets().map(\.timeIntervalSince1970) == [1000, 2000])
             try FileManager.default.removeItem(at: folder.appending(path: "gpuEvent-A-1.ips"))

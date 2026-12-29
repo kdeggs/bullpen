@@ -72,6 +72,9 @@ public final class GPUResetWatch: Sendable {
 
     public init(in folders: [URL] = GPUResets.folders) { self.folders = folders }
 
+    /// Whether resets go unnoticed, because this account can't read the reports. Only administrators can.
+    public var isBlind: Bool { folders.contains { (try? GPUResets.reports(in: $0)) == nil } }
+
     /// Every reset with a report that is still there, oldest first.
     public func resets() -> [Date] {
         var found: [String: Date] = [:]
