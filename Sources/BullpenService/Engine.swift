@@ -1257,17 +1257,30 @@ public actor Engine {
             let others: [JobID] =
                 switch reasons[one] {
                 case .jobs(let ids): ids
+                // While somebody uses the Mac, jobs wait that could otherwise run side by side. That ends by itself.
+                case .turn(let other) where isOneAtATime && !(isGPUJob(one) && isGPUJob(other)): []
                 case .turn(let other), .mustRunAlone(let other), .beingMeasured(let other),
                     .roomKeptFor(let other),
                     .nextBreak(let other), .closing(let other), .onBreak(let other):
                     [other]
-                // The memory can only come from the one that runs.
-                case .memory where active.count == 1, .lowMemory where active.count == 1: Array(active.keys)
+                // Only if the one that runs has as much as is missing. Otherwise another program has to end.
+                case .memory(let needs, let available) where active.count == 1:
+                    active.keys.filter { memoryTaken(by: $0) >= needs - available }
+                case .lowMemory(let free, let keep) where active.count == 1:
+                    active.keys.filter { memoryTaken(by: $0) >= keep - free }
                 default: []
                 }
             next += others.filter { found.insert($0).inserted }
         }
         return found.subtracting([id])
+    }
+
+    private func isGPUJob(_ id: JobID) -> Bool { (try? store.job(id))?.request.workload == .gpu }
+
+    /// What a job uses, or has been promised.
+    private func memoryTaken(by id: JobID) -> Int64 {
+        let job = try? store.job(id)
+        return max(active[id]?.memory ?? 0, job?.findings.memoryBytes ?? job?.request.memoryBytes ?? 0)
     }
 
     private func sentence(_ id: JobID) -> String? {
@@ -1285,7 +1298,6 @@ public actor Engine {
     public func turnRun(_ id: JobID) -> TurnRun? { turns[id]?.run }
     func turnCaller(_ id: JobID) -> ProcessIdentity? { turns[id]?.caller }
 
-    /// Who uses the GPU now, and what keeps everything else from starting.
     /// The programs of all jobs that are open now.
     func programs() -> [(program: ProcessIdentity, name: String, owner: Int)] {
         let own = active.compactMap { id, job in job.program.identity.map { (id, $0) } }
@@ -1303,6 +1315,7 @@ public actor Engine {
     /// Whether a render should be watched, so that its readings are there when somebody looks.
     public var isRendering: Bool { active.values.contains(where: \.mustRender) }
 
+    /// Who uses the GPU now, and what keeps everything else from starting.
     public func usingTheGPU() -> ([MacReport.Render], hold: String?) {
         let own = active.keys.sorted().compactMap { id -> MacReport.Render? in
             guard active[id]!.mustRender, let job = try? store.job(id),

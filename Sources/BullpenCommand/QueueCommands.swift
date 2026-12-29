@@ -288,7 +288,7 @@ struct WaitCommand: AsyncParsableCommand {
                 if common.json { try printJSON(report) } else { Out.line(Self.text(report, .usual())) }
                 throw Ended(code)
             }
-            if let report { try circle.check(report) }
+            if let report { try circle.check(report, isForScript: common.json) }
             if let limit, (ContinuousClock.now - began) >= .seconds(limit), let report {
                 if common.json {
                     try printJSON(report)

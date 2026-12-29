@@ -68,6 +68,25 @@ struct WordingTests {
             StatusCommand.text(.init(rendering: [], line: [], ended: []), plain).hasPrefix("No renders yet"))
     }
 
+    @Test(
+        "A wait for a job that only starts after the script itself ends after ten seconds, and no other does")
+    func circle() {
+        let start = ContinuousClock.now
+        /// Asks a few times, some seconds after the start. Which of them say that waiting would never end?
+        func closed(own: JobID?, _ looks: [(seconds: Int, behind: [JobID]?)]) -> [Int] {
+            var circle = Circle(own: own)
+            return looks.compactMap { look in
+                let report = job(.waiting) { $0.behind = look.behind }
+                return circle.isClosed(report, now: start + .seconds(look.seconds)) ? look.seconds : nil
+            }
+        }
+        let seven = [JobID(7)]
+        #expect(closed(own: JobID(7), [(0, seven), (9, seven), (11, [JobID(3), JobID(7)])]) == [11])
+        // For a moment it waits for something else, so the time starts again.
+        #expect(closed(own: JobID(7), [(0, seven), (9, nil), (11, seven), (20, seven), (22, seven)]) == [22])
+        #expect(closed(own: nil, [(0, seven), (60, seven)]).isEmpty, "this script isn't part of a job")
+    }
+
     @Test("Everything a new session needs to pick up a job")
     func show() {
         let text = ShowCommand.text(
