@@ -23,7 +23,7 @@ struct NewRenderScreen: View {
                         Spacer()
                         PresetMenu(queue: queue)
                     }
-                    if !draft.further.isEmpty { further }
+                    if !draft.extras.isEmpty { further }
                     source
                     if draft.hasFrames { output }
                     priority
@@ -67,11 +67,11 @@ struct NewRenderScreen: View {
     private var further: some View {
         HStack {
             Text(
-                "Also: \(CommandLineText.quoted(draft.further.name.map { ["--name", $0] } ?? [])) \(CommandLineText.quoted(draft.further.typed))"
+                "Also: \(CommandLineText.quoted(draft.extras.name.map { ["--name", $0] } ?? [])) \(CommandLineText.quoted(draft.extras.typed))"
             )
             .foregroundStyle(palette.quiet).textSelection(.enabled)
             Spacer()
-            Button("Leave out") { queue.draft.further = JobOptions() }.buttonStyle(PlainButton())
+            Button("Leave out") { queue.draft.leaveOutExtras() }.buttonStyle(PlainButton())
         }
     }
 

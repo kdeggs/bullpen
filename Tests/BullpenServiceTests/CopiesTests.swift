@@ -118,16 +118,48 @@ final class CopiesTests {
         #expect(try store.copiesLeft(of: job) == 2)
     }
 
-    @Test("A later job for the same folders replaces the copies of the one before")
+    @Test("A later job that may replace the frames replaces their copies, too")
     func laterJob() async throws {
         let first = try job(copyTo: target.path)
         try finish(1, of: first, "first")
         await copies().copyDue()
         let second = try job(copyTo: target.path)
+        try store.change(second) { $0.request.replaces = true }
         try finish(1, of: second, "second")
         await copies().copyDue()
         #expect(there() == ["1.png": "second"])
         #expect(try store.copiesLeft(of: second) == 0)
+    }
+
+    @Test("A copy of an earlier job stays unless the new job may replace files")
+    func lastCopy() async throws {
+        let first = try job(copyTo: target.path)
+        try finish(1, of: first, "shot A")
+        await copies().copyDue()
+        try FileManager.default.removeItem(at: frames.appending(path: "1.png"))
+        let second = try job(copyTo: target.path)
+        try finish(1, of: second, "shot B")
+        let copies = copies()
+        await copies.copyDue()
+        #expect(there() == ["1.png": "shot A"])
+        #expect(await copies.problem(of: second)?.contains("Another file named 1.png") == true)
+    }
+
+    @Test("A problem that is solved while no service runs ends in the log too, so the next one is said")
+    func solvedMeanwhile() async throws {
+        let job = try job(copyTo: target.path)
+        try finish(1, of: job, "frame")
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        try Data("mine".utf8).write(to: target.appending(path: "1.png"))
+        await copies().copyDue()
+        try FileManager.default.removeItem(at: target.appending(path: "1.png"))
+        let next = copies()
+        await next.copyDue()
+        #expect(try store.events(of: job).map(\.text).last == "Frames are copied again")
+        try Data("mine".utf8).write(to: target.appending(path: "2.png"))
+        try finish(2, of: job, "frame")
+        await next.copyDue()
+        #expect(try store.events(of: job).last?.text.hasPrefix("Frame 2 isn't copied yet") == true)
     }
 
     @Test("Two shots with the same folder for copies never replace each other's")

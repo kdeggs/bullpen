@@ -180,6 +180,17 @@ struct NewRenderTests {
         #expect(form.priority == .first && !form.allowsPauses && form.further.typed == ["--memory", "18GB"])
         #expect(try form.preset() == options)
         #expect(try form.typed().contains("--memory 18GB"))
+        // A command in one piece has no fields for frames. What the preset says is shown and sent all the same.
+        (form.source, form.command, form.directory) = (.command, "./all.sh", "/shot")
+        #expect(form.extras.typed.contains("--no-pauses") && form.extras.frames == "1-9")
+        #expect(try form.typed().contains("--no-pauses") && form.typed().contains("--frames 1-9"))
+        form.leaveOutExtras()
+        #expect(form.extras.isEmpty)
+        #expect(try form.typed() == "cd /shot && bullpen add --priority first -- ./all.sh")
+        // With frames there are fields again, and nothing beside them.
+        form.apply(options)
+        form.command = "./one.sh {frame}"
+        #expect(form.extras.typed == ["--memory", "18GB"] && form.frames == "1-9")
     }
 
     @Test("An image sequence is found from its first picture")

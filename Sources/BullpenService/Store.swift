@@ -395,8 +395,8 @@ public final class Store: @unchecked Sendable {
 
     /// Finished frames that aren't copied yet, with the contents of earlier copies.
     ///
-    /// A copy that an earlier job made of the same frame, from the same folder to the same one, is one of ours as well.
-    /// Another shot that shares only the folder for copies isn't.
+    /// If the job may replace what is in its folder, that goes for the copies of these files as well: the ones an earlier
+    /// job made of the same frame, from the same folder to the same one. Any other copy may be the last one there is.
     func framesToCopy(of job: JobID, except: [Int] = [], limit: Int) throws -> [(
         frame: FrameRecord, earlier: [String: String]
     )] {
@@ -414,8 +414,10 @@ public final class Store: @unchecked Sendable {
                 """
             let same = try database.run(
                 """
-                SELECT id FROM job, (SELECT \(place) AS its, json_extract(request, '$.copyTo') AS goal FROM job WHERE id = ?)
-                WHERE id != ? AND json_extract(request, '$.copyTo') = goal AND \(place) = its
+                SELECT id FROM job, (
+                    SELECT \(place) AS its, json_extract(request, '$.copyTo') AS goal,
+                    json_extract(request, '$.replaces') AS mayReplace FROM job WHERE id = ?)
+                WHERE mayReplace AND id != ? AND json_extract(request, '$.copyTo') = goal AND \(place) = its
                 """, [Self.value(job), Self.value(job)]
             ).map { "\(try $0.integer("id"))" }.joined(separator: ",")
             return try due.map { row in

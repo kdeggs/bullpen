@@ -61,6 +61,24 @@ struct NewRender: Equatable {
     var allowsPauses = true
     /// From a preset or a job file, for options that have no field here.
     var further = JobOptions()
+    /// From there too, for the fields about frames. A command in one piece has no such fields and still gets all of these.
+    private var given = JobOptions()
+
+    /// What is sent although no field shows it.
+    var extras: JobOptions {
+        var all = further
+        guard !hasFrames else { return all }
+        (all.to, all.copyTo, all.frames, all.testFrames) = (
+            given.to, given.copyTo, given.frames, given.testFrames
+        )
+        (all.firstFrames, all.every) = (given.firstFrames, given.every)
+        (all.restInBackground, all.noPauses) = (given.restInBackground, given.noPauses)
+        return all
+    }
+    mutating func leaveOutExtras() {
+        if !hasFrames { given = JobOptions() }
+        further = JobOptions()
+    }
 
     /// Something is missing or wrong. The sentence says what to do.
     struct Incomplete: Error, Equatable { var sentence: String }
@@ -126,7 +144,7 @@ struct NewRender: Equatable {
             }
             return "\(frames)"
         }
-        var options = further
+        var options = extras
         options.priority =
             switch priority {
             case .automatic: nil
@@ -166,7 +184,7 @@ struct NewRender: Equatable {
         case .byHand(let place)?: (priority, self.place) = (.manual, .byHand(place))
         case .automatic?, nil: priority = .automatic
         }
-        further = options
+        (further, given) = (options, options)
         (further.command, further.to, further.frames, further.testFrames) = (nil, nil, nil, nil)
         (further.firstFrames, further.every, further.restInBackground) = (nil, nil, nil)
         (further.priority, further.noPauses, further.copyTo) = (nil, nil, nil)
@@ -192,12 +210,6 @@ struct NewRender: Equatable {
             }
         }
         apply(options)
-        guard !hasFrames else { return }
-        // A command in one piece has no fields for these here, and still gets all of them.
-        further = options
-        (further.command, further.priority) = (nil, nil)
-        (frames, testFrames, firstFrames, folder, copyTo) = ("", "", "", "", "")
-        (everyNth, restInBackground, allowsPauses) = (1, false, true)
     }
 
     /// The whole job for a file in this folder. Whatever is in the folder too is named from there, so that the folder can

@@ -18,8 +18,8 @@ public actor Copies {
     private var troubles: [JobID: Trouble] = [:]
     /// Frames that can't be copied while the others can.
     private var frameTroubles: [JobID: [Int: Trouble]] = [:]
-    /// Jobs whose log says that something can't be copied.
-    private var said: Set<JobID> = []
+    /// Whether the last word in the log is that something can't be copied.
+    private var said: [JobID: Bool] = [:]
     /// Each job on its own, so that a drive that hangs holds up nobody else.
     private var busy: [JobID: Task<Bool, Never>] = [:]
     private static let mostAtOnce = 20
@@ -89,7 +89,8 @@ public actor Copies {
                 }
                 troubles[id] = nil
                 frameTroubles[id]?[frame.frame] = nil
-                if frameTroubles[id]?.isEmpty ?? true, said.remove(id) != nil {
+                if frameTroubles[id]?.isEmpty ?? true, isSaid(id) {
+                    said[id] = false
                     store.note(.changed, "Frames are copied again", for: id, at: clock())
                 }
             } catch {
@@ -112,11 +113,18 @@ public actor Copies {
 
     /// Says once that something is wrong, until everything is copied again. The job itself says what is wrong now.
     private func note(_ text: String, for id: JobID) {
-        guard said.insert(id).inserted else { return }
-        // The service before may have said it already.
-        let last = try? store.events(of: id).last { $0.text.contains("copied") }
-        guard last?.text.contains("isn't copied yet") != true else { return }
+        guard !isSaid(id) else { return }
+        said[id] = true
         store.note(.changed, text, for: id, at: clock())
+    }
+
+    /// The service before may have said it.
+    private func isSaid(_ id: JobID) -> Bool {
+        if let known = said[id] { return known }
+        let last = try? store.events(of: id).last { $0.text.contains("copied") }
+        let isSaid = last?.text.contains("isn't copied yet") == true
+        said[id] = isSaid
+        return isSaid
     }
     private static func folder(_ path: String) -> URL { URL(filePath: path, directoryHint: .isDirectory) }
 
