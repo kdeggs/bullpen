@@ -31,6 +31,7 @@ struct NewRenderTests {
         blender.scene = "~/Movies/shot 7/it's \"here\".blend"
         var full = blender
         (full.frames, full.testFrames, full.firstFrames) = ("1-240", "1, 120, 240", "1-240x60")
+        full.copyTo = "~/Backup of shots/7"
         (full.folder, full.waitsFor, full.allowsPauses) = ("~/Movies/shot07/frames/", JobID(12), false)
         var early = blender
         (early.everyNth, early.restInBackground) = (10, true)
@@ -69,7 +70,7 @@ struct NewRenderTests {
     func same(_ draft: NewRender) throws {
         let ask = try draft.ask(person, path: path)
         let (folder, words) = try inShell(try draft.typed())
-        var typed = try NewJob.parse(words).ask(environment: ["PATH": path], directory: folder)
+        var typed = try NewJob.parse(words).ask(preset: nil, environment: ["PATH": path], directory: folder)
         typed.sender = person
         // Every path is whole, so only a command of your own depends on the folder.
         if draft.source == .command {
@@ -78,6 +79,118 @@ struct NewRenderTests {
             typed.directory = ask.directory
         }
         #expect(try Wire.encode(typed) == Wire.encode(ask))
+    }
+
+    @Test("A job file adds the same job from the command and from the form, wherever the folder is")
+    func jobFile() throws {
+        let folder = URL.temporaryDirectory.appending(path: "bullpen-\(UUID().uuidString)")
+            .resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let home = folder.path(percentEncoded: false)
+        let place = home.hasSuffix("/") ? String(home.dropLast()) : home
+        func check(_ text: String, _ look: (AddAsk) -> Bool) throws {
+            let file = folder.appending(path: "render.json")
+            try text.write(to: file, atomically: true, encoding: .utf8)
+            var typed = try NewJob.parse(["--file", place + "/render.json"]).ask(
+                preset: nil, environment: ["PATH": path], directory: "/usr")
+            typed.sender = person
+            // The command runs in the folder of the file, so there it can name the scene alone.
+            func whole(_ words: [String]) -> [String] {
+                words.map { $0.hasSuffix(".blend") && !$0.hasPrefix("/") ? place + "/" + $0 : $0 }
+            }
+            typed.command = whole(typed.command)
+            var form = NewRender()
+            try form.open(JobOptions(file: Data(text.utf8)), in: place)
+            var ask = try form.ask(person, path: path)
+            ask.command = whole(ask.command)
+            #expect(try Wire.encode(typed) == Wire.encode(ask))
+            #expect(look(ask), "\(ask)")
+            // Saved again, it is still the same job.
+            var again = NewRender()
+            try again.open(try JobOptions(file: form.jobFile(in: place).file), in: place)
+            #expect(
+                try Wire.encode(again.ask(person, path: path)) == Wire.encode(form.ask(person, path: path)))
+            #expect(try !String(decoding: form.jobFile(in: place).file, as: UTF8.self).contains(place))
+        }
+        try check(
+            #"{"command": "blender -b 'shot 7.blend' -a", "to": "frames", "copy-to": "copies", "frames": "1-9", "memory": "18GB", "name": "Shot"}"#
+        ) {
+            $0.command.contains(place + "/shot 7.blend") && $0.folder == place + "/frames"
+                && $0.memoryBytes == 18 << 30
+        }
+        // Blender with options of its own keeps everything, too.
+        try check(
+            #"{"command": "blender -b shot.blend -E CYCLES -a", "to": "out", "copy-to": "second", "frames": "1-9", "test-frames": "1", "no-pauses": true}"#
+        ) {
+            $0.command.contains("CYCLES") && $0.folder == place + "/out" && $0.copyTo == place + "/second"
+                && $0.testFrames?.count == 1 && $0.allowPauses == false && $0.frameCommand == nil
+        }
+        for wrong in [#"{"priority": "backgruond"}"#, #"{"every": 1}"#, #"{"rest-in-background": true}"#] {
+            var form = NewRender()
+            #expect(throws: NewRender.Incomplete.self) {
+                try form.open(JobOptions(file: Data(wrong.utf8)), in: place)
+            }
+        }
+        var waits = NewRender()
+        (waits.scene, waits.waitsFor) = (place + "/a.blend", JobID(3))
+        #expect(throws: NewRender.Incomplete.self) { _ = try waits.jobFile(in: place) }
+        (waits.waitsFor, waits.priority, waits.place) = (nil, .manual, .byHand(.after(JobID(12))))
+        #expect(throws: NewRender.Incomplete.self) { _ = try waits.jobFile(in: place) }
+        try check(#"{"command": "./all.sh", "to": "out", "no-pauses": true, "memory": "18GB"}"#) {
+            $0.folder == place + "/out" && $0.allowPauses == false && $0.memoryBytes == 18 << 30
+        }
+        try check(#"{"command": "./r.sh {frame} {into}", "to": "out", "frames": "1,3", "priority": "hold"}"#)
+        {
+            $0.directory == place && $0.frameCommand?.count == 3 && $0.placement == .byHand(.hold)
+        }
+    }
+
+    @Test("What is typed counts before the job file, and that before the preset")
+    func order() throws {
+        let file = URL.temporaryDirectory.appending(path: "bullpen-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try #"{"frames": "1-9", "every": 3, "to": "beside"}"#.write(
+            to: file, atomically: true, encoding: .utf8)
+        var preset = JobOptions()
+        (preset.frames, preset.every, preset.priority, preset.to) = ("1-99", 5, "background", "here")
+        let words = ["--file", file.path, "--frames", "7", "--", "blender", "-b", "/a.blend", "-a"]
+        let ask = try NewJob.parse(words).ask(preset: preset, environment: [:], directory: "/work")
+        #expect(ask.frames == FrameSet([7]) && ask.everyNth == 3 && ask.placement == .background)
+        #expect(ask.folder == JobOptions.whole("beside", in: file.deletingLastPathComponent().path))
+        #expect(ask.directory == "/work")
+        let without = try NewJob.parse(["--", "blender", "-b", "/a.blend", "-a"])
+            .ask(preset: preset, environment: [:], directory: "/work")
+        #expect(without.folder == "/work/here" && without.frames?.count == 99)
+        #expect(throws: (any Error).self) {
+            _ = try NewJob.parse(["--file", "/none.json"]).ask(preset: nil, environment: [:], directory: "/")
+        }
+    }
+
+    @Test("A preset fills in the form, keeps what the form has no field for, and leaves the scene alone")
+    func preset() throws {
+        var form = NewRender()
+        (form.scene, form.folder, form.testFrames, form.everyNth) = ("/a.blend", "/out", "1", 10)
+        var options = JobOptions()
+        (options.frames, options.memory, options.priority, options.noPauses) = ("1-9", "18GB", "first", true)
+        form.apply(options)
+        #expect(
+            form.scene == "/a.blend" && form.folder == "/out" && form.testFrames.isEmpty && form.everyNth == 1
+        )
+        #expect(form.priority == .first && !form.allowsPauses && form.further.typed == ["--memory", "18GB"])
+        #expect(try form.preset() == options)
+        #expect(try form.typed().contains("--memory 18GB"))
+        // A command in one piece has no fields for frames. What the preset says is shown and sent all the same.
+        (form.source, form.command, form.directory) = (.command, "./all.sh", "/shot")
+        #expect(form.extras.typed.contains("--no-pauses") && form.extras.frames == "1-9")
+        #expect(try form.typed().contains("--no-pauses") && form.typed().contains("--frames 1-9"))
+        form.leaveOutExtras()
+        #expect(form.extras.isEmpty)
+        #expect(try form.typed() == "cd /shot && bullpen add --priority first -- ./all.sh")
+        // With frames there are fields again, and nothing beside them.
+        form.apply(options)
+        form.command = "./one.sh {frame}"
+        #expect(form.extras.typed == ["--memory", "18GB"] && form.frames == "1-9")
     }
 
     @Test("An image sequence is found from its first picture")

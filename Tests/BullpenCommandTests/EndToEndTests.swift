@@ -519,11 +519,55 @@ final class EndToEndTests: Sendable {
         struct Version: Decodable { let v: ProtocolVersion }
         for command in [
             ["status"], ["settings"], ["settings", "retries"], ["mac"], ["feedback"],
-            ["watch", ".", "--once"], ["service"], ["agents"],
+            ["watch", ".", "--once"], ["service"], ["agents"], ["presets"], ["find", "x"], ["requests"],
         ] {
             let result = try await bullpen(all: command + ["--json"])
             #expect(try result.json(Version.self).v == .current, "\(command)")
         }
+    }
+
+    @Test("Every finished frame arrives in the second folder too, and the job says how many")
+    func copies() async throws {
+        #expect(
+            try await bullpen(
+                "add", "--cpu", "--memory", "1MB", "--frames", "1-3", "--to", "out", "--copy-to",
+                "second/shot", "--",
+                "./render.sh", "{frame}", "{into}"
+            ).code == 0)
+        #expect(try await bullpen("wait", "1", "--timeout", "30s").code == 0)
+        let second = folder.appending(path: "second/shot").path
+        for _ in 0..<100 where try await !bullpen("show", "1").output.contains("3 checked in") {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(
+            try FileManager.default.contentsOfDirectory(atPath: second).sorted() == [
+                "1.png", "2.png", "3.png",
+            ])
+        let report = try await bullpen("show", "1", "--json").json(JobReport.self)
+        #expect(report.details?.copies?.frames == 3 && report.details?.copies?.framesLeft == 0)
+        #expect(report.details?.bytes ?? 0 > 0)
+        let same = try await bullpen(
+            "add", "--frames", "1", "--to", "out", "--copy-to", "out/", "--", "./render.sh", "{frame}",
+            "{into}")
+        #expect(same.code == 2 && same.aside.contains("another folder"), "\(same.aside)")
+    }
+
+    @Test("A preset is saved once and used by name")
+    func presets() async throws {
+        #expect(try await bullpen("presets").output.hasPrefix("No presets yet."))
+        #expect(
+            try await bullpen("presets", "save", "Two each", "--frames", "1-2", "--to", "out", "--cpu").code
+                == 0)
+        #expect(
+            try await bullpen("presets").output == "Two each\n  --frames 1-2 --to out --cpu\n")
+        let add = try await bullpen(
+            "add", "--preset", "two EACH", "--priority", "hold", "--json", "--", "./render.sh", "{frame}",
+            "{into}")
+        #expect(try add.json(JobReport.self).framesTotal == 2, "\(add.aside)")
+        let wrong = try await bullpen("add", "--preset", "none", "--", "/bin/echo")
+        #expect(wrong.code == 2 && wrong.aside.contains("There is Two each"), "\(wrong.aside)")
+        #expect(try await bullpen("presets", "delete", "two each").code == 0)
+        #expect(try await bullpen("presets", "delete", "two each").code == 2)
     }
 
     @Test("An agent learns the guide only after somebody agreed, and forgets it without a trace")

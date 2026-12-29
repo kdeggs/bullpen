@@ -22,6 +22,9 @@ public struct PreviewAsk: Ask {
         public var finish: ChangeRequest.Effect.Finish?
         /// On the drive of its output folder.
         public var freeDiskBytes: Int64?
+        /// What its frames should take, going by a past render of the same scene. An estimate.
+        public var sizeBytes: Int64?
+        public var bytesPerFrame: Int64?
         public init(name: String, freeDiskBytes: Int64? = nil) {
             self.name = name
             self.freeDiskBytes = freeDiskBytes

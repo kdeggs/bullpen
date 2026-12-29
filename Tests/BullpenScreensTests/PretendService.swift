@@ -24,6 +24,7 @@ final class PretendService: Answering {
         ].map { .init(name: $0, title: $0, value: $1, text: $1) }
         /// Numbers of further lines in every log.
         var frameLines: [Int] = []
+        var presets: [Preset] = []
         var unreachable: Client.Unreachable?
         /// What the next change is answered with, instead of being done.
         var refusal: Problem?
@@ -81,6 +82,13 @@ final class PretendService: Answering {
                     ]
                 }
                 answer = found
+            case let ask as PresetsAsk:
+                if let refusal = state.refusal { throw refusal }
+                if let name = ask.preset {
+                    state.presets.removeAll { $0.name == name }
+                    if let options = ask.options { state.presets.append(.init(name: name, options: options)) }
+                }
+                answer = PresetsAsk.Answer(presets: state.presets)
             case let ask as LogAsk:
                 answer = LogAsk.Answer(
                     lines: [
@@ -95,6 +103,7 @@ final class PretendService: Answering {
                 var preview = PreviewAsk.Answer(name: "Shot 7", freeDiskBytes: 216_000_000_000)
                 let queue = (state.status.rendering + state.status.line).map { JobID?.some($0.job) }
                 preview.line = ask.job.placement == .first ? [nil] + queue : queue + [nil]
+                (preview.sizeBytes, preview.bytesPerFrame) = (7_400_000_000, 31_000_000)
                 (preview.startsNow, preview.reason) = (false, "Waiting for Title card to finish")
                 preview.pauses = ask.job.placement == .first ? state.status.rendering.first?.job : nil
                 answer = preview

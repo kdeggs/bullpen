@@ -42,9 +42,9 @@ struct TurnCommand: AsyncParsableCommand {
             command: command, directory: FileManager.default.currentDirectoryPath, sender: who.sender)
         ask.name = name
         ask.expectedSeconds = try estimate.map(seconds)
-        ask.memoryBytes = try memory.map(NewJob.memory)
+        ask.memoryBytes = try typed { try memory.map(JobOptions.memory) }
         ask.waitsFor = after.isEmpty ? nil : after.map { JobID($0) }
-        ask.placement = try priority.map(NewJob.placement)
+        ask.placement = try typed { try priority.map(JobOptions.placement) }
         ask.workload = cpu ? .cpu : gpu ? .gpu : nil
         ask.allowPauses = noPauses ? false : nil
         let style = Style.usual(for: STDERR_FILENO)

@@ -508,6 +508,38 @@ struct DeskTests {
         try await close()
     }
 
+    @Test("Presets are saved, replaced and deleted by name, whatever its capitals")
+    func presets() async throws {
+        let client = try client()
+        var options = JobOptions()
+        options.frames = "1-240"
+        #expect(try await client.ask(PresetsAsk()).presets.isEmpty)
+        _ = try await client.ask(PresetsAsk(preset: "Été", options: options))
+        #expect(try await client.ask(PresetsAsk(preset: "été")).presets.isEmpty)
+        options.every = 1
+        await #expect(throws: Problem.self) {
+            _ = try await client.ask(PresetsAsk(preset: "every one", options: options))
+        }
+        options.every = nil
+        _ = try await client.ask(PresetsAsk(preset: " Final ", options: options))
+        options.every = 10
+        let saved = try await client.ask(PresetsAsk(preset: "final", options: options)).presets
+        #expect(saved == [Preset(name: "final", options: options)])
+        for name in ["", String(repeating: "x", count: 101), "a\nb"] {
+            await #expect(throws: Problem.self) {
+                _ = try await client.ask(PresetsAsk(preset: name, options: options))
+            }
+        }
+        await #expect(throws: Problem.self) {
+            _ = try await client.ask(PresetsAsk(preset: "empty", options: JobOptions()))
+        }
+        await #expect(throws: Problem(.badRequest, "There is no preset \"other\"")) {
+            _ = try await client.ask(PresetsAsk(preset: "other"))
+        }
+        #expect(try await client.ask(PresetsAsk(preset: "FINAL")).presets.isEmpty)
+        try await close()
+    }
+
     @Test("Jobs are found by every word, and a frame by its number, also long after they ended")
     func find() async throws {
         let client = try client()
@@ -559,6 +591,36 @@ struct DeskTests {
         #expect(first.line == [opening, nil, closing] && first.pauses == opening)
         #expect(first.finish!.latest < usual.finish!.latest)
         #expect(try await preview { $0.placement = .byHand(.next) }.line == [opening, nil, closing])
+        #expect(usual.sizeBytes == nil, "nobody has rendered it yet")
+        try store.change(opening) { $0.startedAt = Date() }
+        for frame in 1...2 {
+            try store.record(
+                FrameRecord(
+                    job: opening, frame: frame, state: .done, files: [], attempts: 1,
+                    bytes: Int64(frame) * 20_000_000, at: Date()))
+        }
+        let details = try #require(try await client.ask(ShowAsk(job: opening)).details)
+        #expect(details.bytes == 60_000_000 && details.bytesLeft == 238 * 30_000_000)
+        #expect(details.warnings == nil)
+        try store.change(opening) { $0.findings.folder = "/films/one" }
+        // Room for the frames, and not for what has to stay free beside them.
+        mac.state.withLock { $0.freeDisk = 52_000_000_000 }
+        let tight = try #require(try await client.ask(ShowAsk(job: opening)).details?.warnings?.first)
+        #expect(
+            tight.hasPrefix("The frames that are left need about 7.1 GB. Their drive has 52 GB free"),
+            "\(tight)")
+        // A drive only for copies may fill up to the end.
+        try store.change(opening) { $0.request.copyTo = "/Volumes/Second/one" }
+        let both = try #require(try await client.ask(ShowAsk(job: opening)).details?.warnings)
+        #expect(both.count == 1 && both[0].hasPrefix("The frames"), "\(both)")
+        try store.change(opening) { $0.request.copyTo = nil }
+        mac.state.withLock { $0.freeDisk = nil }
+        let again = try await client.ask(
+            PreviewAsk(job: add("opening", from: person) { $0.frames = FrameSet(1...10) }))
+        #expect(again.sizeBytes == 300_000_000 && again.bytesPerFrame == 30_000_000)
+        await #expect(throws: Problem.self) {
+            _ = try await preview { ($0.folder, $0.copyTo) = ("/films/one", "/films/one") }
+        }
         let small = try await preview { ($0.workload, $0.memoryBytes) = (.cpu, 1 << 20) }
         #expect(small.startsNow == true && small.reason == nil)
         await #expect(throws: Problem(.noSuchJob, "There is no job 99")) {

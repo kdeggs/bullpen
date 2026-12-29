@@ -345,7 +345,8 @@ struct CallerTests {
 struct NewJobTests {
     private func ask(_ arguments: String...) throws -> AddAsk {
         try NewJob.parse(arguments).ask(
-            environment: ["PATH": "/bin", "SCENE": "night", "TOKEN": "secret"], directory: "/work")
+            preset: nil, environment: ["PATH": "/bin", "SCENE": "night", "TOKEN": "secret"],
+            directory: "/work")
     }
 
     @Test("Options and the command stay apart, and only what was named is passed on")
@@ -403,7 +404,7 @@ struct NewJobTests {
         ])
     func mistakes(_ arguments: [String]) {
         #expect(throws: (any Error).self) {
-            try NewJob.parse(arguments).ask(environment: [:], directory: "/")
+            try NewJob.parse(arguments).ask(preset: nil, environment: [:], directory: "/")
         }
     }
 }

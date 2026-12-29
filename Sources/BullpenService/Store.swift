@@ -1,4 +1,5 @@
 import BullpenCore
+import BullpenFrames
 import BullpenProtocol
 import Foundation
 
@@ -25,7 +26,7 @@ public final class Store: @unchecked Sendable {
     }
 
     /// The version of the tables. A newer Bullpen adds steps to `prepare`, and never changes an old one.
-    private static let version = 3
+    private static let version = 5
 
     /// - Parameter patience: How long an earlier service may take to let go of the queue.
     public init(folder: URL, patience: Duration = .seconds(5)) throws {
@@ -102,6 +103,20 @@ public final class Store: @unchecked Sendable {
                         ahead INTEGER, sender TEXT NOT NULL, why TEXT, at REAL NOT NULL, answeredAt REAL)
                     """)
                 try database.run("CREATE INDEX requestState ON request (state, id)")
+            }
+            if current < 4 {
+                try database.run(
+                    "CREATE TABLE preset (name TEXT PRIMARY KEY COLLATE NOCASE, options TEXT NOT NULL)")
+            }
+            if current < 5 {
+                try database.run("ALTER TABLE frame ADD COLUMN bytes INTEGER")
+                // Apart from the frames, because a frame that renders again still has its earlier copy.
+                try database.run(
+                    """
+                    CREATE TABLE copy (
+                        job INTEGER NOT NULL REFERENCES job (id) ON DELETE CASCADE, frame INTEGER NOT NULL,
+                        digest TEXT NOT NULL, files TEXT NOT NULL, PRIMARY KEY (job, frame)) WITHOUT ROWID
+                    """)
             }
             // Only makes a question faster, so older versions don't have to know.
             try database.run("CREATE INDEX IF NOT EXISTS eventKind ON event (kind, number)")
@@ -204,6 +219,20 @@ public final class Store: @unchecked Sendable {
     private var frameChanges: [JobID: Int] = [:]
     func frameChanges(of job: JobID) -> Int { locked { _ in frameChanges[job] ?? 0 } }
 
+    /// Jobs with nothing left to copy, by how many changes their frames had then. Asked every few seconds, and a job can
+    /// have 100,000 frames.
+    private var settled: [Settling: [JobID: Int]] = [:]
+    private enum Settling { case copies }
+
+    /// Only while the lock is held. Runs the question only if something has changed since nothing was due.
+    private func due<Row>(_ kind: Settling, _ job: JobID, _ find: () throws -> [Row]) rethrows -> [Row] {
+        let changes = frameChanges[job] ?? 0
+        if settled[kind]?[job] == changes { return [] }
+        let found = try find()
+        if found.isEmpty { settled[kind, default: [:]][job] = changes }
+        return found
+    }
+
     /// Only what a forecast needs, in the order the frames finished. A long job can have 100,000 of them.
     func frameTimes(of job: JobID) throws -> [(frame: Int, isDone: Bool, seconds: Double?, at: Date)] {
         try locked { database in
@@ -225,15 +254,15 @@ public final class Store: @unchecked Sendable {
             _ = try database.run(
                 """
                 INSERT OR REPLACE INTO frame
-                    (job, frame, state, files, seconds, attempts, scene, digest, isChecked, reason, at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (job, frame, state, files, seconds, attempts, scene, digest, isChecked, bytes, reason, at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     Self.value(frame.job), .integer(Int64(frame.frame)), .text(frame.state.rawValue),
                     .text(try Self.json(frame.files)), frame.seconds.map { .real($0) } ?? .null,
                     .integer(Int64(frame.attempts)), frame.scene.map { .text($0) } ?? .null,
                     frame.digest.map { .text($0) } ?? .null, .integer(frame.isChecked ? 1 : 0),
-                    frame.reason.map { .text($0) } ?? .null,
+                    frame.bytes.map { .integer($0) } ?? .null, frame.reason.map { .text($0) } ?? .null,
                     Self.value(frame.at),
                 ])
         }
@@ -264,6 +293,9 @@ public final class Store: @unchecked Sendable {
     struct FrameSummary {
         var done: Int
         var averageSeconds: Double?
+        /// All of its files together, and each frame, as far as sizes are known.
+        var bytes: Int64?
+        var averageBytes: Double?
         /// The one that finished last.
         var latest: FrameRecord?
     }
@@ -272,8 +304,11 @@ public final class Store: @unchecked Sendable {
     func frameSummary(of job: JobID) throws -> FrameSummary {
         try locked { database in
             let numbers = try database.run(
-                "SELECT count(*) AS done, avg(seconds) AS average FROM frame WHERE job = ? AND state = 'done'",
-                [Self.value(job)])[0]
+                """
+                SELECT count(*) AS done, avg(seconds) AS average, avg(bytes) AS each,
+                CASE WHEN count(bytes) = count(*) THEN sum(bytes) END AS bytes
+                FROM frame WHERE job = ? AND state = 'done'
+                """, [Self.value(job)])[0]
             let latest = try database.run(
                 """
                 SELECT * FROM frame WHERE job = ? AND state = 'done' ORDER BY at DESC, frame DESC LIMIT 1
@@ -281,7 +316,9 @@ public final class Store: @unchecked Sendable {
             ).first.map(Self.frame)
             return FrameSummary(
                 done: try numbers.integer("done"),
-                averageSeconds: numbers.isNull("average") ? nil : try numbers.real("average"), latest: latest)
+                averageSeconds: numbers.isNull("average") ? nil : try numbers.real("average"),
+                bytes: numbers.isNull("bytes") ? nil : Int64(try numbers.integer("bytes")),
+                averageBytes: numbers.isNull("each") ? nil : try numbers.real("each"), latest: latest)
         }
     }
 
@@ -326,6 +363,89 @@ public final class Store: @unchecked Sendable {
                 "SELECT * FROM frame WHERE job = ? AND state = 'done' AND frame IN (\(numbers)) ORDER BY frame",
                 [Self.value(job)]
             ).map(Self.frame)
+        }
+    }
+
+    // MARK: Copies
+
+    private static let isToCopy = """
+        frame.state = 'done' AND json_extract(job.request, '$.copyTo') IS NOT NULL
+        AND (copy.digest IS NULL OR (frame.digest IS NOT NULL AND copy.digest != frame.digest))
+        """
+    private static let withCopies = """
+        FROM frame JOIN job ON job.id = frame.job
+        LEFT JOIN copy ON copy.job = frame.job AND copy.frame = frame.frame
+        """
+
+    /// Jobs with finished frames that aren't copied yet, oldest first.
+    func jobsToCopy() throws -> [JobID] {
+        try locked { database in
+            // Asked every few seconds, and nearly always about no job at all.
+            let jobs = try database.run(
+                "SELECT id FROM job WHERE json_extract(request, '$.copyTo') IS NOT NULL")
+            return try jobs.map { JobID(try $0.integer("id")) }.filter { job in
+                try !due(.copies, job) {
+                    try database.run(
+                        "SELECT 1 \(Self.withCopies) WHERE frame.job = ? AND \(Self.isToCopy) LIMIT 1",
+                        [Self.value(job)])
+                }.isEmpty
+            }
+        }
+    }
+
+    /// Finished frames that aren't copied yet, with the contents of earlier copies.
+    ///
+    /// If the job may replace what is in its folder, that goes for the copies of these files as well: the ones an earlier
+    /// job made of the same frame, from the same folder to the same one. Any other copy may be the last one there is.
+    func framesToCopy(of job: JobID, except: [Int] = [], limit: Int) throws -> [(
+        frame: FrameRecord, earlier: [String: String]
+    )] {
+        try locked { database in
+            let due = try database.run(
+                """
+                SELECT frame.*, copy.files AS earlier \(Self.withCopies)
+                WHERE frame.job = ? AND \(Self.isToCopy)
+                AND frame.frame NOT IN (\(except.map(String.init).joined(separator: ",")))
+                ORDER BY frame.frame LIMIT ?
+                """, [Self.value(job), .integer(Int64(limit))])
+            guard !due.isEmpty else { return [] }
+            let place = """
+                ifnull(json_extract(findings, '$.folder'), json_extract(request, '$.folder'))
+                """
+            let same = try database.run(
+                """
+                SELECT id FROM job, (
+                    SELECT \(place) AS its, json_extract(request, '$.copyTo') AS goal,
+                    json_extract(request, '$.replaces') AS mayReplace FROM job WHERE id = ?)
+                WHERE mayReplace AND id != ? AND json_extract(request, '$.copyTo') = goal AND \(place) = its
+                """, [Self.value(job), Self.value(job)]
+            ).map { "\(try $0.integer("id"))" }.joined(separator: ",")
+            return try due.map { row in
+                let frame = try Self.frame(row)
+                if !row.isNull("earlier") { return (frame, try Self.value(try row.text("earlier"))) }
+                let other = try database.run(
+                    "SELECT files FROM copy WHERE job IN (\(same)) AND frame = ? ORDER BY job DESC LIMIT 1",
+                    [.integer(Int64(frame.frame))])
+                return (frame, try other.first.map { try Self.value(try $0.text("files")) } ?? [:])
+            }
+        }
+    }
+    func copiesLeft(of job: JobID) throws -> Int {
+        try locked {
+            try $0.run(
+                "SELECT count(*) AS n \(Self.withCopies) WHERE frame.job = ? AND \(Self.isToCopy)",
+                [Self.value(job)]
+            )[0].integer("n")
+        }
+    }
+    func record(copy: FrameCopy.Copied, of frame: Int, job: JobID) throws {
+        _ = try locked {
+            try $0.run(
+                "INSERT OR REPLACE INTO copy (job, frame, digest, files) VALUES (?, ?, ?, ?)",
+                [
+                    Self.value(job), .integer(Int64(frame)), .text(copy.digest),
+                    .text(try Self.json(copy.files)),
+                ])
         }
     }
 
@@ -519,6 +639,26 @@ public final class Store: @unchecked Sendable {
         try locked { try $0.run("SELECT at FROM gpuReset ORDER BY at").map { Self.date(try $0.real("at")) } }
     }
 
+    // MARK: Presets
+
+    func presets() throws -> [Preset] {
+        try locked { database in
+            try database.run("SELECT * FROM preset ORDER BY name COLLATE NOCASE").map {
+                Preset(name: try $0.text("name"), options: try Self.value(try $0.text("options")))
+            }
+        }
+    }
+    func save(_ preset: Preset) throws {
+        _ = try locked {
+            try $0.run(
+                "INSERT OR REPLACE INTO preset (name, options) VALUES (?, ?)",
+                [.text(preset.name), .text(try Self.json(preset.options))])
+        }
+    }
+    func deletePreset(_ name: String) throws {
+        _ = try locked { try $0.run("DELETE FROM preset WHERE name = ?", [.text(name)]) }
+    }
+
     // MARK: Settings
 
     public func setting(_ name: String) throws -> String? {
@@ -564,6 +704,7 @@ public final class Store: @unchecked Sendable {
             scene: row.isNull("scene") ? nil : try row.text("scene"),
             digest: row.isNull("digest") ? nil : try row.text("digest"),
             isChecked: try row.integer("isChecked") != 0,
+            bytes: row.isNull("bytes") ? nil : Int64(try row.integer("bytes")),
             reason: row.isNull("reason") ? nil : try row.text("reason"), at: date(try row.real("at")))
     }
 

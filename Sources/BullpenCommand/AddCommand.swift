@@ -3,14 +3,18 @@ import BullpenCore
 import BullpenProtocol
 import Foundation
 
-/// What `add` and `run` have in common.
-struct NewJob: ParsableArguments {
-    @Option(name: .long, help: "What to call the job. Usually the name of the scene or script.") var name:
-        String?
+/// How a job renders. A preset holds the same.
+struct RenderOptions: ParsableArguments {
     @Option(
         name: .customLong("to"),
         help: "The output folder. A Blender scene names its own, if you leave this out.")
     var folder: String?
+    @Option(
+        name: .long,
+        help:
+            "A second folder, for example on another drive. Every finished frame is copied there and checked."
+    )
+    var copyTo: String?
     @Option(name: .long, help: "The frames to render, such as 1-240, 1,60,120 or 1-100x10.") var frames:
         String?
     @Option(name: .long, help: "Render these first, then wait for approval.") var testFrames: String?
@@ -27,90 +31,129 @@ struct NewJob: ParsableArguments {
         help: "How long the job takes, such as 40s or 2h, if you know. Lets quick jobs go in between.")
     var estimate: String?
     @Option(name: .long, help: "How much memory it needs, such as 18GB, if you know.") var memory: String?
-    @Option(name: .long, help: "Start only after this job has ended. Can be given more than once.") var after:
-        [Int] = []
     @Option(name: .long, help: "first, next, background, after:<job>, hold or automatic.") var priority:
         String?
-    @Option(
-        name: .customLong("env"), help: "Pass on this variable of yours. Only PATH is passed on otherwise.")
-    var variables: [String] = []
     @Option(name: .long, help: "A note for whoever picks up the job next.") var note: String?
-    @Option(
-        name: .long,
-        help: "Why it should go ahead of somebody else's job. The owner of this Mac reads it and decides.")
-    var why: String?
     @Flag(name: .long, help: "It mostly uses the CPU, so it can run beside a GPU job.") var cpu = false
     @Flag(name: .long, help: "It mostly uses the GPU. That is what Bullpen expects, except for ffmpeg.")
     var gpu = false
     @Flag(name: .long, help: "Never pause it between frames for another job.") var noPauses = false
     @Flag(name: .long, help: "Replace frames that are in the output folder. The old ones are kept.")
     var replace = false
+
+    var options: JobOptions {
+        var options = JobOptions()
+        (options.to, options.frames, options.testFrames, options.firstFrames) = (
+            folder, frames, testFrames, firstFrames
+        )
+        options.copyTo = copyTo
+        (options.every, options.restInBackground) = (every, restInBackground ? true : nil)
+        (options.estimate, options.memory, options.priority, options.note) = (
+            estimate, memory, priority, note
+        )
+        (options.cpu, options.gpu) = (cpu ? true : nil, gpu ? true : nil)
+        (options.noPauses, options.replace) = (noPauses ? true : nil, replace ? true : nil)
+        return options
+    }
+}
+
+/// What `add` and `run` have in common.
+struct NewJob: ParsableArguments {
+    @Option(name: .long, help: "What to call the job. Usually the name of the scene or script.") var name:
+        String?
+    @OptionGroup var render: RenderOptions
+    @Option(name: .long, help: "Start with the options of this preset. See: bullpen presets") var preset:
+        String?
+    @Option(
+        name: .long,
+        help: "Take the options, and the command if there is none, from this job file in the project.")
+    var file: String?
+    @Option(name: .long, help: "Start only after this job has ended. Can be given more than once.") var after:
+        [Int] = []
+    @Option(
+        name: .customLong("env"), help: "Pass on this variable of yours. Only PATH is passed on otherwise.")
+    var variables: [String] = []
+    @Option(
+        name: .long,
+        help: "Why it should go ahead of somebody else's job. The owner of this Mac reads it and decides.")
+    var why: String?
     @OptionGroup var who: AsOption
     @Argument(
         parsing: .postTerminator,
         help: "Your command, after --. With {frame} and {into} in it, it runs once for each frame.")
     var command: [String] = []
 
+    /// With the options of the preset, if there is one. What is typed counts first, then the job file, then the preset.
+    func ask() async throws -> AddAsk {
+        guard let preset else { return try ask(preset: nil) }
+        let known = try await Service.ask(PresetsAsk()).presets
+        guard
+            let found = known.first(where: { $0.name.localizedCaseInsensitiveCompare(preset) == .orderedSame }
+            )
+        else {
+            let names = known.map(\.name).joined(separator: ", ")
+            throw Problem(
+                .badRequest,
+                "There is no preset \"\(preset)\". "
+                    + (names.isEmpty ? "None is saved yet" : "There is \(names)"))
+        }
+        return try ask(preset: found.options)
+    }
+
+    /// A mistake comes with the way to the help of the command, whether it was typed or stands in a file.
     func ask(
-        environment: [String: String] = ProcessInfo.processInfo.environment,
+        preset: JobOptions?, environment: [String: String] = ProcessInfo.processInfo.environment,
         directory: String = FileManager.default.currentDirectoryPath
     ) throws -> AddAsk {
+        try typed { try read(preset: preset, environment: environment, directory: directory) }
+    }
+
+    private func read(
+        preset: JobOptions?, environment: [String: String], directory: String
+    ) throws -> AddAsk {
+        var typed = render.options
+        typed.name = name
+        // A path that is typed starts here, and one in the file beside the file.
+        typed.to = typed.to.map { JobOptions.whole($0, in: directory) }
+        typed.copyTo = typed.copyTo.map { JobOptions.whole($0, in: directory) }
+        var (runsIn, saved) = (directory, preset)
+        var command = command
+        if let file {
+            let path = JobOptions.whole(file, in: directory)
+            guard let data = FileManager.default.contents(atPath: path) else {
+                throw Problem(.badRequest, "There is no file \(path.tilde)")
+            }
+            var options: JobOptions
+            do { options = try JobOptions(file: data) } catch let problem as Problem {
+                throw Problem(problem.code, "\(path.tilde): \(problem.message)")
+            }
+            let beside = (path as NSString).deletingLastPathComponent
+            options.to = options.to.map { JobOptions.whole($0, in: beside) }
+            options.copyTo = options.copyTo.map { JobOptions.whole($0, in: beside) }
+            if command.isEmpty, let line = options.command {
+                do throws(CommandLineText.Problem) { command = try CommandLineText.words(line) } catch {
+                    throw Problem(.badRequest, "\(path.tilde): \(error.sentence)")
+                }
+                runsIn = beside
+            }
+            saved = options.over(preset)
+        }
         guard !command.isEmpty else {
             throw ValidationError(
                 "Put your command after two dashes:  bullpen add -- blender -b shot.blend -a")
         }
-        guard !(cpu && gpu) else { throw ValidationError("Choose either --cpu or --gpu") }
         var passed = ["PATH": environment["PATH"] ?? "/usr/bin:/bin"]
         for name in variables {
             guard let value = environment[name] else { throw ValidationError("There is no variable \(name)") }
             passed[name] = value
         }
-        let command = CommandLineText.found(command, path: passed["PATH"] ?? "")
-        var ask = AddAsk(command: command, directory: directory, environment: passed, sender: who.sender)
+        command = CommandLineText.found(command, path: passed["PATH"] ?? "")
+        var ask = AddAsk(command: command, directory: runsIn, environment: passed, sender: who.sender)
         if command.contains(where: { $0.contains("{frame") }) { ask.frameCommand = command }
-        ask.name = name
-        ask.folder = folder.map { Self.whole($0, in: directory) }
-        ask.frames = try frames.map { try Self.frames($0, "--frames") }
-        ask.testFrames = try testFrames.map { try Self.frames($0, "--test-frames") }
-        ask.firstFrames = try firstFrames.map { try Self.frames($0, "--first-frames") }
-        ask.everyNth = every
-        ask.restInBackground = restInBackground ? true : nil
-        ask.expectedSeconds = try estimate.map(seconds)
-        ask.memoryBytes = try memory.map { try Self.memory($0) }
+        try typed.over(saved).apply(to: &ask, in: runsIn)
         ask.waitsFor = after.isEmpty ? nil : after.map { JobID($0) }
-        ask.placement = try priority.map(Self.placement)
-        ask.workload = cpu ? .cpu : gpu ? .gpu : nil
-        ask.allowPauses = noPauses ? false : nil
-        ask.replaces = replace ? true : nil
-        ask.note = note
         ask.why = why
         return ask
-    }
-
-    static func whole(_ path: String, in directory: String) -> String {
-        let path = (path as NSString).expandingTildeInPath
-        let whole = path.hasPrefix("/") ? path : directory + "/" + path
-        let clean = URL(filePath: whole).standardized.path(percentEncoded: false)
-        return clean.count > 1 && clean.hasSuffix("/") ? String(clean.dropLast()) : clean
-    }
-    static func frames(_ text: String, _ option: String) throws -> FrameSet {
-        guard let frames = try? FrameSet(parsing: text), !frames.isEmpty else {
-            throw ValidationError("\(option) takes frames such as 1-240, 1,60,120 or 1-100x10")
-        }
-        return frames
-    }
-    static func memory(_ text: String) throws -> Int64 {
-        guard let bytes = TypedAmount.bytes(text, step: 1024), bytes > 0 else {
-            throw ValidationError("\"\(text)\" isn't an amount of memory. Use something like 18GB")
-        }
-        return bytes
-    }
-    static func placement(_ text: String) throws -> Placement {
-        guard let placement = Placement(text) else {
-            throw ValidationError(
-                "\"\(text)\" isn't a priority. Use first, next, background, after:<job>, hold or automatic")
-        }
-        return placement
     }
 }
 
@@ -128,7 +171,7 @@ struct AddCommand: AsyncParsableCommand {
     @OptionGroup var common: Common
 
     func run() async throws {
-        let job = try await Service.ask(try new.ask())
+        let job = try await Service.ask(try await new.ask())
         if common.json { return try printJSON(job) }
         let style = Style.usual()
         Out.line("\(style.good("Added job \(job.job).")) \(style.dim(Describe.newJob(job)))")
@@ -149,7 +192,7 @@ struct RunCommand: AsyncParsableCommand {
     @OptionGroup var common: Common
 
     func run() async throws {
-        let job = try await Service.ask(try new.ask())
+        let job = try await Service.ask(try await new.ask())
         if !common.json {
             let style = Style.usual()
             Out.line("\(style.good("Added job \(job.job).")) \(style.dim(Describe.newJob(job)))")

@@ -77,6 +77,9 @@ struct ScreenshotTests {
         (queue.draft.scene, queue.draft.frames) = ("~/Movies/shot07.blend", "1-240")
         (queue.draft.testFrames, queue.draft.folder) = ("1, 120, 240", "~/Movies/shot07/frames")
         try await draw("new-\(look)", queue, isDark: isDark)
+        queue.draft.further.memory = "18GB"
+        try await draw("new-further-\(look)", queue, isDark: isDark)
+        queue.draft.further = JobOptions()
         (queue.draft.source, queue.draft.priority) = (.command, .manual)
         try await draw("new-command-\(look)", queue, isDark: isDark)
         queue.screen = .settings

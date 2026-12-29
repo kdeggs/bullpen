@@ -174,6 +174,7 @@ public actor Desk {
             }
         case LogAsk.name: return try await reply(LogAsk.self) { try log($0) }
         case AddAsk.name: return try await reply(AddAsk.self) { try await add($0) }
+        case PresetsAsk.name: return try await reply(PresetsAsk.self) { try presets($0) }
         case FindAsk.name: return try await reply(FindAsk.self) { try await find($0.text) }
         case PreviewAsk.name:
             return try await reply(PreviewAsk.self) { ask in
@@ -458,6 +459,7 @@ public actor Desk {
                 (ask.firstFrames, "first frames"),
                 (ask.everyNth.map { FrameSet([$0]) }, "an order of frames"),
                 (ask.restInBackground == true ? FrameSet() : nil, "a place for the rest"),
+                (ask.copyTo.map { _ in FrameSet() }, "a folder for copies"),
             ] where value != nil {
                 throw Problem(
                     .badRequest,
@@ -479,6 +481,15 @@ public actor Desk {
                 throw Problem(.badRequest, "Every nth frame takes a number from 2 to 10,000, such as 10")
             }
             request.everyNth = every
+        }
+        if let copies = ask.copyTo {
+            guard copies.hasPrefix("/") else {
+                throw Problem(.badRequest, "Folders have to be whole paths, starting with /")
+            }
+            guard copies != ask.folder else {
+                throw Problem(.badRequest, "Copies need another folder than the frames themselves")
+            }
+            request.copyTo = copies
         }
         if ask.restInBackground == true {
             guard ask.testFrames != nil || ask.firstFrames != nil || ask.everyNth != nil else {
@@ -631,6 +642,28 @@ public actor Desk {
             settings: keys.map {
                 .init(name: $0.name, title: $0.title, value: $0.typed(settings), text: $0.shown(settings))
             })
+    }
+
+    private func presets(_ ask: PresetsAsk) throws -> PresetsAsk.Answer {
+        if let name = ask.preset?.trimmingCharacters(in: .whitespacesAndNewlines) {
+            guard 1...100 ~= name.count, !name.contains(where: \.isNewline) else {
+                throw Problem(.badRequest, "The name of a preset has 1 to 100 characters, on one line")
+            }
+            // As people read names, and not only for plain letters.
+            let same = try store.presets().map(\.name).filter {
+                $0.localizedCaseInsensitiveCompare(name) == .orderedSame
+            }
+            if let options = ask.options {
+                try options.checkPreset()
+                try check(note: options.note)
+                for old in same { try store.deletePreset(old) }
+                try store.save(Preset(name: name, options: options))
+            } else {
+                guard !same.isEmpty else { throw Problem(.badRequest, "There is no preset \"\(name)\"") }
+                for old in same { try store.deletePreset(old) }
+            }
+        }
+        return .init(presets: try store.presets())
     }
 
     private static let mostFound = 30

@@ -14,7 +14,7 @@ public struct BullpenCommand: AsyncParsableCommand {
             AddCommand.self, RunCommand.self, TurnCommand.self, WatchCommand.self, StatusCommand.self,
             ShowCommand.self, LogCommand.self, WaitCommand.self, PriorityCommand.self, NoteCommand.self,
             PauseCommand.self, ResumeCommand.self, StopCommand.self, CancelCommand.self, ApproveCommand.self,
-            RequestsCommand.self,
+            RequestsCommand.self, PresetsCommand.self,
             CheckpointCommand.self, MacCommand.self, SettingsCommand.self, FindCommand.self,
             GuideCommand.self,
             AgentsCommand.self,
@@ -239,6 +239,11 @@ private struct Versioned<Value: Encodable>: Encodable {
 struct JobArgument: ParsableArguments {
     @Argument(help: "The number of the job.") var job: Int
     var id: JobID { JobID(job) }
+}
+
+/// Reads something that was typed. What is wrong with it is said along with the way to the help.
+func typed<Value>(_ work: () throws -> Value) throws -> Value {
+    do { return try work() } catch let problem as Problem { throw ValidationError(problem.message) }
 }
 
 func seconds(_ text: String) throws -> Double {

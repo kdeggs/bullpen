@@ -84,6 +84,17 @@ public enum CommandLineText {
         return words + (word.map { [$0] } ?? [])
     }
 
+    /// Whether these words let Blender render frames, which Bullpen can then split and count.
+    public static func isBlenderRender(_ words: [String]) -> Bool {
+        guard let name = words.first?.split(separator: "/").last?.lowercased(),
+            name == "blender" || name.hasPrefix("blender-")
+        else { return false }
+        // What comes after two dashes belongs to a script.
+        return words.prefix { $0 != "--" }.contains {
+            ["-a", "--render-anim", "-f", "--render-frame"].contains($0)
+        }
+    }
+
     /// Blender for Mac is an app and usually not in the `PATH`, so `blender` alone finds it in Applications too.
     public static func found(
         _ command: [String], path: String,

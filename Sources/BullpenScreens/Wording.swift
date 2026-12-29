@@ -118,6 +118,13 @@ enum Wording {
         }
     }
 
+    /// What the frames of a job take, and what the others should add.
+    static func size(of details: JobReport.Details?) -> String? {
+        guard let bytes = details?.bytes else { return nil }
+        guard let left = details?.bytesLeft, left > 0 else { return Words.disk(bytes) }
+        return "\(Words.disk(bytes)), about \(Words.disk(left)) to come"
+    }
+
     /// When a job ended, and how if it didn't come to its end.
     static func end(_ job: JobReport) -> String {
         let state = Reading.state(job)

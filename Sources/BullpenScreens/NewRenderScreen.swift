@@ -2,6 +2,7 @@ import AppKit
 import BullpenCore
 import BullpenProtocol
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Adds a job, and shows first where it would stand and which command does the same.
 struct NewRenderScreen: View {
@@ -17,7 +18,12 @@ struct NewRenderScreen: View {
         HStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("New render").font(.title).accessibilityAddTraits(.isHeader)
+                    HStack {
+                        Text("New render").font(.title).accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        PresetMenu(queue: queue)
+                    }
+                    if !draft.extras.isEmpty { further }
                     source
                     if draft.hasFrames { output }
                     priority
@@ -52,7 +58,20 @@ struct NewRenderScreen: View {
         switch error {
         case let error as NewRender.Incomplete: error.sentence
         case let problem as Problem: problem.message
-        default: "The Bullpen service doesn't answer"
+        case is Client.Unreachable: "The Bullpen service doesn't answer"
+        default: error.localizedDescription
+        }
+    }
+
+    /// What the form has no fields for must not work in secret.
+    private var further: some View {
+        HStack {
+            Text(
+                "Also: \(CommandLineText.quoted(draft.extras.name.map { ["--name", $0] } ?? [])) \(CommandLineText.quoted(draft.extras.typed))"
+            )
+            .foregroundStyle(palette.quiet).textSelection(.enabled)
+            Spacer()
+            Button("Leave out") { queue.draft.leaveOutExtras() }.buttonStyle(PlainButton())
         }
     }
 
@@ -117,15 +136,25 @@ struct NewRenderScreen: View {
                 title: "Output folder", text: $queue.draft.folder,
                 hint: draft.source == .blender ? "The one set in the scene" : "",
                 kind: .folder("Choose an output folder"))
-            if let free = preview?.freeDiskBytes {
-                HStack {
-                    Text("Free disk space").foregroundStyle(palette.quiet)
-                    Spacer()
-                    Text(Words.disk(free))
-                }
-                .accessibilityElement(children: .combine)
+            FileField(
+                title: "Copy finished frames to", text: $queue.draft.copyTo, hint: "Off",
+                kind: .folder("Choose a folder, for example on another drive"))
+            if let free = preview?.freeDiskBytes { fact("Free disk space", Words.disk(free)) }
+            if let size = preview?.sizeBytes, let each = preview?.bytesPerFrame {
+                fact(
+                    "Estimated size", "\(Words.disk(size)), based on \(Words.disk(each)) per frame last time",
+                    isWarning: preview?.freeDiskBytes.map { $0 < size } ?? false)
             }
         }
+    }
+
+    private func fact(_ name: String, _ value: String, isWarning: Bool = false) -> some View {
+        HStack {
+            Text(name).foregroundStyle(palette.quiet)
+            Spacer()
+            Text(value).foregroundStyle(isWarning ? palette.amber : palette.text)
+        }
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: When
@@ -327,6 +356,83 @@ struct NewRenderScreen: View {
             if let text = Wording.finish(left) { words.append("Estimated finish \(text)") }
         }
         return words.isEmpty ? "Waits for its turn" : words.joined(separator: ". ")
+    }
+}
+
+/// Presets of this Mac, and job files of a project.
+private struct PresetMenu: View {
+    let queue: Queue
+    @State private var isNaming = false
+    @State private var name = ""
+
+    var body: some View {
+        Menu {
+            ForEach(queue.presets, id: \.name) { preset in
+                Button(preset.name) { queue.draft.apply(preset.options) }
+            }
+            if !queue.presets.isEmpty { Divider() }
+            Button("Save as preset…") {
+                name = ""
+                isNaming = true
+            }
+            .disabled((try? queue.draft.preset())?.isEmpty ?? true)
+            if !queue.presets.isEmpty {
+                Menu("Delete preset") {
+                    ForEach(queue.presets, id: \.name) { preset in
+                        Button(preset.name) { Task { await queue.save(preset: preset.name, nil) } }
+                    }
+                }
+            }
+            Divider()
+            Button("Open job file…") { open() }
+            Button("Save as job file…") { save() }.disabled((try? queue.draft.typed()) == nil)
+        } label: {
+            HStack(spacing: 7) {
+                Text("Presets")
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+            }
+        }
+        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(PlainButton()).fixedSize()
+        .accessibilityLabel("Presets and job files")
+        .alert("Save as preset", isPresented: $isNaming) {
+            TextField("Name", text: $name)
+            Button("Save") {
+                guard let options = try? queue.draft.preset() else { return }
+                Task { await queue.save(preset: name, options) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(
+                "It keeps the frames, their order and the priority. The scene and the folders stay with each job."
+            )
+        }
+    }
+
+    private func open() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.message = "Choose a job file"
+        guard panel.runModal() == .OK, let file = panel.url else { return }
+        do {
+            var draft = NewRender()
+            try draft.open(
+                JobOptions(file: Data(contentsOf: file)),
+                in: file.deletingLastPathComponent().path(percentEncoded: false))
+            (queue.draft, queue.problem) = (draft, nil)
+        } catch { queue.problem = NewRenderScreen.words(error) }
+    }
+
+    private func save() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "render.json"
+        panel.message = "Keep it with the project. The command for it is: bullpen add --file render.json"
+        guard panel.runModal() == .OK, let file = panel.url else { return }
+        do {
+            let folder = NewRender.whole(file.deletingLastPathComponent().path(percentEncoded: false))
+            try queue.draft.jobFile(in: folder).file.write(to: file, options: .atomic)
+            queue.problem = nil
+        } catch { queue.problem = NewRenderScreen.words(error) }
     }
 }
 
