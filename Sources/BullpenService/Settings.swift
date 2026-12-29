@@ -44,6 +44,8 @@ public struct Settings: Hashable, Sendable {
     public var hours: Hours?
     /// Whether frames that the checks find something wrong with render again by themselves, once.
     public var rerendersFlagged = false
+    /// How long versions stay that newer frames have replaced. `nil` keeps them until somebody moves them away.
+    public var keepsReplacedDays: Int?
     /// After a GPU reset, nothing starts for this many seconds.
     public var resetWait: Double = 2 * 60
 
@@ -177,6 +179,22 @@ extension Settings {
             set: { settings, text in
                 guard ["on", "off"].contains(text) else { return false }
                 settings.rerendersFlagged = text == "on"
+                return true
+            }),
+        Key(
+            name: "keep-replaced", title: "Keep replaced versions of frames",
+            hint: "always, or up to 365d, such as 14d",
+            typed: { $0.keepsReplacedDays.map { "\($0)d" } ?? "always" },
+            shown: { $0.keepsReplacedDays.map { Words.count($0, "day") } ?? "Always" },
+            set: { settings, text in
+                if text == "always" {
+                    settings.keepsReplacedDays = nil
+                    return true
+                }
+                guard text.hasSuffix("d"), let days = Int(text.dropLast()), 1...365 ~= days else {
+                    return false
+                }
+                settings.keepsReplacedDays = days
                 return true
             }),
         Key(

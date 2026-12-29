@@ -21,11 +21,13 @@ final class PretendService: Answering {
             ("gpu-jobs", "1"), ("memory-free", "8GB"), ("disk-free", "50GB"), ("in-use", "one-job"),
             ("hours", "22:00-07:00"), ("battery", "20%"), ("retries", "3"), ("reset-wait", "2m"),
             ("order", "automatic"), ("quick-job", "5m"), ("quick-share", "10m"), ("rerender-flagged", "off"),
+            ("keep-replaced", "14d"),
         ].map { .init(name: $0, title: $0, value: $1, text: $1) }
         /// Numbers of further lines in every log.
         var frameLines: [Int] = []
         var presets: [Preset] = []
         var frames: [FramesAsk.Frame] = []
+        var space = SpaceAsk.Answer(jobs: [])
         var unreachable: Client.Unreachable?
         /// What the next change is answered with, instead of being done.
         var refusal: Problem?
@@ -83,6 +85,12 @@ final class PretendService: Answering {
                     ]
                 }
                 answer = found
+            case is SpaceAsk: answer = state.space
+            case let ask as TrashAsk:
+                if let refusal = state.refusal { throw refusal }
+                state.space.jobs.removeAll { $0.job == ask.job }
+                state.changes.append("trash \(ask.job)")
+                answer = TrashAsk.Answer(frames: 8, bytes: 1, framesKept: 0)
             case let ask as FramesAsk:
                 let version = "\(state.frames.hashValue)"
                 answer = FramesAsk.Answer(
@@ -180,6 +188,15 @@ func busyQueue(frames folder: URL? = nil, now: Date = Date()) throws -> PretendS
         return left
     }
     var state = PretendService.State()
+    state.space = .init(
+        jobs: [
+            .init(
+                job: JobID(12), name: "Opening shot", folder: "/Volumes/Renders/opening", frames: 96,
+                bytes: 3_000_000_000),
+            .init(
+                job: JobID(11), name: "Opening test", folder: "/Volumes/Renders/test", frames: 8,
+                bytes: 212_000_000, replacedBytes: 53_000_000, endedAt: now.addingTimeInterval(-9000)),
+        ], freeBytes: 1_200_000_000_000, totalBytes: 2_000_000_000_000, framesThatFit: 36_700)
     state.frames = try (1...96).map { frame in
         var one = FramesAsk.Frame(
             frame: frame,

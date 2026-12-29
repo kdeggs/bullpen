@@ -125,6 +125,13 @@ struct SettingsScreen: View {
             }
             number(
                 .init(
+                    name: "keep-replaced", step: 1, range: 0...365, unit: "days",
+                    read: { $0 == "always" ? 0 : Double($0.dropLast()) },
+                    write: { $0 == 0 ? "always" : "\(Int($0))d" }), "Keep replaced versions of frames",
+                queue.settings["keep-replaced"]?.value == "always"
+                    ? "With 0 days, they stay until you move them away" : "Then they go to the Trash")
+            number(
+                .init(
                     name: "reset-wait", step: 1, range: 0...60, unit: "min",
                     read: { $0 == "off" ? 0 : TypedAmount.seconds($0).map { $0 / 60 } },
                     write: { $0 == 0 ? "off" : "\(Int($0))m" }), "Wait after a GPU reset",

@@ -199,6 +199,9 @@ extension JobReport {
         public var current: Current?
         /// Finished frames that render again. Until then, the version before is there.
         public var framesAgain: FrameSet?
+        /// What the GPU has used for this render so far, added up from its power. An estimate, and missing if another render
+        /// used it too.
+        public var gpuWattHours: Double?
         /// What the finished frames take on the drive, as far as it is known.
         public var bytes: Int64?
         /// What the others should take. An estimate.

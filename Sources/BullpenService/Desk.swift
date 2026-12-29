@@ -8,6 +8,7 @@ import Foundation
 public actor Desk {
     private let engine: Engine
     private let store: Store
+    private var space: Space { Space(store: store) }
     private let requests: Requests
     private let workshop: Workshop
     private let station: MacStation
@@ -175,6 +176,29 @@ public actor Desk {
         case LogAsk.name: return try await reply(LogAsk.self) { try log($0) }
         case AddAsk.name: return try await reply(AddAsk.self) { try await add($0) }
         case PresetsAsk.name: return try await reply(PresetsAsk.self) { try presets($0) }
+        case SpaceAsk.name:
+            return try await reply(SpaceAsk.self) { _ in
+                try await space.list(keep: await engine.spaceToKeep)
+            }
+        case TrashAsk.name:
+            return try await reply(TrashAsk.self) { ask in
+                let job = try find(ask.job)
+                guard ask.sender.owns(job.request.sender) else {
+                    throw Problem(
+                        .needsApproval,
+                        "Job \(job.id) belongs to \(job.request.sender.name). Only they or the owner of this Mac can move its frames to the Trash"
+                    )
+                }
+                try await engine.beginTrash(job.id)
+                do {
+                    let answer = try await space.trash(job, onlyReplaced: ask.onlyReplaced == true)
+                    await engine.endTrash(job.id)
+                    return answer
+                } catch {
+                    await engine.endTrash(job.id)
+                    throw error
+                }
+            }
         case RerenderAsk.name: return try await reply(RerenderAsk.self) { try await rerender($0) }
         case MarkAsk.name: return try await reply(MarkAsk.self) { try mark($0) }
         case FramesAsk.name:

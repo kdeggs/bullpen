@@ -344,6 +344,9 @@ The `bullpen` command is an equal way in, for people, scripts and AI agents. It 
 | `bullpen approve <job>` | Accept the test frames and render the rest |
 | `bullpen check <folder>` | Check rendered frames for problems |
 | `bullpen rerender <folder> <frames>` | Render chosen frames again |
+| `bullpen mark <job> <frames>` | Mark frames to render again later |
+| `bullpen space` | How much room the frames of each job take |
+| `bullpen trash <job>` | Move the frames of a job that has ended to the Trash |
 | `bullpen export <folder>` | Encode frames and audio to video |
 | `bullpen mac` | Live readings for this Mac |
 | `bullpen settings` | See or change limits |

@@ -682,8 +682,8 @@ public actor JobRun {
         // The program is done with it. If the drive doesn't answer from here on, it is still known to be rendered.
         try store.record(record)
         do {
-            (record.files, record.digest) = try await onDrive(placer.output) {
-                (try placer.staged(name), try placer.digest(name))
+            (record.files, record.digest, record.stamp) = try await onDrive(placer.output) {
+                (try placer.staged(name), try placer.digest(name), try placer.stamp(name))
             }
         } catch let stop as Stop {
             try stayAsBefore(frame.frame)
@@ -707,11 +707,27 @@ public actor JobRun {
         do {
             let (expected, now) = (size, clock())
             // Only its own version makes room. After a failed frame, a file of that name is from somebody else.
-            let isAgain = try store.job(id)?.findings.again?.earlier?[record.frame] != nil
-            let replaces = job.request.replaces || isAgain
-            record.isAgain = isAgain
-            let checks = try await onDrive(placer.output) {
-                try placer.place(name, replacing: replaces, size: expected, now: now).checks
+            let earlier = try store.job(id)?.findings.again?.earlier?[record.frame]
+            record.isAgain = earlier != nil
+            let replaces = job.request.replaces || record.isAgain
+            // What this one replaces, so that somebody can let go of it later.
+            // Another job may have rendered it since this one did.
+            let candidates = [earlier, replaces ? try store.owner(of: record.files, beside: id) : nil]
+            let (checks, before) = try await onDrive(placer.output) {
+                // Somebody may have painted over it, and then it isn't a version of this frame any more.
+                let before = candidates.compactMap(\.self).first {
+                    $0.stamp != nil && FrameStamp.of($0.files, in: placer.output) == $0.stamp
+                }
+                return (
+                    try placer.place(name, replacing: replaces, size: expected, now: now).checks, before
+                )
+            }
+            if let before, let digest = before.digest {
+                try store.record(
+                    .init(
+                        job: before.job, frame: before.frame, at: now, digest: digest,
+                        bytes: before.bytes ?? 0,
+                        name: name))
             }
             let bytes = checks.values.reduce(0) { $0 + $1.byteCount }
             let time = record.seconds.map { " in \(Words.clock($0))" } ?? ""

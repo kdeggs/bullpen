@@ -78,6 +78,11 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         var sendsBack: Bool?
         /// Frames that the checks have sent back once already.
         public var sentBack: FrameSet?
+        /// What the GPU used while this was the only render, and for how long that was measured.
+        public var energyJoules: Double?
+        public var energySeconds: Double?
+        /// How long it rendered without a reading, or beside something else that uses the GPU.
+        var unmeasuredSeconds: Double?
         /// What the owner should know about the output folder.
         public var warnings: [String]?
         /// The drive the frames go to. Another one with the same name isn't used.
@@ -212,6 +217,8 @@ public struct FrameRecord: Hashable, Sendable, Codable {
     public var scene: String?
     /// Identifies the files by their contents.
     public var digest: String?
+    /// Tells its files from others with the same contents, by when they were saved.
+    public var stamp: String?
     /// False when Bullpen can't check files of this format, so only the render program says that they are whole.
     public var isChecked = true
     /// Whether it replaced a version that was finished.

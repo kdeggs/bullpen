@@ -16,7 +16,7 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 - Settings: GPU jobs at once, memory and disk space to keep free, what happens while somebody uses the Mac, hours for long renders, battery, retries, queue order and quick jobs.
 - Storage: replaces existing frames only when asked and keeps the old ones, notices another drive with the same name, warns about temporary and synced folders, and lists frames from an older version of the scene.
 - Live readings of this Mac, with temperatures, fans and power from macmon.
-- The `bullpen` command: `add`, `run`, `turn`, `checkpoint`, `watch`, `status`, `show`, `log`, `wait`, `priority`, `note`, `pause`, `resume`, `stop`, `cancel`, `approve`, `requests`, `presets`, `find`, `check`, `rerender`, `mark`, `mac`, `settings`, `guide`, `agents`, `feedback`, `service` and `uninstall`.
+- The `bullpen` command: `add`, `run`, `turn`, `checkpoint`, `watch`, `status`, `show`, `log`, `wait`, `priority`, `note`, `pause`, `resume`, `stop`, `cancel`, `approve`, `requests`, `presets`, `find`, `check`, `rerender`, `mark`, `space`, `trash`, `mac`, `settings`, `guide`, `agents`, `feedback`, `service` and `uninstall`.
 - Order of frames: every nth frame first for an early look at the whole shot, and the rest in the background if you like.
 - Presets and job files: options for jobs under a name, or in a small JSON file that stays with the project. `bullpen add --preset` and `--file` use them, and so does New render.
 - Copies: every finished frame goes to a second folder or drive too, if you like, and each copy is read back. A size forecast from finished frames or a past render, and a warning if the rest won't fit.
@@ -27,6 +27,8 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 - Automatic checks of finished frames: damaged files, wrong sizes, empty or solid pictures, sudden jumps, slow frames, GPU resets and older scenes. `bullpen check` does the same for any folder, without the service.
 - Frames screen: every finished frame with its render time and checks, filters for marked, flagged, slow and re-rendered ones, and a view at 100%, pixel for pixel.
 - Re-rendering of chosen or marked frames. No other frame changes, and each stays until its new version is whole. A setting sends flagged frames back once.
+- Disk space by job, room for how many more frames, and a review of old ones, which go to the Trash and never disappear at once.
+- The energy that the GPU used for a render, as an estimate, if the render had it for itself.
 - Recent issues: crashes, failed frames, GPU resets, drives that are full or missing, a hot Mac and low memory, each with the job it hit and its log.
 - Requests: changing somebody else's job, or going ahead of it, waits for the owner. `bullpen requests` lists them, with what each one would change.
 - One guide for AI agents, as a skill for Claude Code and Codex and from `bullpen guide`. A switch in the app, or `bullpen agents`, adds it and removes it without a trace.

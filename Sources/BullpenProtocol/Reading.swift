@@ -57,6 +57,19 @@ public enum Reading {
 
     public static func time(_ date: Date) -> String { date.formatted(date: .omitted, time: .shortened) }
 
+    /// A large estimate with two digits that mean something, such as "about 6,900".
+    public static func about(_ number: Int) -> String {
+        guard number >= 100 else { return "about \(number)" }
+        let step = pow(10.0, (log10(Double(number))).rounded(.down) - 1)
+        return "about \(Int((Double(number) / step).rounded(.down) * step).formatted())"
+    }
+
+    public static func energy(_ wattHours: Double) -> String {
+        wattHours < 1000
+            ? "\(max(1, Int(wattHours.rounded()))) Wh"
+            : "\((wattHours / 1000).formatted(.number.precision(.fractionLength(1)))) kWh"
+    }
+
     /// Such as "today at 2:05 PM".
     public static func day(_ date: Date, now: Date = Date()) -> String {
         let calendar = Calendar.current

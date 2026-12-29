@@ -26,7 +26,7 @@ public final class Store: @unchecked Sendable {
     }
 
     /// The version of the tables. A newer Bullpen adds steps to `prepare`, and never changes an old one.
-    private static let version = 7
+    private static let version = 8
 
     /// - Parameter patience: How long an earlier service may take to let go of the queue.
     public init(folder: URL, patience: Duration = .seconds(5)) throws {
@@ -136,6 +136,16 @@ public final class Store: @unchecked Sendable {
                     """)
                 try database.run("ALTER TABLE request ADD COLUMN frames TEXT")
                 try database.run("ALTER TABLE frame ADD COLUMN isAgain INTEGER NOT NULL DEFAULT 0")
+            }
+            if current < 8 {
+                try database.run(
+                    """
+                    CREATE TABLE replaced (
+                        job INTEGER NOT NULL REFERENCES job (id) ON DELETE CASCADE, frame INTEGER NOT NULL,
+                        at REAL NOT NULL, digest TEXT NOT NULL, bytes INTEGER NOT NULL, name TEXT NOT NULL,
+                        PRIMARY KEY (job, frame, at)) WITHOUT ROWID
+                    """)
+                try database.run("ALTER TABLE frame ADD COLUMN stamp TEXT")
             }
             // Only makes a question faster, so older versions don't have to know.
             try database.run("CREATE INDEX IF NOT EXISTS eventKind ON event (kind, number)")
@@ -285,8 +295,8 @@ public final class Store: @unchecked Sendable {
             """
             INSERT OR REPLACE INTO frame
                 (job, frame, state, files, seconds, attempts, scene, digest, isChecked, isAgain, bytes, reason,
-                at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                at, stamp)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             [
                 Self.value(frame.job), .integer(Int64(frame.frame)), .text(frame.state.rawValue),
@@ -295,7 +305,7 @@ public final class Store: @unchecked Sendable {
                 frame.digest.map { .text($0) } ?? .null, .integer(frame.isChecked ? 1 : 0),
                 .integer(frame.isAgain ? 1 : 0),
                 frame.bytes.map { .integer($0) } ?? .null, frame.reason.map { .text($0) } ?? .null,
-                Self.value(frame.at),
+                Self.value(frame.at), frame.stamp.map { .text($0) } ?? .null,
             ])
     }
 
@@ -324,7 +334,7 @@ public final class Store: @unchecked Sendable {
     struct FrameSummary {
         var done: Int
         var averageSeconds: Double?
-        /// All of its files together, and each frame, as far as sizes are known.
+        /// All of its files that are still there together, and each frame, as far as sizes are known.
         var bytes: Int64?
         var averageBytes: Double?
         /// The one that finished last.
@@ -337,7 +347,7 @@ public final class Store: @unchecked Sendable {
             let numbers = try database.run(
                 """
                 SELECT count(*) AS done, avg(seconds) AS average, avg(bytes) AS each,
-                CASE WHEN count(bytes) = count(*) THEN sum(bytes) END AS bytes
+                CASE WHEN count(bytes) = count(*) THEN sum(CASE WHEN files != '[]' THEN bytes ELSE 0 END) END AS bytes
                 FROM frame WHERE job = ? AND state = 'done'
                 """, [Self.value(job)])[0]
             let latest = try database.run(
@@ -396,6 +406,121 @@ public final class Store: @unchecked Sendable {
                 "SELECT * FROM frame WHERE job = ? AND state = 'done' AND frame IN (\(numbers)) ORDER BY frame",
                 [Self.value(job)]
             ).map(Self.frame)
+        }
+    }
+
+    // MARK: Space
+
+    /// Finished frames and their sizes, by job. A file that several jobs rendered counts for the last one.
+    func space() throws -> [(job: JobID, frames: Int, framesWithSize: Int, bytes: Int64)] {
+        let home = """
+            WITH home AS MATERIALIZED (SELECT id, \(Self.place) AS place FROM job),
+            shared AS MATERIALIZED (SELECT place FROM home GROUP BY place HAVING count(*) > 1)
+            """
+        let sums =
+            "SELECT job, count(*) AS frames, count(bytes) AS known, sum(ifnull(bytes, 0)) AS bytes FROM"
+        let isThere = "state = 'done' AND files != '[]'"
+        return try locked { database in
+            let alone = try database.run(
+                """
+                \(home) \(sums) frame WHERE \(isThere)
+                AND job IN (SELECT id FROM home WHERE place NOT IN shared) GROUP BY job
+                """)
+            let beside = try database.run(
+                """
+                \(home) \(sums) (
+                    SELECT job, bytes, max(at) FROM frame JOIN home ON home.id = frame.job
+                    WHERE \(isThere) AND place IN shared GROUP BY place, files) GROUP BY job
+                """)
+            return try (alone + beside).map {
+                (
+                    JobID(try $0.integer("job")), try $0.integer("frames"), try $0.integer("known"),
+                    Int64(try $0.integer("bytes"))
+                )
+            }
+        }
+    }
+    private static let place = """
+        rtrim(ifnull(json_extract(findings, '$.folder'), json_extract(request, '$.folder')), '/')
+        """
+
+    /// The finished frame of another job whose files a job is about to replace, the last one if there were several.
+    func owner(of files: [String], beside job: JobID) throws -> FrameRecord? {
+        try locked { database in
+            try database.run(
+                """
+                SELECT * FROM frame WHERE state = 'done' AND files = ? AND job IN (
+                    SELECT id FROM job WHERE id != ? AND \(Self.place) = (SELECT \(Self.place) FROM job WHERE id = ?))
+                ORDER BY at DESC LIMIT 1
+                """, [.text(try Self.json(files)), Self.value(job), Self.value(job)]
+            ).first.map(Self.frame)
+        }
+    }
+
+    /// The files are gone, and what is known about the frame stays for the history. An earlier job that rendered the same
+    /// files doesn't have them any more either.
+    func forgetFiles(of frame: FrameRecord) throws {
+        try locked { database in
+            let rows = try database.run(
+                """
+                SELECT job, frame FROM frame WHERE state = 'done' AND files = ? AND job IN (
+                    SELECT id FROM job, (
+                        SELECT \(Self.place) AS its, json_extract(findings, '$.volume.id') AS drive FROM job WHERE id = ?)
+                    WHERE \(Self.place) = its AND json_extract(findings, '$.volume.id') IS drive)
+                """, [.text(try Self.json(frame.files)), Self.value(frame.job)])
+            try database.together {
+                for row in rows {
+                    let job = JobID(try row.integer("job"))
+                    frameChanges[job, default: 0] += 1
+                    try database.run(
+                        "UPDATE frame SET files = '[]' WHERE job = ? AND frame = ?",
+                        [Self.value(job), .integer(Int64(try row.integer("frame")))])
+                }
+            }
+        }
+    }
+
+    /// A finished frame of a job whose place a newer version has taken. Its files are kept apart.
+    struct Replaced: Hashable, Sendable {
+        var job: JobID
+        var frame: Int
+        /// When that was, which also names it among the kept ones.
+        var at: Date
+        var digest: String
+        var bytes: Int64
+
+        /// What the frame that replaced it was called. Another job may have done that.
+        var name: String
+
+        func isAbout(_ kept: ReplacedFrames) -> Bool {
+            kept.id == name && abs(kept.date.timeIntervalSince(at)) < 0.001
+        }
+    }
+    func record(_ version: Replaced) throws {
+        _ = try locked {
+            try $0.run(
+                "INSERT OR REPLACE INTO replaced (job, frame, at, digest, bytes, name) VALUES (?, ?, ?, ?, ?, ?)",
+                [
+                    Self.value(version.job), .integer(Int64(version.frame)), Self.value(version.at),
+                    .text(version.digest), .integer(version.bytes), .text(version.name),
+                ])
+        }
+    }
+    func forget(_ version: Replaced) throws {
+        _ = try locked {
+            try $0.run(
+                "DELETE FROM replaced WHERE job = ? AND frame = ? AND at = ?",
+                [Self.value(version.job), .integer(Int64(version.frame)), Self.value(version.at)])
+        }
+    }
+    func replaced() throws -> [Replaced] {
+        try locked {
+            try $0.run("SELECT * FROM replaced ORDER BY job, frame, at").map {
+                Replaced(
+                    job: JobID(try $0.integer("job")), frame: try $0.integer("frame"),
+                    at: Self.date(try $0.real("at")), digest: try $0.text("digest"),
+                    bytes: Int64(try $0.integer("bytes")), name: try $0.text("name"))
+            }
         }
     }
 
@@ -838,6 +963,7 @@ public final class Store: @unchecked Sendable {
             attempts: try row.integer("attempts"),
             scene: row.isNull("scene") ? nil : try row.text("scene"),
             digest: row.isNull("digest") ? nil : try row.text("digest"),
+            stamp: row.isNull("stamp") ? nil : try row.text("stamp"),
             isChecked: try row.integer("isChecked") != 0, isAgain: try row.integer("isAgain") != 0,
             bytes: row.isNull("bytes") ? nil : Int64(try row.integer("bytes")),
             reason: row.isNull("reason") ? nil : try row.text("reason"), at: date(try row.real("at")))

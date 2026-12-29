@@ -30,6 +30,12 @@ public struct ReplacedFrames: Hashable, Sendable {
         byteCount = try files.reduce(0) { $0 + (try moves.look(folder.appending(path: $1))?.size ?? 0) }
     }
 
+    /// One of them. `nil` if somebody has taken it away.
+    public static func read(_ name: String, in output: URL) throws -> ReplacedFrames? {
+        guard HiddenFolder.isUsable(id: name) else { return nil }
+        return try ReplacedFrames(named: name, in: HiddenFolder(output: output), with: FileMoves())
+    }
+
     /// All replaced frames of an output folder, oldest first.
     public static func all(in output: URL) throws -> [ReplacedFrames] {
         let hidden = HiddenFolder(output: output)
@@ -57,19 +63,36 @@ public struct ReplacedFrames: Hashable, Sendable {
         _ = try folder(name, in: hidden, with: moves)
         try hidden.withLock {
             let folder = try folder(name, in: hidden, with: moves)
-            for record in try moves.names(in: hidden.moving) where record.hasSuffix(".json") {
-                guard let record = MoveRecord.read(hidden.moving.appending(path: record)) else {
-                    throw PlacementProblem.unknownRecord(record)
-                }
-                guard record.keep != name, record.source != "replaced/\(name)" else {
-                    throw PlacementProblem.interrupted(record.id)
-                }
-            }
+            try checkMoves(need: name, in: hidden, with: moves)
             // The record goes last, so that a deletion that was cut off is still listed and can be repeated.
             for name in try moves.names(in: folder) where name != recordName {
                 try moves.delete(folder.appending(path: name))
             }
             try moves.delete(folder)
+        }
+    }
+
+    /// Whether an unfinished move may still need these files. Then they have to stay where they are.
+    public static func isNeeded(_ frames: ReplacedFrames, in output: URL) throws -> Bool {
+        do {
+            try checkMoves(need: frames.name, in: HiddenFolder(output: output), with: FileMoves())
+            return false
+        } catch is PlacementProblem { return true }
+    }
+
+    /// Where the files of a replaced frame are.
+    public static func folder(of frames: ReplacedFrames, in output: URL) -> URL {
+        HiddenFolder(output: output).replaced.appending(path: frames.name, directoryHint: .isDirectory)
+    }
+
+    private static func checkMoves(need name: String, in hidden: HiddenFolder, with moves: FileMoves) throws {
+        for record in try moves.names(in: hidden.moving) where record.hasSuffix(".json") {
+            guard let record = MoveRecord.read(hidden.moving.appending(path: record)) else {
+                throw PlacementProblem.unknownRecord(record)
+            }
+            guard record.keep != name, record.source != "replaced/\(name)" else {
+                throw PlacementProblem.interrupted(record.id)
+            }
         }
     }
 
