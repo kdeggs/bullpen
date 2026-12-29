@@ -14,11 +14,16 @@ def pretend_blender(render, movie=False, engine="CYCLES", nodes=(), more=()):
     settings = types.SimpleNamespace(
         filepath="//frames/shot_", use_overwrite=False, use_placeholder=True, is_movie_format=movie,
         resolution_x=3840, resolution_y=2160, resolution_percentage=50, engine=engine, fps=24, fps_base=1.0,
-        image_settings=types.SimpleNamespace(file_format="PNG"),
+        image_settings=types.SimpleNamespace(file_format="PNG", color_depth="16"),
+        use_motion_blur=True, motion_blur_shutter=0.5,
         use_border=False, use_crop_to_border=False, use_multiview=False,
     )
     scene = types.SimpleNamespace(
-        render=settings, frame_start=1, frame_end=240, frame_step=1, cycles=types.SimpleNamespace(samples=128),
+        render=settings, frame_start=1, frame_end=240, frame_step=1,
+        view_settings=types.SimpleNamespace(view_transform="AgX", look="AgX - High Contrast"),
+        cycles=types.SimpleNamespace(
+            samples=128, device="GPU", use_adaptive_sampling=True, adaptive_threshold=0.0199999,
+            use_denoising=True, denoiser="OPENIMAGEDENOISE"),
         compositing_node_group=types.SimpleNamespace(name="Compositing", nodes=list(nodes)),
     )
     linked = [
@@ -30,7 +35,8 @@ def pretend_blender(render, movie=False, engine="CYCLES", nodes=(), more=()):
         path=types.SimpleNamespace(abspath=lambda path: path.replace("//", "/projects/one/")),
         utils=types.SimpleNamespace(
             blend_paths=lambda **options: linked, resource_path=lambda kind: "/blender/5.2"),
-        context=types.SimpleNamespace(scene=scene),
+        context=types.SimpleNamespace(scene=scene, preferences=types.SimpleNamespace(addons={
+            "cycles": types.SimpleNamespace(preferences=types.SimpleNamespace(compute_device_type="METAL"))})),
         app=types.SimpleNamespace(version_string="5.2.3", handlers=types.SimpleNamespace(render_stats=[])),
     )
     bpy.ops = types.SimpleNamespace(render=types.SimpleNamespace(render=lambda **frames: render(bpy, **frames)))
@@ -63,8 +69,40 @@ class DriverTests(unittest.TestCase):
             "event": "ready", "blender": "5.2.3", "engine": "CYCLES", "first": 1, "last": 240, "step": 1,
             "width": 1920, "height": 1080, "format": "PNG", "fps": 24.0, "folder": "/projects/one/frames",
             "files": ["/projects/one/shot.blend", "/projects/one/wood.png"], "samples": 128,
-            "sizeOfEveryFile": True,
+            "sizeOfEveryFile": True, "bitDepth": 16, "shutter": 0.5, "color": "AgX, High Contrast", "device": "GPU",
+            "noiseThreshold": 0.02, "denoiser": "OpenImageDenoise",
         }])
+
+    def test_leaves_out_what_is_switched_off(self):
+        bpy = pretend_blender(save_a_frame)
+        scene = bpy.context.scene
+        scene.render.use_motion_blur = scene.cycles.use_adaptive_sampling = scene.cycles.use_denoising = False
+        scene.view_settings.look = "None"
+        _, told = self.run_driver(bpy)
+        self.assertEqual(told[0]["color"], "AgX")
+        for name in ("shutter", "noiseThreshold", "denoiser"):
+            self.assertNotIn(name, told[0])
+
+    def test_names_the_view_of_the_files_and_not_of_the_screen(self):
+        bpy = pretend_blender(save_a_frame)
+        image = bpy.context.scene.render.image_settings
+        image.color_management = "OVERRIDE"
+        image.view_settings = types.SimpleNamespace(view_transform="Standard", look="None")
+        self.assertEqual(self.run_driver(bpy)[1][0]["color"], "Standard")
+        image.file_format = "OPEN_EXR"
+        self.assertNotIn("color", self.run_driver(bpy)[1][0])
+
+    def test_names_the_device_that_renders(self):
+        def device(scene, setup, *arguments):
+            bpy = pretend_blender(save_a_frame)
+            bpy.context.scene.cycles.device = scene
+            bpy.context.preferences.addons["cycles"].preferences.compute_device_type = setup
+            return Driver(bpy, None, arguments=arguments).device(bpy.context.scene.cycles)
+        self.assertEqual(device("CPU", "METAL"), "CPU")
+        self.assertIsNone(device("GPU", "NONE"))
+        self.assertEqual(device("CPU", "NONE", "--", "--cycles-device", "METAL"), "GPU")
+        self.assertEqual(device("GPU", "METAL", "--", "--cycles-device", "cpu"), "CPU")
+        self.assertEqual(device("GPU", "METAL", "--", "--cycles-device", "METAL+CPU"), "GPU and CPU")
 
     def test_a_cache_folder_counts_unless_blender_only_made_up_its_name(self):
         used = os.path.join(self.folder.name, "blendcache_smoke")

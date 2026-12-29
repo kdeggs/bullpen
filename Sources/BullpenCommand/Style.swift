@@ -48,22 +48,6 @@ extension String {
     }
 }
 
-enum Clock {
-    static func time(_ date: Date) -> String { date.formatted(date: .omitted, time: .shortened) }
-
-    static func day(_ date: Date, now: Date = Date()) -> String {
-        let calendar = Calendar.current
-        let time = time(date)
-        if calendar.isDate(date, inSameDayAs: now) { return "today at \(time)" }
-        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
-            calendar.isDate(date, inSameDayAs: yesterday)
-        {
-            return "yesterday at \(time)"
-        }
-        return "\(date.formatted(.dateTime.month(.abbreviated).day())) at \(time)"
-    }
-}
-
 /// Writes to the terminal. Results go to standard output, and everything about them to standard error.
 enum Out {
     static func line(_ text: String = "") { write(text + "\n", to: STDOUT_FILENO) }

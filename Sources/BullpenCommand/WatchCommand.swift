@@ -51,7 +51,7 @@ struct WatchCommand: AsyncParsableCommand {
                 let time = frame.seconds.map { "  \(Words.clock($0))" } ?? ""
                 let left =
                     report.timeLeft.map {
-                        style.dim("   \(Describe.timeLeft($0)) left, \(Describe.basis($0.basedOn))")
+                        style.dim("   \(Reading.timeLeft($0)) left, \(Reading.basis($0.basedOn))")
                     } ?? ""
                 Out.line("Frame \(frame.frame)\(time)\(left)")
             }
@@ -60,7 +60,7 @@ struct WatchCommand: AsyncParsableCommand {
                 if start == nil, isFirstLook {
                     // They can be from yesterday, so neither a person nor a script should take them for the render that
                     // runs now.
-                    let newest = report.newest.map { " The newest is from \(Clock.day($0.saved))." } ?? ""
+                    let newest = report.newest.map { " The newest is from \(Reading.day($0.saved))." } ?? ""
                     Out.line(
                         "All \(report.framesDone) frames were there before this started watching.\(newest)")
                     Out.line(
@@ -76,7 +76,7 @@ struct WatchCommand: AsyncParsableCommand {
                     oldest.saved < began - 12 * 3600
                 {
                     Out.line(
-                        style.warn("Frame \(oldest.frame) is from \(Clock.day(oldest.saved)).")
+                        style.warn("Frame \(oldest.frame) is from \(Reading.day(oldest.saved)).")
                             + " If that was an earlier render, say how long ago this one started, such as --since 2h."
                     )
                 }
@@ -129,7 +129,7 @@ struct WatchCommand: AsyncParsableCommand {
             if let text { lines.append("  \(style.dim(name.padded(14)))\(text)") }
         }
         field("Frames", report.framesTotal.map { "\(report.framesDone) of \($0)" } ?? "\(report.framesDone)")
-        field("Newest", report.newest.map { "frame \($0.frame), \(Clock.day($0.saved))" })
+        field("Newest", report.newest.map { "frame \($0.frame), \(Reading.day($0.saved))" })
         field(
             "Time",
             report.secondsPerFrame.map {
@@ -137,7 +137,7 @@ struct WatchCommand: AsyncParsableCommand {
             })
         field(
             "Time left",
-            report.timeLeft.map { "Estimated \(Describe.timeLeft($0)), \(Describe.basis($0.basedOn))" })
+            report.timeLeft.map { "Estimated \(Reading.timeLeft($0)), \(Reading.basis($0.basedOn))" })
         field("Not whole", report.damaged.map { "\($0), still being saved or cut short" })
         if report.framesDone > 0 { field("Missing", report.missing.map { "\($0)" }) }
         return lines.joined(separator: "\n")

@@ -266,6 +266,10 @@ struct DeskTests {
     @Test("Settings change the queue at once, and are kept")
     func settings() async throws {
         let client = try client()
+        let names = try await client.ask(SettingsAsk()).settings.map(\.name)
+        #expect(names == Settings.keys.map(\.name).filter { $0 != "battery" }, "this Mac has no battery")
+        mac.state.withLock { $0.power = .init(isOnBattery: false, percent: 90) }
+        await engine.decide()
         #expect(try await client.ask(SettingsAsk()).settings.count == Settings.keys.count)
         _ = try await client.ask(add("opening"))
         _ = try await client.ask(add("closing"))
@@ -383,6 +387,79 @@ struct DeskTests {
         #expect(report.system.hasPrefix("macOS "))
         #expect(report.rendering == [.init(name: "Blender")])
         #expect(report.gpuTemperature == nil && report.fans == nil, "nothing can read them here")
+        #expect(report.programs == nil && report.history == nil, "nobody asked for them")
+        let more = try await client.ask(MacAsk(programs: true, history: true))
+        #expect(more.programs?.isEmpty == false && more.history == [])
+        try await close()
+    }
+
+    @Test("A job says how long its frames took, and where the newest one is")
+    func frameNumbers() async throws {
+        let client = try client()
+        let ask = add("opening") {
+            ($0.folder, $0.frames, $0.placement) = ("/out/opening", FrameSet(1...300), .byHand(.hold))
+        }
+        let job = try await client.ask(ask).job
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        // The last frame of the job isn't the one that finished last.
+        for (place, frame) in (Array(2...250) + [1]).enumerated() {
+            var record = FrameRecord(
+                job: job, frame: frame, state: .done, files: ["depth/0\(frame).exr", "z\(frame).png"],
+                seconds: frame == 7 ? 100 : 10, attempts: frame == 7 ? 2 : 1,
+                at: start.addingTimeInterval(Double(place)))
+            if frame == 9 { (record.state, record.files) = (.failed, []) }
+            try store.record(record)
+        }
+        let report = try await client.ask(ShowAsk(job: job))
+        #expect(report.latestFrame?.frame == 1 && report.latestFrame?.file == "/out/opening/z1.png")
+        #expect(report.details?.frameTimes?.count == 200)
+        let timing = try #require(report.details?.timing)
+        #expect(timing.slowest == .init(frame: 7, seconds: 100) && timing.fastest.seconds == 10)
+        #expect(timing.recentSeconds == 10 && abs(timing.averageSeconds - (2480 + 100) / 249) < 1e-9)
+        #expect(report.secondsPerFrame == timing.averageSeconds)
+        #expect(
+            report.details?.framesRerendered == FrameSet([7]) && report.details?.framesFailed == FrameSet([9])
+        )
+        // Frame 100 finished at the 98th second, 10 seconds after it began.
+        try store.record(gpuReset: start.addingTimeInterval(97.5))
+        try store.change(job) {
+            $0.findings.scene = SceneFacts()
+            $0.findings.version = "new"
+        }
+        var late = FrameRecord(
+            job: job, frame: 260, state: .done, files: ["z260.xyz"], seconds: 10, attempts: 1, scene: "old",
+            isChecked: false, at: start.addingTimeInterval(1000))
+        try store.record(late)
+        late.frame = 261
+        late.scene = "new"
+        try store.record(late)
+        let more = try #require(try await client.ask(ShowAsk(job: job)).details)
+        #expect(more.framesDuringReset == FrameSet(100...109))
+        #expect(more.framesUnchecked == FrameSet([260, 261]) && more.scene?.olderFrames == FrameSet([260]))
+        try store.forget([260, 261], of: job)
+        #expect(try await client.ask(ShowAsk(job: job)).latestFrame?.frame == 1)
+        #expect(try await client.ask(ShowAsk(job: job, everyFrame: true)).details?.frameTimes?.count == 249)
+        #expect(try await client.ask(StatusAsk()).line.first?.workload == .gpu)
+        try await close()
+    }
+
+    @Test("Issues of the last week are listed once, newest first, with the job they hit")
+    func issues() async throws {
+        let client = try client()
+        #expect(try await client.ask(IssuesAsk()).issues.isEmpty)
+        let job = try await client.ask(add("opening") { $0.placement = .byHand(.hold) }).job
+        let now = Date()
+        func ago(_ hours: Double) -> Date { now.addingTimeInterval(-hours * 3600) }
+        store.note(.failed, "Too long ago", for: job, at: ago(200))
+        store.note(.retry, "Blender crashed. Retry 1 of 3", for: job, at: ago(5))
+        store.note(.frame, "Frame 4 finished", for: job, at: ago(4))
+        store.note(.gpuReset, "The GPU was reset", for: job, at: ago(2))
+        try store.record(gpuReset: ago(2).addingTimeInterval(-3))
+        try store.record(gpuReset: ago(1))
+        let found = try await client.ask(IssuesAsk())
+        #expect(found.days == 7)
+        #expect(found.issues.map(\.kind) == ["gpu_reset", "gpu_reset", "retry"])
+        #expect(found.issues.map(\.name) == [nil, "opening", "opening"])
         try await close()
     }
 

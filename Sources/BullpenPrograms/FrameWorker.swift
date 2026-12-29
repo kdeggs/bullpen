@@ -13,6 +13,14 @@ public struct SceneFacts: Hashable, Sendable, Codable {
     public var format: String?
     public var fps: Double?
     public var samples: Int?
+    public var bitDepth: Int?
+    /// Such as "GPU".
+    public var device: String?
+    public var noiseThreshold: Double?
+    public var denoiser: String?
+    /// How long the shutter is open, as a part of a frame. Missing without motion blur.
+    public var shutter: Double?
+    public var color: String?
     /// Where the scene would save its frames.
     public var folder: String?
     /// The scene and the files it links to.

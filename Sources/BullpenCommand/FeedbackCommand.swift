@@ -89,7 +89,7 @@ struct FeedbackCommand: AsyncParsableCommand {
             )
             for draft in drafts {
                 Out.line(
-                    "  \(style.dim("\(draft.number)".padded(4)))\(draft.title.padded(40))\(style.dim("\(draft.sender), \(Clock.day(draft.at))"))"
+                    "  \(style.dim("\(draft.number)".padded(4)))\(draft.title.padded(40))\(style.dim("\(draft.sender), \(Reading.day(draft.at))"))"
                 )
             }
         }

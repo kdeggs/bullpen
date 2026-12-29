@@ -21,6 +21,12 @@ public actor BlenderWorker: FrameWorker {
         var fps: Double?
         var folder: String?
         var sizeOfEveryFile: Bool?
+        var bitDepth: Int?
+        var device: String?
+        var noiseThreshold: Double?
+        var denoiser: String?
+        var shutter: Double?
+        var color: String?
     }
     private struct Request: Encodable {
         var `do`: String
@@ -150,6 +156,12 @@ public actor BlenderWorker: FrameWorker {
         facts.format = event.format
         facts.fps = event.fps
         facts.samples = event.samples
+        facts.bitDepth = event.bitDepth
+        facts.device = event.device
+        facts.noiseThreshold = event.noiseThreshold
+        facts.denoiser = event.denoiser
+        facts.shutter = event.shutter
+        facts.color = event.color
         facts.folder = event.folder
         facts.files = event.files ?? []
         facts.frames = asked

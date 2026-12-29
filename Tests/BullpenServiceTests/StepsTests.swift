@@ -249,6 +249,35 @@ struct StepsTests {
     }
 
     @Test(
+        "A job waits for the one that runs only if that one has the memory, and not because somebody is there"
+    )
+    func aheadByMemory() async throws {
+        defer { try? FileManager.default.removeItem(at: home) }
+        mac.state.withLock { ($0.free, $0.idle, $0.memory) = (20 << 30, 1000, 4 << 30) }
+        let engine = try engine()
+        let (id, outer) = try await turn(engine, 1, .cpu, memory: 4)
+        #expect(await outer.itsTurn())
+        await engine.decide()
+        // Of the 20 GB, 8 stay free. The one that runs has 4 more.
+        let (fits, _) = try await turn(engine, 2, .cpu, memory: 14, .byHand(.next))
+        func ahead(of id: JobID) async throws -> [JobID]? {
+            try await engine.report(try #require(try store.job(id)), isDetailed: true) { _ in "" }.behind
+        }
+        #expect(try await ahead(of: fits) == [id])
+        await engine.endTurn(fits, .finished)
+        let (large, _) = try await turn(engine, 3, .cpu, memory: 40)
+        #expect(try await ahead(of: large) == nil, "another program has to give up memory first")
+        await engine.endTurn(large, .finished)
+
+        mac.state.withLock { ($0.free, $0.idle) = (100 << 30, 10) }
+        await engine.decide()
+        let (beside, _) = try await turn(engine, 4, .gpu)
+        #expect(try await engine.state(of: #require(try store.job(beside))).reason == "Queued behind 1")
+        #expect(try await ahead(of: beside) == nil, "it starts once the Mac is idle")
+        for one in [id, beside] { await engine.endTurn(one, .finished) }
+    }
+
+    @Test(
         "Whatever scripts do inside their jobs, the GPU is used once at a time and nobody waits forever",
         arguments: 0..<12)
     func anything(_ seed: UInt64) async throws {

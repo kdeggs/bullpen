@@ -9,6 +9,8 @@ public struct RemovalAsk: Codable, Hashable, Sendable {
     public var expectsQueue: Bool
     /// Only says what is there, also while a service runs.
     public var onlyLooks: Bool
+    /// Whether a service was there, so the folder is Bullpen's own even without a queue.
+    public var hadService: Bool?
 
     public init(
         sender: Sender, givesUpJobs: Bool = false, expectsQueue: Bool = false, onlyLooks: Bool = false

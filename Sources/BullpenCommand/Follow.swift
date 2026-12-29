@@ -8,22 +8,29 @@ struct Circle {
     private let own: JobID?
     private var since: ContinuousClock.Instant?
 
-    init() async { own = await Service.jobAround() }
+    init() async { self.init(own: await Service.jobAround()) }
+    init(own: JobID?) { self.own = own }
 
-    mutating func check(_ report: JobReport) throws {
-        guard let own, report.behind?.contains(own) == true else {
-            since = nil
-            return
-        }
-        let now = ContinuousClock.now
-        since = since ?? now
-        // Something that only has to be measured first goes on by itself after a moment.
-        guard now - since! > .seconds(10) else { return }
+    /// - Parameter isForScript: Whether the job is printed as JSON, as it is after any other wait.
+    mutating func check(_ report: JobReport, isForScript: Bool) throws {
+        guard let own, isClosed(report) else { return }
         Out.aside(
             "Job \(report.job) can only start after job \(own), and this script is part of job \(own). Waiting would never end.\n"
                 + "Job \(report.job) stays in the queue. Inside a job, start the command directly or with bullpen turn."
         )
+        if isForScript { try printJSON(report) }
         throw Ended(.needsSomeone)
+    }
+
+    /// Whether the job has waited for the one around this script for so long that nothing else will end it.
+    mutating func isClosed(_ report: JobReport, now: ContinuousClock.Instant = .now) -> Bool {
+        guard let own, report.behind?.contains(own) == true else {
+            since = nil
+            return false
+        }
+        since = since ?? now
+        // Something that only has to be measured first goes on by itself after a moment.
+        return now - since! > .seconds(10)
     }
 }
 
@@ -58,7 +65,7 @@ struct Follow {
                 if isLive { Out.line("\n" + Describe.end(report, .usual())) }
                 return report
             }
-            try circle.check(report)
+            try circle.check(report, isForScript: isQuiet)
             for _ in 0..<10 {
                 if let key = keys?.next() { try await act(on: key, report) }
                 try await Task.sleep(for: .milliseconds(100))
@@ -112,7 +119,7 @@ struct Follow {
         let details = job.details
         var about: [String] = []
         if let scene = details?.scene {
-            about = [scene.program, scene.engine].compactMap { $0 }
+            about = [scene.program, scene.engine.map(Reading.engine)].compactMap { $0 }
             if let width = scene.width, let height = scene.height { about.append("\(width) × \(height)") }
             if let samples = scene.samples { about.append("\(samples) samples") }
         }
@@ -146,7 +153,7 @@ struct Follow {
         }
         if let left = job.timeLeft {
             lines.append(
-                "\(style.bold("Estimated \(Describe.timeLeft(left)) left"))\(style.dim(", \(Describe.basis(left.basedOn))"))"
+                "\(style.bold("Estimated \(Reading.timeLeft(left)) left"))\(style.dim(", \(Reading.basis(left.basedOn))"))"
             )
         }
         if let left = job.timeLeft {

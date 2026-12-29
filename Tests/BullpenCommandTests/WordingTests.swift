@@ -68,6 +68,25 @@ struct WordingTests {
             StatusCommand.text(.init(rendering: [], line: [], ended: []), plain).hasPrefix("No renders yet"))
     }
 
+    @Test(
+        "A wait for a job that only starts after the script itself ends after ten seconds, and no other does")
+    func circle() {
+        let start = ContinuousClock.now
+        /// Asks a few times, some seconds after the start. Which of them say that waiting would never end?
+        func closed(own: JobID?, _ looks: [(seconds: Int, behind: [JobID]?)]) -> [Int] {
+            var circle = Circle(own: own)
+            return looks.compactMap { look in
+                let report = job(.waiting) { $0.behind = look.behind }
+                return circle.isClosed(report, now: start + .seconds(look.seconds)) ? look.seconds : nil
+            }
+        }
+        let seven = [JobID(7)]
+        #expect(closed(own: JobID(7), [(0, seven), (9, seven), (11, [JobID(3), JobID(7)])]) == [11])
+        // For a moment it waits for something else, so the time starts again.
+        #expect(closed(own: JobID(7), [(0, seven), (9, nil), (11, seven), (20, seven), (22, seven)]) == [22])
+        #expect(closed(own: nil, [(0, seven), (60, seven)]).isEmpty, "this script isn't part of a job")
+    }
+
     @Test("Everything a new session needs to pick up a job")
     func show() {
         let text = ShowCommand.text(
@@ -138,9 +157,10 @@ struct WordingTests {
         func finish(_ first: Double, _ last: Double) -> String? {
             Describe.finish(noon + first * 60, noon + last * 60, now: noon)
         }
-        #expect(finish(60, 60) == "done around \(Clock.time(noon + 3600))")
-        #expect(finish(60, 90) == "done between \(Clock.time(noon + 3600)) and \(Clock.time(noon + 5400))")
-        #expect(finish(60, 1440)?.hasSuffix(Clock.day(noon + 86_400, now: noon)) == true)
+        #expect(finish(60, 60) == "done around \(Reading.time(noon + 3600))")
+        #expect(
+            finish(60, 90) == "done between \(Reading.time(noon + 3600)) and \(Reading.time(noon + 5400))")
+        #expect(finish(60, 1440)?.hasSuffix(Reading.day(noon + 86_400, now: noon)) == true)
         #expect(Describe.finish(nil, nil) == nil)
 
         var job = JobReport(
@@ -152,7 +172,7 @@ struct WordingTests {
         status.finish = StatusAsk.Answer.Finish(earliest: noon + 3600, latest: noon + 3600, unknownJobs: 1)
         #expect(
             StatusCommand.text(status, plain, now: noon).hasSuffix(
-                "Whole queue\n  Estimated done around \(Clock.time(noon + 3600)). 1 job not counted, because nobody knows when it is done"
+                "Whole queue\n  Estimated done around \(Reading.time(noon + 3600)). 1 job not counted, because nobody knows when it is done"
             ))
     }
 

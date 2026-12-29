@@ -36,7 +36,9 @@ public enum Removal {
 
         guard report.hasQueue || report.isQueueUnreadable else {
             // Without a queue or a service, only the usual folder is surely Bullpen's own.
-            if home.isUsual || Versions(home: home).isThere { try deleteFiles(home) }
+            if home.isUsual || ask.hadService == true || Versions(home: home).isThere {
+                try deleteFiles(home)
+            }
             report.hasOtherFiles = exists(home.folder)
             return report
         }

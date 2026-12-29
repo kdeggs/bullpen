@@ -38,6 +38,17 @@ public struct JobReport: Codable, Hashable, Sendable {
     public var folder: String?
     public var log: String?
     public var note: String?
+    /// Such as "Blender 5.2.3".
+    public var program: String?
+    public var engine: String?
+    public var width: Int?
+    public var height: Int?
+    public var workload: Workload?
+    /// How much memory Bullpen keeps free for it before it starts.
+    public var memoryNeeded: Int64?
+    /// Of all finished frames.
+    public var secondsPerFrame: Double?
+    public var latestFrame: LatestFrame?
     /// Where it stands in line, unless Bullpen decides.
     public var placement: Placement?
     /// It goes on only when somebody does something: approves it, or resumes it. Anything else it waits for, such as
@@ -84,6 +95,21 @@ public struct JobReport: Codable, Hashable, Sendable {
 }
 
 extension JobReport {
+    /// The frame that was finished last.
+    public struct LatestFrame: Codable, Hashable, Sendable {
+        public var frame: Int
+        /// Its image. If the frame has several files, the first one by name.
+        public var file: String?
+        public var seconds: Double?
+        public var at: Date
+        public init(frame: Int, file: String?, seconds: Double?, at: Date) {
+            self.frame = frame
+            self.file = file
+            self.seconds = seconds
+            self.at = at
+        }
+    }
+
     /// What a new session needs to pick up a job.
     public struct Details: Codable, Hashable, Sendable {
         public struct Scene: Codable, Hashable, Sendable {
@@ -93,6 +119,17 @@ extension JobReport {
             public var height: Int?
             public var samples: Int?
             public var format: String?
+            /// Bits for each color of a pixel in the file.
+            public var bitDepth: Int?
+            public var fps: Double?
+            /// Such as "GPU".
+            public var device: String?
+            public var noiseThreshold: Double?
+            public var denoiser: String?
+            /// How long the shutter is open, as a part of a frame. Missing without motion blur.
+            public var shutter: Double?
+            /// Such as "AgX, High Contrast".
+            public var color: String?
             /// Since the program loaded it. The render goes on with the version it loaded.
             public var changedAt: Date?
             /// Finished frames from an older version of the scene.
@@ -122,7 +159,27 @@ extension JobReport {
             }
         }
 
+        /// How long the finished frames took.
+        public struct Timing: Codable, Hashable, Sendable {
+            public var averageSeconds: Double
+            /// Of the last ten. Missing with fewer than that.
+            public var recentSeconds: Double?
+            public var fastest: FrameTime
+            public var slowest: FrameTime
+            public init(
+                averageSeconds: Double, recentSeconds: Double?, fastest: FrameTime, slowest: FrameTime
+            ) {
+                self.averageSeconds = averageSeconds
+                self.recentSeconds = recentSeconds
+                self.fastest = fastest
+                self.slowest = slowest
+            }
+        }
+
         public var current: Current?
+        public var timing: Timing?
+        /// Finished frames that took more than one try.
+        public var framesRerendered: FrameSet?
         public var scene: Scene?
         public var frames: FrameSet?
         public var framesFailed: FrameSet?
@@ -131,7 +188,7 @@ extension JobReport {
         /// Frames that were rendering when the GPU was reset. They may be damaged.
         public var framesDuringReset: FrameSet?
         public var testFrames: FrameSet?
-        /// In the order they were finished, the last 200 at most.
+        /// In the order they were finished, the last 200 unless the question asks for every one.
         public var frameTimes: [FrameTime]?
         public var memoryBytes: Int64?
         public var waitsFor: [JobID]?

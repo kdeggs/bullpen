@@ -1,0 +1,128 @@
+import BullpenCore
+import BullpenProtocol
+import Foundation
+
+/// What only the app says. The words it shares with the command are in `Reading`.
+enum Wording {
+    /// A range for a narrow column: `2 h 45 to 3 h`, `22 to 26 min`.
+    static func shortRange(_ least: Double, _ most: Double) -> String {
+        let (low, high) = (Words.length(least), Words.length(most))
+        if low == high { return low }
+        let (first, last) = (low.split(separator: " "), high.split(separator: " "))
+        // The unit is said once, unless that could be read as another time.
+        let isSaidLater = first.count > 2 || (first.count == 2 && last.count == 2 && first[1] == last[1])
+        return "\(isSaidLater ? first.dropLast().joined(separator: " ") : low) to \(high)"
+    }
+
+    static func size(_ width: Int?, _ height: Int?) -> String? {
+        guard let width, let height else { return nil }
+        return "\(width) × \(height)"
+    }
+
+    /// The names people use for common sizes, and the size itself for all others.
+    static func shortSize(_ width: Int?, _ height: Int?) -> String? {
+        guard let width, let height else { return nil }
+        return switch (width, height) {
+        case (3840, 2160), (4096, 2160): "4K"
+        case (2560, 1440): "1440p"
+        case (1920, 1080): "1080p"
+        case (1280, 720): "720p"
+        default: "\(width) × \(height)"
+        }
+    }
+
+    /// What renders a job, such as `Cycles, 4K`.
+    static func engine(_ job: JobReport) -> String? {
+        let parts = [job.engine.map(Reading.engine) ?? job.program, shortSize(job.width, job.height)]
+            .compactMap(\.self)
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
+
+    static func needs(_ job: JobReport) -> String {
+        [
+            job.workload.map { $0 == .gpu ? "GPU" : "CPU" },
+            job.memoryNeeded.map { Words.memory($0) },
+        ].compactMap(\.self).joined(separator: ", ")
+    }
+
+    /// What a job is doing, as the line under its name.
+    static func activity(_ job: JobReport) -> String {
+        guard job.state == .rendering else {
+            let state = Reading.state(job)
+            return job.reason ?? state.prefix(1).uppercased() + state.dropFirst()
+        }
+        if let reason = job.reason { return reason }
+        guard let current = job.details?.current else { return "Rendering" }
+        let sample =
+            current.sample.flatMap { done in current.samples.map { ", sample \(done) of \($0)" } } ?? ""
+        return "Rendering frame \(current.frame)\(sample)"
+    }
+
+    static func finish(_ left: TimeLeft, now: Date = Date()) -> String? {
+        guard let earliest = left.earliestFinish, let latest = left.latestFinish,
+            let (first, last) = Reading.finish(earliest, latest, now: now)
+        else { return nil }
+        if first == last { return "around \(last)" }
+        guard Calendar.current.isDate(earliest, inSameDayAs: latest) else { return "\(first) to \(last)" }
+        // Says AM or PM once, and the day only if it isn't today.
+        let times = (earliest..<latest).formatted(date: .omitted, time: .shortened)
+            .replacing(/\s*–\s*/, with: " to ")
+        guard let day = first.range(of: " at ") else { return times }
+        return "\(times) \(first[..<day.lowerBound])"
+    }
+
+    static func memory(_ mac: MacReport) -> String {
+        let used = mac.memoryUsedBytes ?? (mac.memoryTotalBytes - mac.memoryAvailableBytes)
+        let (low, high) = (Words.memory(used), Words.memory(mac.memoryTotalBytes))
+        let unit = high.split(separator: " ").last ?? ""
+        return "\(low.hasSuffix(" \(unit)") ? String(low.dropLast(unit.count + 1)) : low) of \(high)"
+    }
+
+    static func battery(_ mac: MacReport) -> String? {
+        mac.batteryPercent.map { "\($0)%, \(mac.isOnBattery == true ? "on battery" : "plugged in")" }
+    }
+
+    /// Renders that Bullpen leaves alone and waits for.
+    static func outside(_ names: [String]) -> String {
+        let names = names.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))
+        return "GPU jobs wait for \(names), started outside Bullpen"
+    }
+
+    /// When a job ended, and how if it didn't come to its end.
+    static func end(_ job: JobReport) -> String {
+        let state = Reading.state(job)
+        return [
+            job.state == .finished ? nil : state.prefix(1).uppercased() + state.dropFirst(),
+            job.endedAt.map { when($0) },
+        ].compactMap(\.self).joined(separator: ", ")
+    }
+
+    /// The time for today, and the day for anything else.
+    static func when(_ date: Date, now: Date = Date()) -> String {
+        Calendar.current.isDate(date, inSameDayAs: now)
+            ? Reading.time(date) : date.formatted(.dateTime.month(.abbreviated).day())
+    }
+
+    static func percent(_ number: Double) -> String { "\(Int(number.rounded()))%" }
+    static func whole(_ number: Double) -> String { "\(Int(number.rounded()))" }
+
+    /// A motion blur of half a frame is a 180° shutter.
+    static func shutter(_ part: Double) -> String { "\(whole(part * 360))° shutter" }
+
+    static func path(_ path: String) -> String {
+        let home = NSHomeDirectory()
+        return path == home ? "~" : path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
+    }
+
+    static func threshold(_ value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(0...4)).locale(Locale(identifier: "en_US")))
+    }
+}
+
+/// The headings of the queue: the ones of the ballpark, or plain ones. A screen reader always says the plain ones.
+struct Headings: Equatable {
+    var isPlain = false
+    var running: String { isPlain ? "Running" : "On the mound" }
+    var next: String { isPlain ? "Next" : "On deck" }
+    var completed: String { isPlain ? "Completed" : "In the books" }
+}

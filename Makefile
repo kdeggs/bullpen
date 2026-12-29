@@ -4,9 +4,9 @@ export DEVELOPER_DIR ?= /Applications/Xcode.app/Contents/Developer
 # Builds yield to renders: low priority and a few cores. Override with JOBS=8 NICE=.
 JOBS ?= 4
 NICE ?= nice -n 15
-SWIFT_FILES = Package.swift Sources Tests
+SWIFT_FILES = Package.swift Sources Tests App
 
-.PHONY: help build test format lint names check clean macmon install uninstall
+.PHONY: app help build test format lint names check clean macmon install uninstall
 
 help: ## Show this list
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
@@ -27,7 +27,13 @@ lint: ## Check formatting without changing files
 names: ## Look for secrets and private names in tracked files
 	./scripts/check-private.sh
 
-check: names lint build test ## Everything a pull request must pass
+check: names lint build test app ## Everything a pull request must pass
+
+app: ## Build the Mac app into dist/
+	$(NICE) xcodebuild -project App/Bullpen.xcodeproj -scheme Bullpen -configuration Release \
+		-derivedDataPath .build/app -jobs $(JOBS) -quiet build
+	mkdir -p dist && rm -rf dist/Bullpen.app
+	cp -R .build/app/Build/Products/Release/Bullpen.app dist/
 
 macmon: ## Download the reader for temperatures, fans and power
 	./scripts/fetch-macmon.sh

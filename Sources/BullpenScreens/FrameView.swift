@@ -1,0 +1,146 @@
+import BullpenCore
+import BullpenProtocol
+import SwiftUI
+
+enum Overlay: String, CaseIterable {
+    case off, basic, full
+    var title: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+}
+
+/// The newest finished frame of a job, with facts on top if wanted.
+struct FrameView: View {
+    let job: JobReport
+    let overlay: Overlay
+    let hasGrid: Bool
+    @State private var picture: (job: JobID, frame: Int, picture: Pictures.Picture)?
+    @Environment(\.palette) private var palette
+
+    private var key: Pictures.Key? {
+        job.latestFrame.flatMap { frame in frame.file.map { .init(path: $0, at: frame.at, side: 2400) } }
+    }
+    private var shape: Double {
+        if let known { return Double(known.picture.width) / Double(max(1, known.picture.height)) }
+        if let width = job.width, let height = job.height, width > 0, height > 0 {
+            return Double(width) / Double(height)
+        }
+        return 16.0 / 9
+    }
+
+    var body: some View {
+        ZStack {
+            Color.hex(0x101111)
+            if let known {
+                Image(decorative: known.picture.image, scale: 1).resizable().scaledToFit()
+            } else {
+                VStack(spacing: 10) {
+                    AppIcon(path: AppIcon.path(of: job.program), size: 40)
+                    Text(placeholder).foregroundStyle(Color.hex(0xc9cecb))
+                }
+            }
+            if hasGrid, known != nil {
+                Thirds().stroke(.white.opacity(0.7), lineWidth: 1).accessibilityHidden(true)
+            }
+        }
+        .aspectRatio(shape, contentMode: .fit)
+        .overlay { if let known, overlay != .off { facts(known) } }
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isImage)
+        .accessibilityLabel(known.map { "Frame \($0.frame) of \(job.name)" } ?? placeholder)
+        .task(id: key) {
+            guard let key, let frame = job.latestFrame?.frame else { return }
+            // While the next one loads, the frame before stays.
+            if let new = await Pictures.shared.picture(key) { picture = (job.job, frame, new) }
+        }
+    }
+
+    private var known: (frame: Int, picture: Pictures.Picture)? {
+        if let picture, picture.job == job.job { return (picture.frame, picture.picture) }
+        return key.flatMap(Pictures.shared.known).flatMap { picture in
+            job.latestFrame.map { ($0.frame, picture) }
+        }
+    }
+
+    private var placeholder: String {
+        if job.latestFrame?.file != nil { return "The last frame can't be shown" }
+        return job.framesTotal == nil ? "This job has no frames to show" : "No frame is finished yet"
+    }
+
+    // MARK: Facts
+
+    private func facts(_ known: (frame: Int, picture: Pictures.Picture)) -> some View {
+        let isNewest = known.frame == job.latestFrame?.frame
+        return ZStack {
+            if overlay == .full {
+                GeometryReader { place in
+                    // Where older screens may cut off the picture, and where titles are safe.
+                    Rectangle().stroke(.white.opacity(0.55))
+                        .padding(.horizontal, place.size.width * 0.05).padding(
+                            .vertical, place.size.height * 0.05)
+                    Rectangle().stroke(.white.opacity(0.45), style: StrokeStyle(dash: [4, 3]))
+                        .padding(.horizontal, place.size.width * 0.1).padding(
+                            .vertical, place.size.height * 0.1)
+                }
+            }
+            label([job.name, "Frame \(known.frame)"], .topLeading, hasTitle: true)
+            label(
+                [
+                    Wording.size(known.picture.width, known.picture.height),
+                    isNewest ? job.latestFrame?.seconds.map { "Render time \(Words.clock($0))" } : nil,
+                ], .topTrailing)
+            if overlay == .full {
+                let scene = job.details?.scene
+                label(
+                    [
+                        [scene?.engine.map(Reading.engine), scene?.device].compactMap(\.self).joined(
+                            separator: ", "),
+                        [
+                            scene?.samples.map { "\($0) samples" },
+                            scene?.noiseThreshold.map { "noise threshold \(Wording.threshold($0))" },
+                        ].compactMap(\.self).joined(separator: ", "),
+                        [
+                            scene?.denoiser, scene?.shutter.map { "motion blur, \(Wording.shutter($0))" },
+                        ].compactMap(\.self).joined(separator: ", "),
+                    ], .bottomLeading)
+                label(
+                    [
+                        [
+                            scene?.bitDepth.map { "\($0)-bit" }, scene?.format.map(Reading.format),
+                        ].compactMap(\.self).joined(separator: " ")
+                            + (known.picture.bytes.map { ", \(Words.disk(Int64($0)))" } ?? ""),
+                        scene?.color, scene?.fps.map { "\(Wording.threshold($0)) fps" },
+                    ], .bottomTrailing)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func label(_ lines: [String?], _ place: Alignment, hasTitle: Bool = false) -> some View {
+        let lines = lines.compactMap(\.self).filter { !$0.isEmpty }
+        if !lines.isEmpty {
+            VStack(alignment: place.horizontal, spacing: 0) {
+                ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                    Text(line).font(.text(12, hasTitle && index == 0 ? .semibold : .regular))
+                }
+            }
+            .foregroundStyle(.white)
+            .lineLimit(1)
+            .padding(.horizontal, 9).padding(.vertical, 5)
+            .background(Color.hex(0x0c0c0c).opacity(0.74), in: .rect(cornerRadius: 6))
+            .padding(12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: place)
+        }
+    }
+}
+
+private struct Thirds: Shape {
+    func path(in place: CGRect) -> Path {
+        Path { path in
+            for part in [1.0 / 3, 2.0 / 3] {
+                path.move(to: CGPoint(x: place.width * part, y: 0))
+                path.addLine(to: CGPoint(x: place.width * part, y: place.height))
+                path.move(to: CGPoint(x: 0, y: place.height * part))
+                path.addLine(to: CGPoint(x: place.width, y: place.height * part))
+            }
+        }
+    }
+}

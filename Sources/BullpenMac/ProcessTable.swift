@@ -39,12 +39,15 @@ public struct RunningProcess: Hashable, Sendable {
     public var workingDirectory: String?
     /// Bytes, as "Memory" in Activity Monitor counts them, including compressed memory.
     public var footprint: Int64?
+    /// How long it has kept cores busy since it started, in nanoseconds.
+    public var cpuTime: Int64?
 
     public var pid: Int32 { identity.pid }
 
     public init(
         identity: ProcessIdentity, parent: Int32, group: Int32, executable: String? = nil,
-        arguments: [String]? = nil, workingDirectory: String? = nil, footprint: Int64? = nil
+        arguments: [String]? = nil, workingDirectory: String? = nil, footprint: Int64? = nil,
+        cpuTime: Int64? = nil
     ) {
         self.identity = identity
         self.parent = parent
@@ -53,6 +56,7 @@ public struct RunningProcess: Hashable, Sendable {
         self.arguments = arguments
         self.workingDirectory = workingDirectory
         self.footprint = footprint
+        self.cpuTime = cpuTime
     }
 }
 
@@ -238,8 +242,19 @@ extension ProcessTable {
             executable: path(of: pid, buffer: buffer) ?? launch?.executable,
             arguments: launch?.arguments,
             workingDirectory: workingDirectory(of: pid),
-            footprint: result == 0 ? Int64(clamping: usage.ri_phys_footprint) : nil)
+            footprint: result == 0 ? Int64(clamping: usage.ri_phys_footprint) : nil,
+            cpuTime: result == 0 ? nanoseconds(usage.ri_user_time &+ usage.ri_system_time) : nil)
     }
+
+    /// macOS counts the time of a process in ticks, and how long one takes depends on the Mac.
+    private static func nanoseconds(_ ticks: UInt64) -> Int64 {
+        Int64(clamping: UInt64(Double(ticks) * nanosecondsPerTick))
+    }
+    private static let nanosecondsPerTick: Double = {
+        var base = mach_timebase_info_data_t()
+        guard mach_timebase_info(&base) == KERN_SUCCESS, base.denom > 0 else { return 1 }
+        return Double(base.numer) / Double(base.denom)
+    }()
 
     private static func argumentLimit() -> Int {
         var limit: Int32 = 0

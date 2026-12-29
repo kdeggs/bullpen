@@ -198,10 +198,22 @@ struct RemovalTests {
     @Test("Without a queue in it, a folder is somebody else's")
     func noQueue() async throws {
         defer { clean() }
-        let names = ["lock/thesis.txt", "service.log/deep", "logs/job-7.log", "feedback/12.json"]
+        let names = [
+            "lock/thesis.txt", "service.log/deep", "logs/job-7.log", "feedback/12.json", "service/main.go",
+        ]
         for name in names { try write("home/\(name)") }
         #expect(try await remove(givingUp: true).hasOtherFiles)
         #expect(names.allSatisfy { exists("home/\($0)") })
+    }
+
+    @Test("What an install that never got to a queue left goes too")
+    func onlyAService() async throws {
+        defer { clean() }
+        for name in ["service/program/bullpend", "service/program/macmon", "service.log"] {
+            try write("home/\(name)")
+        }
+        #expect(try await remove().problem == nil)
+        #expect(!exists("home"))
     }
 
     @Test("Folders that have moved are named, and so are the ones from before the scene changed its output")

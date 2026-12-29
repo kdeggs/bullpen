@@ -3,6 +3,18 @@ import IOKit
 
 /// What this Mac is.
 public enum Machine {
+    public static var cpuCores: Int { ProcessInfo.processInfo.processorCount }
+
+    /// Nil if the driver doesn't say.
+    public static let gpuCores: Int? = {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOAccelerator"))
+        guard service != 0 else { return nil }
+        defer { IOObjectRelease(service) }
+        return IORegistryEntrySearchCFProperty(
+            service, kIOServicePlane, "gpu-core-count" as CFString, kCFAllocatorDefault,
+            IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents)) as? Int
+    }()
+
     /// Such as "Mac Studio", without the details that follow in parentheses. Nil if macOS doesn't say.
     public static var name: String? {
         let entry = IORegistryEntryFromPath(kIOMainPortDefault, "IODeviceTree:/product")

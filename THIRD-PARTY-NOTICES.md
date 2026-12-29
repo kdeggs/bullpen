@@ -25,3 +25,15 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Geist
+
+The text font of the Mac app. Source: https://github.com/vercel/geist-font
+
+Copyright 2026 The Geist Project Authors. Licensed under the SIL Open Font License 1.1, which is in [Geist-license.txt](Sources/BullpenScreens/Fonts/Geist-license.txt).
+
+## Sofia Sans
+
+The font of the numbers in the Mac app. Source: https://github.com/lettersoup/Sofia-Sans
+
+Copyright 2019 The Sofia Sans Project Authors. Licensed under the SIL Open Font License 1.1, which is in [SofiaSans-license.txt](Sources/BullpenScreens/Fonts/SofiaSans-license.txt).
