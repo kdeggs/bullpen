@@ -1,6 +1,7 @@
 import BullpenCore
 import BullpenMac
 import BullpenProtocol
+import BullpenSetup
 import Foundation
 import Testing
 
@@ -139,12 +140,27 @@ struct WordingTests {
             UninstallCommand.words(for: report, home: home)
                 == ["Bullpen is uninstalled. Rendered frames are where they were."])
         report.foldersWithFrames = (1...12).map { "/shots/\($0)" }
-        report.scripts = [.init(job: JobID(3), name: "export.sh")]
+        report.scripts = [
+            .init(job: JobID(3), name: "export.sh", isRunning: true),
+            .init(job: JobID(4), name: "waiting.sh", isRunning: false),
+        ]
         report.hasOtherFiles = true
         let words = UninstallCommand.words(for: report, home: home).joined(separator: "\n")
-        for part in ["export.sh", "/shots/10\n  and 2 more", "still in:\n  /tmp/none"] {
+        for part in ["export.sh", "/shots/12", "still in:\n  /tmp/none"] {
             #expect(words.contains(part), "\(part)")
         }
+        #expect(!words.contains("waiting.sh"))
+    }
+
+    @Test("Another Bullpen that uses the same programs is found")
+    func sharedPrograms() {
+        let programs = Set([InstalledPrograms(service: "/opt/libexec/bullpen/bullpend")!])
+        let elsewhere = (home: "/tmp/one", program: "/other/libexec/bullpen/bullpend")
+        let same = (home: "/tmp/two", program: "/opt/libexec/bullpen/bullpend")
+        #expect(
+            UninstallCommand.other(
+                [elsewhere, (home: "/tmp/dev", program: "/src/bullpend")], using: programs) == nil)
+        #expect(UninstallCommand.other([elsewhere, same], using: programs)?.home == "/tmp/two")
     }
 
     @Test("A question to a service that hangs has an end")

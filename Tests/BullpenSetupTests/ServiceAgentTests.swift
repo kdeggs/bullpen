@@ -47,6 +47,36 @@ struct ServiceAgentTests {
         #expect(agent("/tmp/one").others.isEmpty, "only the usual one shares its programs")
     }
 
+    @Test("If the service can't be removed, it isn't ended either")
+    func notAllowed() async throws {
+        defer {
+            chmod(folder.path, 0o755)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let one = agent("/tmp/one")
+        try Data().write(to: one.file)
+        chmod(folder.path, 0o555)
+        await #expect(throws: ServiceAgent.Failure.self) { try await one.remove() }
+        #expect(one.isInstalled)
+    }
+
+    @Test("Only one program at a time installs or removes")
+    func claim() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        #expect(agent(nil).claim() != nil, "there is no folder yet")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let first = try #require(agent(nil).claim())
+        #expect(agent(nil).claim() == nil)
+        withExtendedLifetime(first) {}
+    }
+
+    @Test("A folder has one name, however it is spelled and whether it is there yet or not")
+    func spelling() {
+        let name = UUID().uuidString
+        #expect(agent("/private/tmp/\(name)").label == agent("/tmp/\(name)").label)
+    }
+
     @Test("Nothing is installed when the program isn't there")
     func missingProgram() async {
         await #expect(throws: ServiceAgent.Failure.self) {

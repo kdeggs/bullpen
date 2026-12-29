@@ -26,9 +26,11 @@ struct RemovalTests {
 
     private func remove(
         givingUp: Bool = false, as sender: Sender = Sender(name: "Test", project: "/one"),
-        looking: Bool = false
+        looking: Bool = false, installed: Bool = false
     ) async throws -> RemovalReport {
-        try await Removal.run(home, RemovalAsk(sender: sender, givesUpJobs: givingUp, onlyLooks: looking))
+        try await Removal.run(
+            home,
+            RemovalAsk(sender: sender, givesUpJobs: givingUp, expectsQueue: installed, onlyLooks: looking))
     }
 
     /// A queue with one job that renders into `out`, with everything a service leaves behind.
@@ -46,6 +48,7 @@ struct RemovalTests {
             at: Date())
         try store.change(job.id) {
             $0.state = state
+            $0.startedAt = Date()
             $0.findings.program = program
         }
         for name in ["logs/job-1.log", "feedback/1.json", "service.log"] { try write("home/\(name)") }
@@ -59,7 +62,7 @@ struct RemovalTests {
         let name = try leaveQueue()
         try write("out/.bullpen/staging/\(name)-2/0002.png")
         let report = try await remove()
-        #expect(report == RemovalReport())
+        #expect(report.problem == nil && report.foldersWithFrames.isEmpty && report.foldersNotReached.isEmpty)
         #expect(!exists("home") && !exists("out/.bullpen") && exists("out/0001.png"))
         // Asked again, there is nothing to do.
         #expect(try await remove() == RemovalReport())
@@ -144,7 +147,7 @@ struct RemovalTests {
         let store = try Store(folder: home.folder)
         await #expect(throws: Store.InUse.self) { try await remove() }
         await #expect(throws: Store.InUse.self) { try await remove(givingUp: true) }
-        #expect(try await remove(looking: true) == RemovalReport(), "looking is always possible")
+        #expect(try await remove(looking: true).hasQueue, "looking is always possible")
         #expect(exists("home/bullpen.sqlite"))
         withExtendedLifetime(store) {}
     }
@@ -173,6 +176,22 @@ struct RemovalTests {
         #expect(exists("out/.bullpen/staging/\(name)-2/0002.png"))
     }
 
+    @Test("A queue that is hidden or missing isn't taken for none, if there should be one")
+    func hiddenQueue() async throws {
+        defer {
+            chmod(home.path, 0o700)
+            clean()
+        }
+        _ = try leaveQueue(state: .waiting)
+        chmod(home.path, 0)
+        #expect(try await remove(looking: true).problem?.code == .notPossibleNow)
+        #expect(try await remove(givingUp: true, looking: true).problem?.code == .needsApproval)
+        chmod(home.path, 0o700)
+        try FileManager.default.removeItem(at: home.folder)
+        #expect(try await remove().problem == nil)
+        #expect(try await remove(installed: true).problem?.message.contains("isn't in \(home.path)") == true)
+    }
+
     @Test("Without a queue in it, a folder is somebody else's")
     func noQueue() async throws {
         defer { clean() }
@@ -190,7 +209,16 @@ struct RemovalTests {
         let earlier = root.appending(path: "earlier").path
         try write("earlier/.bullpen/staging/\(name)-1/half.png")
         try Store(folder: home.folder).change(JobID(1)) { $0.findings.earlierFolders = [gone, earlier] }
-        #expect(try await remove().foldersNotReached == [gone])
+        let never = root.appending(path: "never").path
+        let waiting = try Store(folder: home.folder).add(
+            JobRecord.Request(
+                name: "later", command: ["true"], directory: "/", environment: [:],
+                sender: Sender(name: "Test", project: "/one"), folder: never, workload: .cpu, waitsFor: [],
+                allowPauses: true),
+            at: Date())
+        #expect(waiting.startedAt == nil)
+        #expect(
+            try await remove(givingUp: true).foldersNotReached == [gone], "nothing was ever in the other one")
         #expect(!exists("earlier/.bullpen"))
     }
 }

@@ -34,6 +34,13 @@ struct RealInstallTests {
     @Test("A render outlives a service that is killed, and the service comes back and finds it")
     func killed() async throws {
         let agent = ServiceAgent(home: home)
+        defer {
+            // Only after a failure is anything left.
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: home.logs.path)) ?? [] {
+                chflags(home.logs.appending(path: name).path, 0)
+            }
+            try? FileManager.default.removeItem(at: home.folder)
+        }
         try await agent.install(program: try #require(program))
         #expect(agent.isInstalled && agent.isLoaded)
         for (name, value) in [
@@ -82,7 +89,11 @@ struct RealInstallTests {
         }
         try await agent.restart()
         #expect(try bullpen("uninstall").wait() == 1)
-        #expect(try bullpen("uninstall", "--cancel-jobs").wait() == 0)
+        // Two at once: one does it, and the other changes nothing.
+        let both = try [
+            bullpen("uninstall", "--cancel-jobs"), bullpen("uninstall", "--cancel-jobs"),
+        ].map { $0.wait() }
+        #expect(both.contains(0))
         #expect(!turn.isRunning)
         #expect(!agent.isInstalled && !agent.isLoaded)
         #expect(throws: Client.Unreachable.notRunning) { try Client(path: home.socket) }

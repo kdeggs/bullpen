@@ -13,25 +13,30 @@ public enum Removal {
         _ home: BullpenHome, _ ask: RemovalAsk, patience: Duration = .seconds(10)
     ) async throws -> RemovalReport {
         var report = RemovalReport()
-        guard exists(home.folder.appending(path: "bullpen.sqlite")) else {
-            // Without a queue, only the usual folder is surely Bullpen's own.
-            if !ask.onlyLooks, home.isUsual { try deleteFiles(home) }
-            report.hasOtherFiles = exists(home.folder)
-            return report
-        }
         do {
-            let jobs = try Store.look(in: home.folder)
+            report.hasQueue = try isThere(home.folder.appending(path: "bullpen.sqlite"))
+            if !report.hasQueue, ask.expectsQueue {
+                throw Database.Failure(message: "The queue isn't in \(home.path)")
+            }
+            let jobs = report.hasQueue ? try Store.look(in: home.folder) : []
             report.problem = refusal(of: jobs, ask)
-            report.scripts = jobs.filter { $0.request.isTurn && isRunning($0) }
-                .map { .init(job: $0.id, name: $0.request.name) }
+            report.scripts = jobs.filter { $0.request.isTurn && (!$0.state.hasEnded || isRunning($0)) }
+                .map { .init(job: $0.id, name: $0.request.name, isRunning: isRunning($0)) }
         } catch {
             report.isQueueUnreadable = true
             report.problem = refusal(unreadable: error, ask)
         }
         if ask.onlyLooks || report.problem != nil { return report }
 
+        guard report.hasQueue || report.isQueueUnreadable else {
+            // Without a queue, only the usual folder is surely Bullpen's own.
+            if home.isUsual { try deleteFiles(home) }
+            report.hasOtherFiles = exists(home.folder)
+            return report
+        }
         do {
             // Nobody else can open the queue while this one is here.
+            guard report.hasQueue else { throw Database.Failure(message: "There is no queue") }
             let store = try Store(folder: home.folder)
             // A script in a turn belongs to whoever started it.
             for job in try store.withPrograms() where !job.request.isTurn {
@@ -93,7 +98,7 @@ public enum Removal {
         var folders: Set<String> = []
         // Read back in full, but something was in the way when they should have moved into place.
         var unplaced: Set<String> = []
-        for job in try store.everyJob() {
+        for job in try store.everyJob() where job.startedAt != nil {
             folders.formUnion(
                 [job.request.folder, job.findings.folder].compactMap(\.self)
                     + (job.findings.earlierFolders ?? []))
@@ -122,6 +127,8 @@ public enum Removal {
 
     private static func deleteFiles(_ home: BullpenHome) throws {
         let folder = home.folder
+        // Nothing can be deleted in a folder that nobody may look into.
+        _ = try isThere(folder.appending(path: "bullpen.sqlite"))
         for name in ["bullpend.sock", "service.log", "lock"] { try delete(folder.appending(path: name)) }
         try clear(home.logs) { $0.wholeMatch(of: /job-\d+\.log/) != nil }
         try clear(folder.appending(path: "programs")) { $0 == "blender-driver.py" }
@@ -155,6 +162,16 @@ public enum Removal {
         else { return }
         throw Database.Failure(
             message: "\(url.lastPathComponent) can't be deleted: \(String(cString: strerror(errno)))")
+    }
+
+    /// Not being allowed to look isn't the same as nothing being there.
+    private static func isThere(_ url: URL) throws -> Bool {
+        var info = stat()
+        if lstat(url.path(percentEncoded: false), &info) == 0 { return true }
+        guard [ENOENT, ENOTDIR].contains(errno) else {
+            throw Database.Failure(message: "The queue can't be opened: \(String(cString: strerror(errno)))")
+        }
+        return false
     }
 
     private static func exists(_ url: URL) -> Bool {

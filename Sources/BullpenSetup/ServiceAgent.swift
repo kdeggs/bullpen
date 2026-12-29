@@ -74,8 +74,29 @@ public struct ServiceAgent: Sendable {
 
     /// Ends the service and takes it off this Mac. The queue, its history and all frames stay.
     public func remove() async throws {
+        // Found out first, so that the service doesn't end for nothing.
+        guard !isInstalled || access(agents.path(percentEncoded: false), W_OK) == 0 else {
+            throw Failure(
+                description: "This program isn't allowed to change \(agents.path(percentEncoded: false))")
+        }
         try await unload()
-        if isInstalled { try FileManager.default.removeItem(at: file) }
+        do { if isInstalled { try FileManager.default.removeItem(at: file) } } catch {
+            throw Failure(description: "The service couldn't be removed: \(error.localizedDescription)")
+        }
+    }
+
+    /// Lets only one program at a time install or remove, until it ends. Nil if another one is at it.
+    public func claim() -> Claim? { Claim(agents.path(percentEncoded: false)) }
+
+    /// It locks the folder itself, so it leaves no file behind.
+    public final class Claim: Sendable {
+        private let folder: Int32
+        init?(_ path: String) {
+            folder = open(path, O_RDONLY | O_CLOEXEC)
+            // Without the folder there is nothing to protect.
+            if folder >= 0, flock(folder, LOCK_EX | LOCK_NB) != 0 { return nil }
+        }
+        deinit { if folder >= 0 { close(folder) } }
     }
 
     /// Ends the service and starts it again. Renders finish their frame and go on.
