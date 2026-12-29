@@ -18,7 +18,7 @@ public struct StatusAsk: Ask {
             /// Missing if nobody can say it for any job.
             public var earliest: Date?
             public var latest: Date?
-            /// Jobs that aren't counted, because nobody knows how long they or the ones before them take.
+            /// Jobs that aren't counted, because nobody knows when they are done. They may be on hold, or behind one that is.
             public var unknownJobs: Int
             public init(earliest: Date?, latest: Date?, unknownJobs: Int) {
                 self.earliest = earliest

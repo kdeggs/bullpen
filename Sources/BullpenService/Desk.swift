@@ -247,10 +247,11 @@ public actor Desk {
             line: waiting.sorted { ($0.place, $0.report.job) < ($1.place, $1.report.job) }.map(\.report),
             ended: ended)
         let finish = plan.finish.values
-        if !finish.isEmpty || !plan.unknown.isEmpty {
+        let others = answer.rendering.count + answer.line.count - finish.count
+        if !finish.isEmpty || others > 0 {
             answer.finish = .init(
                 earliest: finish.map(\.lowerBound).max(), latest: finish.map(\.upperBound).max(),
-                unknownJobs: plan.unknown.count)
+                unknownJobs: others)
         }
         return answer
     }

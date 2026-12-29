@@ -21,6 +21,7 @@ final class PretendMac: MacReader {
         var power: PowerState?
         var idle: Double?
         var resets: [Date] = []
+        var isHot = false
         /// Holds back what was read until a test opens it.
         var slow: Gate?
     }
@@ -28,7 +29,7 @@ final class PretendMac: MacReader {
 
     func read(ours: Set<ProcessIdentity>, leftOver: Set<ProcessIdentity>) async -> MacReading? {
         let slow = state.withLock { $0.slow }
-        let reading = state.withLock { state in
+        var reading = state.withLock { state in
             MacReading(
                 totalMemory: 128 << 30, freeMemory: state.free, outsideGPUJobs: state.outside,
                 hold: state.hold,
@@ -36,6 +37,7 @@ final class PretendMac: MacReader {
                 stillRunning: state.stillRunning.intersection(leftOver),
                 power: state.power, idleSeconds: state.idle, gpuResets: state.resets)
         }
+        reading.isHot = state.withLock { $0.isHot }
         await slow?.wait()
         return reading
     }

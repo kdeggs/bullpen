@@ -75,7 +75,10 @@ public actor Engine {
     private(set) var isKeptAwake = false
     /// What keeps every job from rendering, as of the last look at the Mac.
     private var hold: MacHold?
+    private var outsideSince: Date?
     private var isHot = false
+    private var hotSince: Date?
+    private var progress: [JobID: Progress] = [:]
     /// Resets up to here have been dealt with.
     private var lastReset: Date
     /// Reports with a time that hasn't come yet. The clock was wrong when they were written.
@@ -218,7 +221,10 @@ public actor Engine {
         let waitsForGPU = until > now
         hold = waitsForGPU ? .recoveringFromGPUReset(until: until) : settings.hold(reading)
         outside = reading.outsideGPUJobs
+        outsideSince = outside.isEmpty ? nil : outsideSince ?? now
         isHot = reading.isHot
+        hotSince = isHot ? hotSince ?? now : nil
+        progress = progress.filter { queued.contains($0.key) }
         isOneAtATime = settings.isOneAtATime(reading)
         let decision = decide(
             jobs.compactMap { facts(for: $0, reading, now: now) }, reading, queued: queued,
@@ -226,7 +232,8 @@ public actor Engine {
             now: now)
         reasons = decision.waiting
         if reading.outsideGPUJobs.isEmpty,
-            let own = leftOver.filter({ !$1.isStandingStill }).keys.filter(hasGPU).min()
+            let own = leftOver.filter({ !$1.isStandingStill }).keys.filter({ isOneAtATime || hasGPU($0) })
+                .min()
                 ?? steps.running.keys.min()
         {
             // A program of ours that outlasted its job, or the service that started it, is nothing from outside.
@@ -450,14 +457,16 @@ public actor Engine {
     private func freeSpace(_ folder: String?) -> Int64? { folder.flatMap(mac.freeSpace) }
 
     private func forecast(_ job: JobRecord, isOpen: Bool) -> Forecast {
-        let known = (try? store.frames(of: job.id)) ?? []
-        let times = known.sorted { $0.at < $1.at }.compactMap(\.seconds).suffix(10)
-        let left = job.frames.map { $0.subtracting(FrameSet(known.map(\.frame))).count }
+        let progress = try? progress(of: job)
+        let left = job.frames.map { $0.subtracting(progress?.over ?? FrameSet()).count }
         let loading = isOpen ? 0 : job.findings.loadingSeconds ?? 0
-        if let estimate = estimate(job, known) { return .seconds((estimate.least + estimate.most) / 2) }
-        if let left, !times.isEmpty {
-            let average = times.reduce(0, +) / Double(times.count)
-            return .seconds(Double(left) * average + loading)
+        // The middle, because the ends of the range are there for doubt.
+        if let estimate = estimate(job) {
+            let (least, most) = (estimate.least, estimate.most)
+            return .seconds(least > 0 ? (least * most).squareRoot() : most / 2)
+        }
+        if let left, let done = progress?.done, !done.isEmpty {
+            return .seconds(Double(left) * done.reduce(0) { $0 + $1.seconds } / Double(done.count) + loading)
         }
         if let expected = job.request.expectedSeconds { return .seconds(expected) }
         if let left, let past = job.findings.pastSecondsPerFrame {
@@ -1207,7 +1216,7 @@ public actor Engine {
             report.framesTotal = frames.count
         }
         if !job.state.hasEnded {
-            report.timeLeft = timeLeft(job, known)
+            report.timeLeft = timeLeft(job)
             let finish = plan?.finish[job.id]
             report.timeLeft?.earliestFinish = finish?.lowerBound
             report.timeLeft?.latestFinish = finish?.upperBound
@@ -1319,88 +1328,154 @@ public actor Engine {
         return others.first { job in line.firstIndex(of: job.id).map { $0 > new && $0 < now } ?? false }
     }
 
+    // MARK: Time left
+
+    /// What a job has done so far, as far as forecasts need it.
+    private struct Progress {
+        var changes: Int
+        /// Finished or set aside.
+        var over: FrameSet
+        /// In the order they finished.
+        var done: [TimeEstimate.Frame]
+        /// When the last few of them finished.
+        var ends: [Date]
+    }
+
+    /// Read once after every change, because clients ask for the whole queue all the time.
+    private func progress(of job: JobRecord) throws -> Progress {
+        let changes = store.frameChanges(of: job.id)
+        if let known = progress[job.id], known.changes == changes { return known }
+        let frames = try store.frameTimes(of: job.id)
+        let done = frames.filter { $0.isDone && $0.seconds != nil }
+        let found = Progress(
+            changes: changes, over: FrameSet(frames.map(\.frame)),
+            done: done.map { .init($0.frame, seconds: $0.seconds!) }, ends: done.suffix(20).map(\.at))
+        progress[job.id] = found
+        return found
+    }
+
     /// What the finished frames say about the rest.
-    private func estimate(_ job: JobRecord, _ known: [FrameRecord]) -> TimeEstimate? {
-        guard let left = job.frames?.subtracting(FrameSet(known.map(\.frame))) else { return nil }
-        let done = known.filter { $0.state == .done }.sorted { $0.at < $1.at }.compactMap { frame in
-            frame.seconds.map { TimeEstimate.Frame(frame.frame, seconds: $0) }
-        }
-        let current = active[job.id]?.performance?.current.map { frame in
+    private func estimate(_ job: JobRecord) -> TimeEstimate? {
+        guard let frames = job.frames, let progress = try? progress(of: job) else { return nil }
+        let running = active[job.id]
+        let current = running?.performance?.current.map { frame in
             TimeEstimate.Current(
-                elapsed: clock().timeIntervalSince(frame.began),
+                frame.frame, elapsed: clock().timeIntervalSince(frame.began),
                 progress: frame.samplesDone.flatMap { done in
                     frame.samples.map { Double(done) / Double(max(1, $0)) }
                 })
         }
+        let isOpen = running.map { $0.mustRender || $0.isLoaded } ?? false
         return TimeEstimate(
-            done: done, left: left, current: current,
-            loading: active[job.id] == nil ? job.findings.loadingSeconds ?? 0 : 0)
+            done: progress.done, left: frames.subtracting(progress.over), current: current,
+            loading: isOpen ? 0 : job.findings.loadingSeconds ?? 0)
     }
 
-    /// A likely reason why the last frames took longer than the ones before. Never one that no reading shows.
-    private func slowdown(_ job: JobRecord, _ known: [FrameRecord]) -> String? {
-        guard active[job.id]?.mustRender == true else { return nil }
-        let times = known.filter { $0.state == .done }.sorted { $0.at < $1.at }.compactMap(\.seconds)
-        func middle(_ times: some Collection<Double>) -> Double { times.sorted()[times.count / 2] }
-        guard times.count >= 6, middle(times.suffix(3)) > 1.25 * middle(times.dropLast(3).suffix(10)) else {
-            return nil
+    /// A likely reason why the last frames took longer than the ones before: something that began in between and still
+    /// goes on. Never one that no reading shows.
+    private func slowdown(_ job: JobRecord) -> String? {
+        guard active[job.id]?.mustRender == true, let progress = try? progress(of: job) else { return nil }
+        let frames = Array(zip(progress.done.suffix(progress.ends.count), progress.ends).suffix(13))
+        func middle(_ frames: some Collection<(TimeEstimate.Frame, Date)>) -> Double {
+            frames.map(\.0.seconds).sorted()[frames.count / 2]
         }
-        if let other = outside.first {
+        let (before, slow) = (frames.dropLast(3), frames.suffix(3))
+        guard before.count >= 3, middle(slow) > 1.25 * middle(before), let first = before.first,
+            let firstSlow = slow.first
+        else { return nil }
+        func fits(_ since: Date?) -> Bool {
+            since.map { $0 > first.1.addingTimeInterval(-first.0.seconds) && $0 < firstSlow.1 } ?? false
+        }
+        if let other = outside.first, fits(outsideSince) {
             return "Frames take longer while \(other), started outside Bullpen, uses the GPU"
         }
-        let beside = active.filter { $0.key != job.id && $0.value.mustRender }.keys.min()
-        if let name = beside.flatMap({ try? store.job($0) })?.request.name {
+        let beside = active.filter {
+            $0.key != job.id && $0.value.mustRender && fits($0.value.renderingSince)
+        }
+        if let name = beside.keys.min().flatMap({ try? store.job($0) })?.request.name {
             return "Frames take longer while \(name) runs beside it"
         }
-        return isHot ? "Frames take longer while the Mac is hot" : nil
+        return isHot && fits(hotSince) ? "Frames take longer while the Mac is hot" : nil
     }
 
-    /// When each job should be done. Empty while something holds the whole queue and nobody knows for how long.
+    /// When each job should be done, as far as anybody can know.
     public func finishPlan() throws -> FinishPlan {
         var start = clock()
         switch hold {
         case .recoveringFromGPUReset(let until): start = max(start, until)
         case nil: break
-        default: return FinishPlan([], places: 1, from: start) { $0.addingTimeInterval($1) }
+        // Nobody knows for how long.
+        default: return FinishPlan([], places: 1, from: start)
         }
-        let queue = try store.queue().filter {
-            // Somebody has to do something first, and nobody knows when.
-            ![.paused, .needsApproval].contains($0.state) && $0.placement != .byHand(.hold)
-                && !needsSomeone($0.id)
+        var (jobs, stuck, leaving): ([(place: Int, job: FinishPlan.Job)], Set<JobID>, [JobID]) = ([], [], [])
+        for job in try store.queue() {
+            let isRendering = active[job.id]?.mustRender == true || leftOver[job.id]?.isStandingStill == false
+            guard isRendering || mayStartByItself(job) else {
+                stuck.insert(job.id)
+                continue
+            }
+            var rest = timeLeft(job).map { $0.leastSeconds...max($0.leastSeconds, $0.mostSeconds) }
+            // It stops for somebody to look at its test frames.
+            if job.request.testFrames != nil, !job.isApproved { rest = nil }
+            if [.paused, .stopping].contains(job.state) {
+                // It gives its place away after this frame.
+                leaving.append(job.id)
+                rest = (try? progress(of: job))?.done.last.map { 0...$0.seconds } ?? rest
+            }
+            jobs.append(
+                (
+                    isRendering ? -1 : line.firstIndex(of: job.id) ?? .max,
+                    .init(
+                        id: job.id, rest: rest, workload: isOneAtATime ? .gpu : job.request.workload,
+                        isRendering: isRendering, waitsFor: Set(job.request.waitsFor))
+                ))
         }
-        func place(_ job: JobRecord) -> (Int, Int, JobID) {
-            let isRendering = active[job.id]?.mustRender == true || leftOver[job.id] != nil
-            return (isRendering ? 0 : 1, line.firstIndex(of: job.id) ?? .max, job.id)
+        let hours = settings.hours.map { hours in
+            FinishPlan.Hours(
+                longRender: Settings.longRender, opening: { hours.opening($0) },
+                end: { hours.end(from: $0, after: $1) })
         }
-        let jobs = try queue.sorted { place($0) < place($1) }.map { job in
-            let rest = timeLeft(job, try store.frames(of: job.id))
-            return FinishPlan.Job(
-                id: job.id, rest: rest.map { $0.leastSeconds...max($0.leastSeconds, $0.mostSeconds) },
-                workload: job.request.workload, waitsFor: Set(job.request.waitsFor),
-                keepsHours: settings.hours != nil
-                    && (rest.map { $0.mostSeconds > Settings.longRender } ?? true))
-        }
-        return FinishPlan(jobs, places: limits.graphicsJobs, from: start) { [hours = settings.hours] in
-            hours?.end(from: $0, after: $1) ?? $0.addingTimeInterval($1)
+        var plan = FinishPlan(
+            jobs.sorted { ($0.place, $0.job.id) < ($1.place, $1.job.id) }.map(\.job), stuck: stuck,
+            places: isOneAtATime ? 1 : limits.graphicsJobs, from: start, hours: hours)
+        for id in leaving { plan.forget(id) }
+        return plan
+    }
+
+    /// Whether a job that isn't rendering goes on without anybody doing something, and without something from outside that
+    /// nobody can foresee.
+    private func mayStartByItself(_ job: JobRecord) -> Bool {
+        guard ![.paused, .needsApproval].contains(job.state), job.placement != .byHand(.hold),
+            blocked[job.id] == nil, !needsSomeone(job.id),
+            // Whoever started that render knows when it ends.
+            outside.isEmpty || job.request.workload != .gpu
+        else { return false }
+        switch reasons[job.id] {
+        case .disk, .tooBig, .outsideRender, .memory, .lowMemory, .onHold: return false
+        default: return true
         }
     }
 
     /// Hidden until there is something real to go by.
-    private func timeLeft(_ job: JobRecord, _ known: [FrameRecord]) -> TimeLeft? {
+    private func timeLeft(_ job: JobRecord) -> TimeLeft? {
         guard !job.request.isTurn || job.request.expectedSeconds != nil else { return nil }
-        if let estimate = estimate(job, known) {
+        if let estimate = estimate(job) {
             var left = TimeLeft(
                 leastSeconds: estimate.least.rounded(), mostSeconds: estimate.most.rounded(),
                 basedOn: .recentFrames)
-            left.slowdown = slowdown(job, known)
+            left.slowdown = slowdown(job)
             return left
         }
-        let left = job.frames.map { Double($0.subtracting(FrameSet(known.map(\.frame))).count) }
+        let left = (try? progress(of: job)).flatMap { progress in
+            job.frames.map { Double($0.subtracting(progress.over).count) }
+        }
         // What a whole job takes, less the time it has run. Once that is used up, nobody knows any more.
         let begun =
             active[job.id].map { one in
                 one.rendered + (one.renderingSince.map { clock().timeIntervalSince($0) } ?? 0)
-            } ?? 0
+            }
+            // A script from before a restart has run since then.
+            ?? (leftOver[job.id] == nil ? nil : job.startedAt.map { clock().timeIntervalSince($0) }) ?? 0
         func rest(_ least: Double, _ most: Double, _ basis: TimeLeft.Basis) -> TimeLeft? {
             guard most > begun else { return nil }
             return TimeLeft(

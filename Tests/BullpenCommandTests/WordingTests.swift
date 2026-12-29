@@ -151,7 +151,7 @@ struct WordingTests {
         status.finish = StatusAsk.Answer.Finish(earliest: noon + 3600, latest: noon + 3600, unknownJobs: 1)
         #expect(
             StatusCommand.text(status, plain, now: noon).hasSuffix(
-                "Whole queue\n  Estimated done around \(Clock.time(noon + 3600)). 1 job can't be estimated yet"
+                "Whole queue\n  Estimated done around \(Clock.time(noon + 3600)). 1 job not counted, because nobody knows when it is done"
             ))
     }
 

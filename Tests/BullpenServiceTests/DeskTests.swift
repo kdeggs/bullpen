@@ -82,6 +82,13 @@ struct DeskTests {
         let job = try await running("opening")
         var status = try await client.ask(StatusAsk())
         #expect(status.rendering.map(\.name) == ["opening"] && status.line.map(\.name) == ["closing"])
+        #expect(status.rendering[0].timeLeft?.latestFinish != nil)
+        #expect(
+            status.finish?.latest == status.line[0].timeLeft?.latestFinish && status.finish?.latest != nil)
+        #expect(status.finish?.unknownJobs == 0)
+        _ = try await client.ask(PriorityAsk(job: waiting.job, placement: .byHand(.hold), sender: me))
+        #expect(
+            try await client.ask(StatusAsk()).finish?.unknownJobs == 1, "one on hold isn't left out silently")
         for _ in 0..<3 { await job.finishFrame() }
         try await waitUntil("it finished") {
             try await client.ask(ShowAsk(job: added.job)).state == .finished

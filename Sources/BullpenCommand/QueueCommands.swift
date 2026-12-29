@@ -41,7 +41,8 @@ struct StatusCommand: AsyncParsableCommand {
             let unknown = finish.unknownJobs
             let without =
                 unknown == 0
-                ? nil : "\(Words.count(unknown, "job")) can't be estimated yet"
+                ? nil
+                : "\(Words.count(unknown, "job")) not counted, because nobody knows when \(unknown == 1 ? "it is" : "they are") done"
             let words = [when.map { "Estimated \($0)" }, without].compactMap(\.self)
             parts.append("\(style.bold("Whole queue"))\n  \(words.joined(separator: ". "))")
         }

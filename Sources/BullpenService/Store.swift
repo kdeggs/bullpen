@@ -169,8 +169,28 @@ public final class Store: @unchecked Sendable {
 
     // MARK: Frames
 
+    /// Goes up whenever the frames of a job change. Only this service changes them.
+    private var frameChanges: [JobID: Int] = [:]
+    func frameChanges(of job: JobID) -> Int { locked { _ in frameChanges[job] ?? 0 } }
+
+    /// Only what a forecast needs, in the order the frames finished. A long job can have 100,000 of them.
+    func frameTimes(of job: JobID) throws -> [(frame: Int, isDone: Bool, seconds: Double?, at: Date)] {
+        try locked { database in
+            try database.run(
+                "SELECT frame, state, seconds, at FROM frame WHERE job = ? ORDER BY at, frame",
+                [Self.value(job)]
+            ).map { row in
+                (
+                    try row.integer("frame"), try row.text("state") == FrameRecord.State.done.rawValue,
+                    row.isNull("seconds") ? nil : try row.real("seconds"), Self.date(try row.real("at"))
+                )
+            }
+        }
+    }
+
     public func record(_ frame: FrameRecord) throws {
         try locked { database in
+            frameChanges[frame.job, default: 0] += 1
             _ = try database.run(
                 """
                 INSERT OR REPLACE INTO frame
@@ -191,6 +211,7 @@ public final class Store: @unchecked Sendable {
     /// Forgets frames, because their files are gone or they should render again.
     public func forget(_ frames: [Int], of job: JobID) throws {
         try locked { database in
+            frameChanges[job, default: 0] += 1
             try database.together {
                 for frame in frames {
                     try database.run(
