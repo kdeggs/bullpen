@@ -20,6 +20,7 @@ struct SearchField: View {
             .onExitCommand {
                 queue.search = ""
                 isFocused = false
+                queue.leftSearch += 1
             }
             .accessibilityLabel("Find a job or frame")
             if !queue.search.isEmpty {

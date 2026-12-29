@@ -33,7 +33,11 @@ final class Pictures: Sendable {
 
     func known(_ key: Key) -> Picture? { state.withLock { $0.known[key] } }
 
+    /// `nil` if it can't be read, or if nobody waits for it any more.
     func picture(_ key: Key) async -> Picture? {
+        if let known = known(key) { return known }
+        // Whoever goes through many frames quickly wants to see the last one, and not all in between.
+        guard (try? await Task.sleep(for: .milliseconds(30))) != nil else { return nil }
         let (known, task) = state.withLock { state -> (Picture?, Task<Picture?, Never>?) in
             if let known = state.known[key] { return (known, nil) }
             if let task = state.underWay[key] { return (nil, task) }
@@ -56,23 +60,64 @@ final class Pictures: Sendable {
         return picture
     }
 
-    private static func read(_ key: Key) async -> Picture? {
-        await withCheckedContinuation { continuation in
-            // A thread of its own, because a drive may take forever.
-            Thread.detachNewThread { continuation.resume(returning: decode(key)) }
+    private static func read(_ key: Key) async -> Picture? { await slots.use { decode(key) } }
+    private static let slots = Slots()
+
+    /// Few pictures at a time, because a large one takes much memory while it is read. The one asked for last goes first.
+    actor Slots {
+        private var free: Int
+        private let patience: Duration
+        private var waiting: [CheckedContinuation<Void, Never>] = []
+
+        init(places: Int = 6, patience: Duration = .seconds(5)) { (free, self.patience) = (places, patience) }
+
+        func use<Value: Sendable>(_ work: @escaping @Sendable () -> Value) async -> Value {
+            if free > 0 { free -= 1 } else { await withCheckedContinuation { waiting.append($0) } }
+            let leave = Leave { [weak self] in await self?.leave() }
+            // A drive may take forever, and that must not hold up the pictures from others.
+            let patience = patience
+            Task {
+                try? await Task.sleep(for: patience)
+                leave.once()
+            }
+            let value = await withCheckedContinuation { continuation in
+                Thread.detachNewThread { continuation.resume(returning: work()) }
+            }
+            leave.once()
+            return value
+        }
+        private func leave() {
+            if let next = waiting.popLast() { next.resume() } else { free += 1 }
+        }
+    }
+    private final class Leave: Sendable {
+        private let isDone = Mutex(false)
+        private let work: @Sendable () async -> Void
+        init(_ work: @escaping @Sendable () async -> Void) { self.work = work }
+        func once() {
+            let isFirst = isDone.withLock { done in
+                defer { done = true }
+                return !done
+            }
+            if isFirst { Task { await work() } }
         }
     }
 
     /// The picture as it is in the file, pixel for pixel. One 4K frame takes 66 MB, so only the last one is kept.
     func full(_ path: String, _ at: Date) async -> CGImage? {
-        if let known = last.withLock({ $0 }), known.path == path, known.at == at { return known.image }
-        let image: CGImage? = await withCheckedContinuation { continuation in
-            Thread.detachNewThread { continuation.resume(returning: Self.open(path)) }
+        // The large view and the small one beside it want the same picture at the same moment.
+        let task = last.withLock { last in
+            if let last, last.path == path, last.at == at { return last.image }
+            let task = Task { await Self.slots.use { Self.open(path) } }
+            last = (path, at, task)
+            return task
         }
-        if let image { last.withLock { $0 = (path, at, image) } }
+        let image = await task.value
+        // It may be there the next time.
+        if image == nil { last.withLock { if $0?.path == path, $0?.at == at { $0 = nil } } }
         return image
     }
-    private let last = Mutex<(path: String, at: Date, image: CGImage)?>(nil)
+    private let last = Mutex<(path: String, at: Date, image: Task<CGImage?, Never>)?>(nil)
 
     static func open(_ path: String) -> CGImage? {
         let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary

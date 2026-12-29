@@ -19,6 +19,8 @@ public final class Queue {
     private(set) var issues: IssuesAsk.Answer?
     /// What somebody looks for. While there is something, the results stand in the place of the queue.
     var search = ""
+    /// How often somebody left the search field with Escape. The keys then belong to the screen again.
+    var leftSearch = 0
     private(set) var found: FindAsk.Answer?
     /// What `found` answers. Somebody may have typed on since.
     private var foundFor = ""

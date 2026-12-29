@@ -20,14 +20,14 @@ struct FramesScreen: View {
     private var list: FrameList { queue.frames }
 
     var body: some View {
-        if let job = queue.shown, list.job != job.job, job.framesTotal != nil {
+        if let job = queue.shown, list.job != job.job, job.framesTotal != nil || job.latestFrame != nil {
             // Nothing of another job may stand under this name.
             VStack(spacing: 10) {
                 WhichJob(queue: queue)
                 Text("Reading the frames").foregroundStyle(palette.quiet)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity).background(palette.stage)
-        } else if let job = queue.shown, job.framesTotal != nil || !list.all.isEmpty {
+        } else if let job = queue.shown, list.job == job.job, job.framesTotal != nil || !list.all.isEmpty {
             HStack(spacing: 0) {
                 stage(job).frame(maxWidth: .infinity, maxHeight: .infinity)
                 palette.line.frame(width: 1)
@@ -51,7 +51,9 @@ struct FramesScreen: View {
             if let problem = queue.problem { Notice(text: problem) { queue.problem = nil } }
             Group {
                 if isFull, let file = list.current?.file {
-                    FullFrame(path: file, at: list.current!.at, spot: $spot, steps: steps)
+                    FullFrame(
+                        frame: list.current!.frame, path: file, at: list.current!.at, spot: $spot,
+                        steps: steps)
                 } else {
                     FrameView(
                         job: job, chosen: list.current.map(Self.latest), overlay: overlay, hasGrid: hasGrid
@@ -94,8 +96,8 @@ struct FramesScreen: View {
             return .handled
         }
         .onAppear { isFocused = true }
-        // After the search field, the arrows are for the frames again.
-        .onChange(of: queue.isSearching) { if !queue.isSearching { isFocused = true } }
+        // After the search field, the keys are for the frames again.
+        .onChange(of: queue.leftSearch) { isFocused = true }
     }
 
     static func latest(_ frame: FramesAsk.Frame) -> JobReport.LatestFrame {
@@ -185,41 +187,69 @@ struct FramesScreen: View {
         .accessibilityLabel("Frames")
     }
 
-    /// Where these frames stand on a line for all of them, each as wide as one frame.
-    static func parts(_ frames: FrameSet, of all: ClosedRange<Int>) -> [ClosedRange<Double>] {
-        let whole = Double(max(1, all.upperBound - all.lowerBound))
-        return frames.ranges.map { range in
-            let start = (Double(range.lowerBound - all.lowerBound) - 0.5) / whole
-            let end = (Double(range.upperBound - all.lowerBound) + 0.5) / whole
-            return min(1, max(0, start))...min(1, max(0, end))
+    /// Where frames stand on a line for all frames of a job. A job of every tenth frame has no gaps between them.
+    struct Line {
+        let all: FrameSet
+        /// How many frames come before each range.
+        private let before: [Int]
+        init(_ all: FrameSet) {
+            self.all = all
+            before = all.ranges.reduce(into: [0]) { $0.append($0.last! + $1.count) }
+        }
+        private var steps: Double { Double(max(1, before.last! - 1)) }
+        private func rank(_ frame: Int) -> Int {
+            let index = all.ranges.firstIndex { $0.upperBound >= frame } ?? all.ranges.count
+            guard index < all.ranges.count else { return max(0, before.last! - 1) }
+            return before[index] + max(0, frame - all.ranges[index].lowerBound)
+        }
+        func place(_ frame: Int) -> Double { Double(rank(frame)) / steps }
+        /// Each is as wide as one frame.
+        func parts(_ frames: FrameSet) -> [ClosedRange<Double>] {
+            frames.intersection(all).ranges.map { range in
+                let (start, end) = (
+                    Double(rank(range.lowerBound)) - 0.5, Double(rank(range.upperBound)) + 0.5
+                )
+                return min(1, max(0, start / steps))...min(1, max(0, end / steps))
+            }
+        }
+        /// The frame at a part of the line.
+        func frame(at part: Double) -> Int? {
+            let wanted = Int((min(1, max(0, part)) * steps).rounded())
+            guard let index = before.lastIndex(where: { $0 <= wanted }), index < all.ranges.count else {
+                return all.last
+            }
+            return all.ranges[index].lowerBound + wanted - before[index]
         }
     }
 
     private func track(_ job: JobReport) -> some View {
         let frames = job.details?.frames ?? FrameSet(list.all.map(\.frame))
-        let (first, last) = (frames.first ?? 0, frames.ranges.last?.upperBound ?? 0)
-        func place(_ frame: Int) -> Double { last > first ? Double(frame - first) / Double(last - first) : 0 }
+        let (first, last) = (frames.first ?? 0, frames.last ?? 0)
+        let line = Line(frames)
         return VStack(spacing: 2) {
             Seam(
                 part: nil, hasBall: false,
-                done: Self.parts(FrameSet(list.all.map(\.frame)), of: first...max(first, last))
+                done: line.parts(FrameSet(list.all.map(\.frame)))
             )
             .overlay {
                 Canvas { context, size in
                     for frame in list.marked.frames {
-                        let bar = CGRect(x: place(frame) * size.width - 1.5, y: 0, width: 3, height: 24)
+                        // Wider than the white bar, which may stand on it.
+                        let width = frame == list.picked ? 8.0 : 3
+                        let bar = CGRect(
+                            x: line.place(frame) * size.width - width / 2, y: 0, width: width, height: 24)
                         context.fill(Path(bar), with: .color(palette.amber))
                     }
                 }
                 GeometryReader { room in
                     if let picked = list.picked {
                         palette.text.frame(width: 2, height: 26).position(
-                            x: place(picked) * room.size.width, y: 12)
+                            x: line.place(picked) * room.size.width, y: 12)
                     }
                     Color.clear.contentShape(.rect).gesture(
                         DragGesture(minimumDistance: 0).onChanged { drag in
-                            let part = min(1, max(0, drag.location.x / max(1, room.size.width)))
-                            let wanted = first + Int((part * Double(last - first)).rounded())
+                            guard let wanted = line.frame(at: drag.location.x / max(1, room.size.width))
+                            else { return }
                             let near = list.all.min { abs($0.frame - wanted) < abs($1.frame - wanted) }
                             if let near { queue.frames.pick(near.frame) }
                         })
@@ -260,7 +290,8 @@ private struct WhichJob: View {
     }
 }
 
-private struct StripFrame: View {
+struct StripFrame: View {
+    static let side = 160
     let frame: FramesAsk.Frame
     let isPicked: Bool
     /// Whether the arrow keys go from frame to frame.
@@ -269,7 +300,7 @@ private struct StripFrame: View {
     @State private var picture: Pictures.Picture?
     @Environment(\.palette) private var palette
 
-    private var key: Pictures.Key? { frame.file.map { .init(path: $0, at: frame.at, side: 160) } }
+    private var key: Pictures.Key? { frame.file.map { .init(path: $0, at: frame.at, side: Self.side) } }
     private var words: String {
         ([
             "Frame \(frame.frame)", frame.seconds.map { "rendered in \(Words.clock($0))" },
@@ -319,6 +350,7 @@ private struct StripFrame: View {
 
 /// The whole picture with one pixel of the file on one pixel of the screen.
 struct FullFrame: View {
+    let frame: Int
     let path: String
     let at: Date
     @Binding var spot: UnitPoint
@@ -360,7 +392,11 @@ struct FullFrame: View {
     private func spoken(_ view: some View, _ size: CGSize) -> some View {
         view.accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isImage)
-            .accessibilityLabel(isGone ? "This picture can't be opened" : "The frame at 100%")
+            .accessibilityLabel(
+                isGone
+                    ? "The picture of frame \(frame) can't be opened"
+                    : image == nil ? "Frame \(frame) is loading" : "Frame \(frame) at 100%"
+            )
             .accessibilityAction(named: "Move left") { move(-1, 0, size) }
             .accessibilityAction(named: "Move right") { move(1, 0, size) }
             .accessibilityAction(named: "Move up") { move(0, -1, size) }
@@ -467,7 +503,8 @@ struct FrameFacts: View {
                     }
                     if let file = frame.file {
                         heading("Frame \(frame.frame) at 100%")
-                        FullFrame(path: file, at: frame.at, spot: $spot).frame(height: 160)
+                        FullFrame(frame: frame.frame, path: file, at: frame.at, spot: $spot).frame(
+                            height: 160)
                         VStack(alignment: .leading, spacing: 8) {
                             Button("Show in Finder") {
                                 NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: file)])

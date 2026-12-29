@@ -49,6 +49,8 @@ struct FrameList: Equatable {
     var order = Order.number { didSet { if order != oldValue { arrange() } } }
     /// The number of the frame that somebody looks at.
     private(set) var picked: Int?
+    /// Where it stands among the shown ones, or stood before it left them.
+    private var place = 0
 
     var current: FramesAsk.Frame? { all.first { $0.frame == picked } }
     var marked: FrameSet { FrameSet(all.filter { $0.isMarked == true }.map(\.frame)) }
@@ -77,20 +79,31 @@ struct FrameList: Equatable {
             }
         // Whoever looks at a frame goes on looking at it, as long as it is there.
         if picked == nil || !all.contains(where: { $0.frame == picked }) {
-            picked = shown.last?.frame ?? all.last?.frame
+            picked = (order == .number ? shown.last : shown.first)?.frame ?? all.last?.frame
         }
+        findPlace()
+    }
+    private mutating func findPlace() {
+        if let now = shown.firstIndex(where: { $0.frame == picked }) { place = now }
     }
 
-    mutating func pick(_ frame: Int) { if all.contains(where: { $0.frame == frame }) { picked = frame } }
+    mutating func pick(_ frame: Int) {
+        guard all.contains(where: { $0.frame == frame }) else { return }
+        picked = frame
+        findPlace()
+    }
 
     /// Goes to the next one that is shown, also from a frame that the filter leaves out.
     mutating func move(by step: Int) {
-        guard !shown.isEmpty else { return }
-        guard let place = shown.firstIndex(where: { $0.frame == picked }) else {
-            picked = (step > 0 ? shown.first : shown.last)?.frame
-            return
+        guard !shown.isEmpty, let picked else { return }
+        var next = place + step
+        if !shown.contains(where: { $0.frame == picked }) {
+            // The one after it has taken its place.
+            let after = order == .number ? shown.firstIndex { $0.frame > picked } ?? shown.count : place
+            next = step > 0 ? after : after - 1
         }
-        picked = shown[min(shown.count - 1, max(0, place + step))].frame
+        place = min(shown.count - 1, max(0, next))
+        self.picked = shown[place].frame
     }
 
     /// Before the service has answered, so that a click shows at once.

@@ -5,6 +5,7 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import SwiftUI
+import Synchronization
 import Testing
 
 @testable import BullpenScreens
@@ -68,12 +69,116 @@ struct FramesTests {
         #expect(list.picked == 1)
         list.pick(99)
         #expect(list.picked == 1)
+        // Taking a mark away goes on from there.
+        for frame in [1, 3, 4] { list.mark(frame, true) }
+        list.pick(3)
+        list.mark(3, false)
+        #expect(list.shown.map(\.frame) == [1, 4] && list.picked == 3)
+        list.move(by: 1)
+        #expect(list.picked == 4)
         // Another job begins with its own.
         list.take(.init(version: "9", frames: [frame(7)], framesLeft: 0), of: JobID(2))
         #expect(list.picked == 7 && list.filter == .all)
         list.take(.init(version: "10", frames: [], framesLeft: 0), of: JobID(2))
         #expect(list.picked == nil && list.current == nil)
         list.move(by: 1)
+    }
+
+    @Test("With the slowest first, another job begins with its slowest")
+    func slowest() {
+        var list = list([frame(1)])
+        list.order = .slowest
+        list.take(
+            .init(version: "9", frames: [frame(7), frame(8) { $0.seconds = 90 }, frame(9)], framesLeft: 0),
+            of: JobID(2))
+        #expect(list.picked == 8)
+        list.move(by: 1)
+        #expect(list.picked == 7)
+    }
+
+    @Test(
+        "Few pictures are read at a time, the last one asked for first, and none waits for a drive that hangs"
+    )
+    func slots() async throws {
+        let slots = Pictures.Slots()
+        let state = Mutex((now: 0, most: 0, order: [Int]()))
+        let gate = DispatchSemaphore(value: 0)
+        await withTaskGroup(of: Void.self) { group in
+            for number in 0..<20 {
+                group.addTask {
+                    await slots.use {
+                        state.withLock { ($0.now, $0.most) = ($0.now + 1, max($0.most, $0.now + 1)) }
+                        if number < 6 { gate.wait() }
+                        state.withLock {
+                            $0.now -= 1
+                            $0.order.append(number)
+                        }
+                    }
+                }
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            for _ in 0..<6 { gate.signal() }
+        }
+        let (most, order) = state.withLock { ($0.most, $0.order) }
+        #expect(most == 6 && order.count == 20)
+        #expect(order.firstIndex(of: 19)! < order.firstIndex(of: 6)!)
+        // One that hangs gives its place away after a while.
+        let impatient = Pictures.Slots(places: 1, patience: .milliseconds(50))
+        let hanging = Task { await impatient.use { gate.wait() } }
+        try await Task.sleep(for: .milliseconds(20))
+        await impatient.use {}
+        gate.signal()
+        await hanging.value
+        let task = Task { await Pictures.shared.picture(.init(path: "/none", at: Date(), side: 9)) }
+        task.cancel()
+        #expect(await task.value == nil)
+    }
+
+    @Test("The picture is the one of the frame that is named, also if an earlier one arrives late")
+    func latePicture() async throws {
+        let folder = URL.temporaryDirectory.appending(path: "bullpen-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // The first one takes long to read.
+        for (name, gray, side) in [("slow", 1.0, 9000), ("fast", 0.0, 64)] {
+            let context = CGContext(
+                data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            context.setFillColor(gray: gray, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: side, height: side))
+            let file = CGImageDestinationCreateWithURL(
+                folder.appending(path: name) as CFURL, "public.png" as CFString, 1, nil)!
+            CGImageDestinationAddImage(file, context.makeImage()!, nil)
+            #expect(CGImageDestinationFinalize(file))
+        }
+        let job = JobReport(
+            job: JobID(1), name: "Shot", state: .finished, submittedBy: "You", addedAt: Date(), command: ["x"]
+        )
+        func view(_ name: String, _ number: Int) -> FrameView {
+            FrameView(
+                job: job,
+                chosen: .init(
+                    frame: number, file: folder.appending(path: name).path, seconds: nil,
+                    at: Date(timeIntervalSince1970: 0)),
+                overlay: .off, hasGrid: false)
+        }
+        let host = NSHostingView(rootView: view("slow", 95))
+        let window = NSWindow(
+            contentRect: CGRect(x: -9000, y: -9000, width: 200, height: 200), styleMask: [.borderless],
+            backing: .buffered, defer: false)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(60))
+        host.rootView = view("fast", 94)
+        for _ in 0..<20 {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        let middle = try #require(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2))
+        #expect(middle.redComponent < 0.1, "the white one came late")
     }
 
     @Test(
@@ -168,10 +273,20 @@ struct FramesTests {
 
     @Test("The line shows which frames are there, in whatever order they come")
     func track() {
-        let parts = FramesScreen.parts(FrameSet([1, 11, 12, 21]), of: 1...21)
+        let line = FramesScreen.Line(FrameSet(1...21))
+        let parts = line.parts(FrameSet([1, 11, 12, 21]))
         #expect(parts.count == 3 && parts[0].lowerBound == 0 && parts[2].upperBound == 1)
         #expect(abs(parts[1].lowerBound - 0.475) < 1e-9 && abs(parts[1].upperBound - 0.575) < 1e-9)
-        #expect(FramesScreen.parts(FrameSet([5]), of: 5...5).count == 1)
+        #expect(FramesScreen.Line(FrameSet([5])).parts(FrameSet([5])).count == 1)
+        #expect(line.frame(at: 0.5) == 11 && line.frame(at: 2) == 21 && line.frame(at: -1) == 1)
+        // Every tenth frame of a shot is all of its job, so nothing is missing in between.
+        let tenth = FramesScreen.Line(FrameSet((0..<24).map { $0 * 10 + 1 }))
+        let whole = tenth.parts(tenth.all)
+        #expect(
+            whole.count == 24
+                && zip(whole.dropFirst(), whole).allSatisfy { abs($0.lowerBound - $1.upperBound) < 1e-9 })
+        #expect(tenth.place(231) == 1 && tenth.frame(at: tenth.place(101)) == 101)
+        #expect(FramesScreen.Line(FrameSet()).frame(at: 0.5) == nil)
     }
 
     @Test("M marks the frame that is on screen, however somebody got there")
