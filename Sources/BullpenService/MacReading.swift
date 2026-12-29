@@ -15,6 +15,8 @@ public struct MacReading: Sendable {
     public var power: PowerState?
     /// How long nobody has touched the Mac, if macOS says.
     public var idleSeconds: Double?
+    /// Whether macOS slows the Mac down to cool it.
+    public var isHot = false
     /// When the GPU was reset, as far as macOS still has reports.
     public var gpuResets: [Date]
     /// The memory of each program that was asked about, with everything it started.
@@ -66,6 +68,7 @@ public struct ThisMac: MacReader {
         reading.power = PowerState.now()
         reading.idleSeconds = IdleTime.now()
         reading.gpuResets = resets.resets()
+        reading.isHot = [.serious, .critical].contains(ProcessInfo.processInfo.thermalState)
         return reading
     }
 

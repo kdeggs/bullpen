@@ -33,6 +33,19 @@ struct SettingsTests {
         #expect(again == settings)
     }
 
+    @Test("Set hours begin and end once a day, also past midnight")
+    func nextChange() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "UTC"))
+        func at(_ day: Int, _ hour: Int) -> Date {
+            calendar.date(from: DateComponents(year: 2027, month: 1, day: day, hour: hour))!
+        }
+        let night = Settings.Hours(start: 22 * 60, end: 7 * 60)
+        #expect(night.nextChange(after: at(4, 12), calendar) == at(4, 22))
+        #expect(night.nextChange(after: at(4, 22), calendar) == at(5, 7))
+        #expect(night.contains(at(5, 3), calendar) && !night.contains(at(5, 7), calendar))
+    }
+
     @Test(
         "A wrong value or name is refused with what would work, and changes nothing",
         arguments: [

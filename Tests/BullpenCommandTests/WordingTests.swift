@@ -132,6 +132,30 @@ struct WordingTests {
         #expect(Style(isColored: true).bold("a") == "\u{1B}[1ma\u{1B}[0m" && plain.bold("a") == "a")
     }
 
+    @Test("Finish times are plain, and name the day only if it isn't today")
+    func finishWords() throws {
+        let noon = try #require(Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: added))
+        func finish(_ first: Double, _ last: Double) -> String? {
+            Describe.finish(noon + first * 60, noon + last * 60, now: noon)
+        }
+        #expect(finish(60, 60) == "done around \(Clock.time(noon + 3600))")
+        #expect(finish(60, 90) == "done between \(Clock.time(noon + 3600)) and \(Clock.time(noon + 5400))")
+        #expect(finish(60, 1440)?.hasSuffix(Clock.day(noon + 86_400, now: noon)) == true)
+        #expect(Describe.finish(nil, nil) == nil)
+
+        var job = JobReport(
+            job: JobID(7), name: "Later", state: .waiting, submittedBy: "Script", addedAt: added,
+            command: ["a"])
+        #expect(StatusCommand.row(job, plain, now: noon).hasSuffix("waiting, time unknown"))
+        job.timeLeft = TimeLeft(leastSeconds: 60, mostSeconds: 60, basedOn: .submitter)
+        var status = StatusAsk.Answer(rendering: [], line: [job, job], ended: [])
+        status.finish = StatusAsk.Answer.Finish(earliest: noon + 3600, latest: noon + 3600, unknownJobs: 1)
+        #expect(
+            StatusCommand.text(status, plain, now: noon).hasSuffix(
+                "Whole queue\n  Estimated done around \(Clock.time(noon + 3600)). 1 job not counted, because nobody knows when it is done"
+            ))
+    }
+
     @Test("After uninstalling, it says what is left and where")
     func uninstalled() {
         let home = BullpenHome(environment: ["BULLPEN_HOME": "/tmp/none"])
@@ -320,7 +344,9 @@ struct WatchTests {
         #expect(
             report.framesDone == 6 && report.framesTotal == 10 && report.missing == FrameSet([7, 8, 9, 10]))
         #expect(report.secondsPerFrame == 60)
-        #expect(report.timeLeft == TimeLeft(leastSeconds: 216, mostSeconds: 264, basedOn: .recentFrames))
+        let left = try #require(report.timeLeft)
+        #expect(left.basedOn == .recentFrames, "and the break isn't part of it")
+        #expect(180..<240 ~= left.leastSeconds && 240..<320 ~= left.mostSeconds, "\(left)")
         #expect(report.newest == .init(frame: 6, saved: Date(timeIntervalSince1970: 9000)))
         let little = WatchReport([file(1, 0), file(2, 60)], wanted: nil)
         #expect(little.secondsPerFrame == nil && little.timeLeft == nil && little.framesTotal == nil)

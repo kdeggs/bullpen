@@ -66,7 +66,9 @@ struct SharingTests {
         await shot.finishFrame()
         try await waitUntil("it stopped") { try store.job(job.id)?.state == .cancelled }
         #expect(try store.job(job.id)?.endedAt != nil)
-        #expect(try store.events(of: job.id).last?.text == "Stopped after the frame")
+        try await waitUntil("it says so") {
+            try store.events(of: job.id).last?.text == "Stopped after the frame"
+        }
         made.withLock { $0 = [:] }
         try await engine.resume(job.id)
         _ = try await running("shot")
@@ -184,6 +186,238 @@ struct SharingTests {
         let onCPU = try await engine().report(try #require(try store.job(job.id)), isDetailed: true) { _ in ""
         }
         #expect(onCPU.details?.framesDuringReset == nil)
+    }
+
+    @Test("The queue says when each job should be done, unless somebody has to do something first")
+    func finishTimes() async throws {
+        defer { remove() }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let engine = try engine(clock: { now })
+        let first = try await engine.add(request("first"))
+        _ = try await running("first")
+        let second = try await engine.add(request("second") { $0.expectedSeconds = 600 })
+        let held = try await engine.add(request("held"), placement: .byHand(.hold))
+        let plan = try await engine.finishPlan()
+        #expect(plan.finish[first.id] == (now + 7200)...(now + 7200))
+        #expect(plan.finish[second.id] == (now + 7800)...(now + 7800))
+        #expect(plan.finish[held.id] == nil)
+        let report = try await engine.report(second, plan: plan) { _ in "" }
+        #expect(report.timeLeft?.latestFinish == now + 7800)
+
+        mac.state.withLock { $0.hold = .battery(percent: 5) }
+        await engine.decide()
+        #expect(try await engine.finishPlan().finish.isEmpty, "nobody knows when there is power again")
+        mac.state.withLock { ($0.hold, $0.resets) = (nil, [now]) }
+        await engine.decide()
+        #expect(try await engine.finishPlan().finish[second.id] == (now + 7920)...(now + 7920))
+        for id in [first.id, second.id, held.id] { try await engine.cancel(id) }
+    }
+
+    @Test("Nobody gets a finish time that depends on something nobody can know")
+    func unknownFinish() async throws {
+        defer { remove() }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let engine = try engine(clock: { now })
+        func finish(_ id: JobID) async throws -> ClosedRange<Date>? {
+            try await engine.finishPlan().finish[id]
+        }
+
+        mac.state.withLock { $0.outside = ["Blender"] }
+        let first = try await engine.add(request("first"))
+        #expect(try await finish(first.id) == nil, "somebody else's render has no end that Bullpen knows")
+        mac.state.withLock { ($0.outside, $0.freeDisk) = ([], 1) }
+        await engine.decide()
+        #expect(try await finish(first.id) == nil, "the disk is full")
+        mac.state.withLock { $0.freeDisk = nil }
+        await engine.decide()
+        let render = try await running("first")
+        let second = try await engine.add(request("second") { $0.expectedSeconds = 600 })
+        #expect(try await finish(second.id) == (now + 7800)...(now + 7800))
+
+        try store.record(
+            FrameRecord(job: first.id, frame: 1, state: .done, files: [], seconds: 60, attempts: 1, at: now))
+        try await engine.stop(first.id)
+        #expect(try await finish(first.id) == nil, "it won't be done")
+        #expect(
+            try await finish(second.id) == (now + 660)...(now + 660),
+            "and gives its place away after its frame")
+        await render.finishFrame()
+        _ = try await running("second")
+
+        let tested = try await engine.add(request("tested") { $0.testFrames = FrameSet([1]) })
+        #expect(try await finish(tested.id) == nil, "somebody has to look at its test frames")
+        try await engine.approve(tested.id)
+        #expect(try await finish(tested.id) == (now + 7800)...(now + 7800))
+        for id in [second.id, tested.id] { try await engine.cancel(id) }
+    }
+
+    @Test("The plan knows about GPU steps of a script, and about frames before the first one is done")
+    func planSeesSteps() async throws {
+        defer { remove() }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let engine = try engine(clock: { now })
+        func program(_ pid: Int32) -> ProcessIdentity { .init(pid: pid, startedAt: 1) }
+        let (script, turn) = try await engine.turn(
+            request("script") {
+                ($0.isTurn, $0.frames, $0.folder, $0.workload) = (true, nil, nil, .cpu)
+            }, caller: program(1))
+        #expect(await turn.itsTurn())
+        mac.state.withLock { _ = $0.stillRunning.insert(program(10)) }
+        _ = try await engine.step(UUID(), of: script, caller: program(10), ancestors: [], workload: .gpu)
+        let next = try await engine.add(request("next") { $0.expectedSeconds = 1000 })
+        #expect(await engine.state(of: next).reason == "Queued behind script")
+        #expect(try await engine.finishPlan().finish[next.id]?.upperBound == now + 8200)
+        mac.state.withLock { _ = $0.stillRunning.remove(program(10)) }
+        await engine.stepEnded(program(10))
+        await engine.endTurn(script, .finished)
+        _ = try await running("next")
+
+        // Nobody has seen a frame of it yet. A third of its time is one of its three frames.
+        let quick = try await engine.add(
+            request("quick") { ($0.expectedSeconds, $0.frames) = (60, FrameSet([1])) })
+        let finish = try await engine.finishPlan().finish[quick.id]?.upperBound.timeIntervalSince(now) ?? 0
+        #expect(390..<400 ~= finish, "\(finish)")
+        for id in [next.id, quick.id] { try await engine.cancel(id) }
+    }
+
+    @Test("Finish times follow the set hours, one job at a time, and a script from before a restart")
+    func plannedLikeItRuns() async throws {
+        defer { remove() }
+        let noon = try #require(
+            Calendar.current.date(from: DateComponents(year: 2027, month: 1, day: 4, hour: 12)))
+        let script = ProcessIdentity(pid: 20, startedAt: 1)
+        let old = try store.add(
+            request("script") { ($0.isTurn, $0.frames, $0.workload) = (true, nil, .cpu) }, at: noon - 7000)
+        try store.change(old.id) {
+            ($0.state, $0.startedAt, $0.findings.program) = (.rendering, noon - 7000, script)
+        }
+        mac.state.withLock { _ = $0.stillRunning.insert(script) }
+        var settings = Settings()
+        settings.hours = .init(start: 22 * 60, end: 7 * 60)
+        let engine = try engine(settings, clock: { noon })
+        await engine.decide()
+        func finish(_ id: JobID) async throws -> Date? {
+            try await engine.finishPlan().finish[id]?.upperBound
+        }
+        #expect(try await finish(old.id) == noon + 200, "it has run for 7000 of its 7200 seconds")
+        let long = try await engine.add(request("long"))
+        #expect(try await finish(long.id) == noon + 12 * 3600)
+
+        mac.state.withLock { $0.idle = 10 }
+        let short = try await engine.add(request("short") { ($0.expectedSeconds, $0.workload) = (600, .cpu) })
+        #expect(await engine.state(of: short).reason == "Queued behind script")
+        #expect(
+            try await finish(short.id) == noon + 800, "somebody uses the Mac, so it comes after the script")
+        for id in [old.id, long.id, short.id] { try await engine.cancel(id) }
+    }
+
+    @Test("A frame in progress and loading the scene are part of the time left")
+    func currentAndLoading() async throws {
+        defer { remove() }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        mac.state.withLock { $0.hold = .queuePaused }
+        let engine = try engine(clock: { now })
+        let job = try await engine.add(request("shot") { $0.frames = try? FrameSet(parsing: "1-40") })
+        for frame in 1...30 {
+            try store.record(
+                FrameRecord(
+                    job: job.id, frame: frame, state: .done, files: [], seconds: 60, attempts: 1,
+                    at: now + Double(frame)))
+        }
+        func most() async throws -> Double {
+            let now = try #require(try store.job(job.id))
+            let left = try await engine.report(now) { _ in "" }.timeLeft
+            return try #require(left).mostSeconds
+        }
+        let without = try await most()
+        try store.change(job.id) { $0.findings.loadingSeconds = 500 }
+        #expect(try await most() == without + 500)
+        try store.forget([30], of: job.id)
+        #expect(try await most() > without + 540, "it notices that a frame is gone")
+    }
+
+    @Test("The scheduler and the time left use the same forecast, and the frame in progress counts")
+    func oneForecast() async throws {
+        defer { remove() }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let engine = try engine(clock: { now })
+        let job = try await engine.add(request("shot") { $0.frames = try? FrameSet(parsing: "1-21") })
+        let shot = try await running("shot")
+        // The heavy part is at the end, and the last frames say nothing about it.
+        for (index, frame) in [1, 21, 11, 2, 3, 4, 5, 6].enumerated() {
+            let seconds = frame == 21 ? 600.0 : frame == 11 ? 300 : 60
+            try store.record(
+                FrameRecord(
+                    job: job.id, frame: frame, state: .done, files: [], seconds: seconds, attempts: 1,
+                    at: now + Double(index)))
+        }
+        let known = try #require(try store.job(job.id))
+        func left() async throws -> TimeLeft {
+            try #require(try await engine.report(known) { _ in "" }.timeLeft)
+        }
+        let before = try await left()
+        guard case .seconds(let seconds) = await engine.forecast(known, isOpen: true) else {
+            return #expect(Bool(false))
+        }
+        #expect(before.leastSeconds < seconds && seconds < before.mostSeconds)
+        #expect(seconds > 3000, "13 frames as heavy as the last few would take 780 seconds")
+
+        // Half of frame 7 took 500 seconds, although it lies between light ones.
+        shot.frame.withLock { $0 = .init(frame: 7, began: now - 500, samplesDone: 64, samples: 128) }
+        #expect(try await left().mostSeconds > before.mostSeconds + 300)
+        try await engine.cancel(job.id)
+    }
+
+    @Test("It says why frames take longer only if something began when they did")
+    func slowdown() async throws {
+        defer { remove() }
+        let time = Shared(Date(timeIntervalSince1970: 1_800_000_000))
+        let engine = try engine(clock: { time.withLock { $0 } })
+        let job = try await engine.add(request("shot") { $0.frames = try? FrameSet(parsing: "1-100") })
+        _ = try await running("shot")
+        var frame = 0
+        func render(_ seconds: Double, _ count: Int) throws {
+            for _ in 0..<count {
+                frame += 1
+                time.withLock { $0 += seconds }
+                try store.record(
+                    FrameRecord(
+                        job: job.id, frame: frame, state: .done, files: [], seconds: seconds, attempts: 1,
+                        at: time.withLock { $0 }))
+            }
+        }
+        func reason() async throws -> String? {
+            await engine.decide()
+            return try await engine.report(try #require(try store.job(job.id))) { _ in "" }.timeLeft?.slowdown
+        }
+        let early = try await engine.add(request("early") { $0.workload = .cpu })
+        _ = try await running("early")
+        try render(10, 14)
+        try render(20, 3)
+        #expect(try await reason() == nil, "the job beside it was there before")
+        let export = try await engine.add(request("export") { $0.workload = .cpu })
+        _ = try await running("export")
+        #expect(try await reason() == nil, "it began after the slow frames")
+        try render(40, 3)
+        #expect(try await reason() == "Frames take longer while export runs beside it")
+        for id in [early.id, export.id] { try await engine.cancel(id) }
+        try render(10, 14)
+        #expect(try await reason() == nil)
+        mac.state.withLock { $0.outside = ["Blender"] }
+        await engine.decide()
+        // Another decision may have been under way, and this one comes right after it.
+        try await settle()
+        try render(20, 3)
+        #expect(
+            try await reason() == "Frames take longer while Blender, started outside Bullpen, uses the GPU")
+        mac.state.withLock { $0.outside = [] }
+        try render(10, 14)
+        mac.state.withLock { $0.isHot = true }
+        await engine.decide()
+        try await settle()
+        try render(20, 3)
+        #expect(try await reason() == "Frames take longer while the Mac is hot")
+        try await engine.cancel(job.id)
     }
 
     @Test("While somebody uses the Mac, one job runs at a time, whatever it uses")
@@ -318,8 +552,16 @@ struct SharingTests {
         }
         let left = try #require(try await engine.report(job) { _ in "" }.timeLeft)
         #expect(left.basedOn == .recentFrames)
-        #expect(left.leastSeconds < 7200 && left.leastSeconds > 6500)
-        #expect(left.mostSeconds > 7200 && left.mostSeconds < 7900)
+        #expect(left.leastSeconds < 7200 && left.leastSeconds > 3600)
+        #expect(left.mostSeconds > 7200 && left.mostSeconds < 14400)
+        for frame in 4...53 {
+            try store.record(
+                FrameRecord(
+                    job: job.id, frame: frame, state: .done, files: [], seconds: 72, attempts: 1, at: Date()))
+        }
+        let later = try #require(try await engine.report(job) { _ in "" }.timeLeft)
+        #expect(later.leastSeconds < 3600 && later.leastSeconds > 3200, "it narrows as frames finish")
+        #expect(later.mostSeconds > 3600 && later.mostSeconds < 4100)
     }
 
     @Test("The time left of a whole job counts down, and ends when nobody knows any more")

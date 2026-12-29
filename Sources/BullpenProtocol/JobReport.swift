@@ -159,6 +159,12 @@ public struct TimeLeft: Codable, Hashable, Sendable {
     public var leastSeconds: Double
     public var mostSeconds: Double
     public var basedOn: Basis
+    /// When the job should be done, with everything that comes before it. Missing while nobody can say, such as for a
+    /// paused job.
+    public var earliestFinish: Date?
+    public var latestFinish: Date?
+    /// Why it takes longer than before, in one sentence, if a reading of the Mac shows a likely reason.
+    public var slowdown: String?
 
     public init(leastSeconds: Double, mostSeconds: Double, basedOn: Basis) {
         self.leastSeconds = leastSeconds

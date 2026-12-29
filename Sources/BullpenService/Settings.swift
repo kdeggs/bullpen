@@ -19,6 +19,20 @@ public struct Settings: Hashable, Sendable {
         public func contains(minute: Int) -> Bool {
             start <= end ? (start..<end).contains(minute) : minute >= start || minute < end
         }
+
+        func contains(_ date: Date, _ calendar: Calendar = .current) -> Bool {
+            let time = calendar.dateComponents([.hour, .minute], from: date)
+            return contains(minute: (time.hour ?? 0) * 60 + (time.minute ?? 0))
+        }
+
+        /// The next time they begin or end.
+        func nextChange(after date: Date, _ calendar: Calendar = .current) -> Date {
+            [start, end].compactMap { minute in
+                calendar.nextDate(
+                    after: date, matching: DateComponents(hour: minute / 60, minute: minute % 60, second: 0),
+                    matchingPolicy: .nextTime)
+            }.min() ?? .distantFuture
+        }
     }
 
     public var limits = Limits()

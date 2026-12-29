@@ -23,23 +23,34 @@ struct StatusCommand: AsyncParsableCommand {
         Out.line(Self.text(status, style))
     }
 
-    static func text(_ status: StatusAsk.Answer, _ style: Style) -> String {
+    static func text(_ status: StatusAsk.Answer, _ style: Style, now: Date = Date()) -> String {
         if status.rendering.isEmpty, status.line.isEmpty, status.ended.isEmpty {
             return "No renders yet. To add one:  bullpen add -- <command>"
         }
         var parts: [String] = []
         func add(_ title: String, _ jobs: [JobReport]) {
             if !jobs.isEmpty {
-                parts.append(([style.bold(title)] + jobs.map { row($0, style) }).joined(separator: "\n"))
+                parts.append(
+                    ([style.bold(title)] + jobs.map { row($0, style, now: now) }).joined(separator: "\n"))
             }
         }
         add("Running", status.rendering)
         add("Waiting", status.line)
+        if let finish = status.finish, status.rendering.count + status.line.count > 1 {
+            let when = Describe.finish(finish.earliest, finish.latest, now: now)
+            let unknown = finish.unknownJobs
+            let without =
+                unknown == 0
+                ? nil
+                : "\(Words.count(unknown, "job")) not counted, because nobody knows when \(unknown == 1 ? "it is" : "they are") done"
+            let words = [when.map { "Estimated \($0)" }, without].compactMap(\.self)
+            parts.append("\(style.bold("Whole queue"))\n  \(words.joined(separator: ". "))")
+        }
         add("Recent", Array(status.ended.prefix(5)))
         return parts.joined(separator: "\n\n")
     }
 
-    static func row(_ job: JobReport, _ style: Style) -> String {
+    static func row(_ job: JobReport, _ style: Style, now: Date = Date()) -> String {
         let start = "  \(style.dim("\(job.job)".padded(5)))\(style.bold(job.name.padded(18))) "
         let frames = (Describe.frames(job) ?? "").padded(13)
         switch job.state {
@@ -47,7 +58,14 @@ struct StatusCommand: AsyncParsableCommand {
             let bar = job.framesTotal.map {
                 style.bar(Double(job.framesDone ?? 0) / Double(max(1, $0)), width: 20) + "  "
             }
-            let left = job.timeLeft.map { style.bold(Describe.timeLeft($0)) + style.dim(" left") } ?? ""
+            let left =
+                job.timeLeft.map { left in
+                    style.bold(Describe.timeLeft(left)) + style.dim(" left")
+                        + style.dim(
+                            Describe.finish(left.earliestFinish, left.latestFinish, now: now).map {
+                                ", \($0)"
+                            } ?? "")
+                } ?? ""
             return start + (bar ?? "") + frames + left + (job.reason.map { "   " + style.warn($0) } ?? "")
         case .finished:
             let took = job.startedAt.flatMap { start in
@@ -59,7 +77,14 @@ struct StatusCommand: AsyncParsableCommand {
         case .cancelled: return start + frames + style.dim("Cancelled")
         default:
             let words = job.reason ?? Describe.state(job)
-            let left = job.timeLeft.map { style.dim(", estimated \(Describe.timeLeft($0))") } ?? ""
+            let left =
+                job.timeLeft.map { left in
+                    style.dim(", estimated \(Describe.timeLeft(left))")
+                        + style.dim(
+                            Describe.finish(left.earliestFinish, left.latestFinish, now: now).map {
+                                ", \($0)"
+                            } ?? "")
+                } ?? (job.state == .waiting ? style.dim(", time unknown") : "")
             return start + frames + (job.state == .waiting ? style.dim(words) : style.warn(words)) + left
         }
     }
@@ -138,6 +163,12 @@ struct ShowCommand: AsyncParsableCommand {
         field(
             "Time left",
             job.timeLeft.map { "Estimated \(Describe.timeLeft($0)), \(Describe.basis($0.basedOn))" })
+        field(
+            "Finish",
+            Describe.finish(job.timeLeft?.earliestFinish, job.timeLeft?.latestFinish).map {
+                "Estimated \($0)"
+            })
+        field("Slower", job.timeLeft?.slowdown.map(style.warn))
         field("Priority", job.placement?.description)
         field("Waits for", details?.waitsFor.map { $0.map { "job \($0)" }.joined(separator: ", ") })
         field("Next", details?.pausesFor.map { "Pauses after this frame for job \($0)" })

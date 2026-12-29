@@ -16,6 +16,27 @@ struct SimulatedNightTests {
         #expect(night.broken.isEmpty, "Seed \(seed): \(night.broken.prefix(3).joined(separator: "; "))")
         #expect(night.unfinished.isEmpty, "Seed \(seed) never finished \(night.unfinished)")
     }
+
+    @Test("If everything about the jobs is known, the plan says when they are done")
+    func plan() {
+        var (all, off) = (0, [String]())
+        for seed in 0..<nights / 2 {
+            var night = Night(seed: seed)
+            night.bringEverythingAtOnce()
+            let (plan, start) = (night.plan, night.now)
+            night.run()
+            for (id, end) in night.ends {
+                all += 1
+                let real = end.timeIntervalSince(start)
+                let said = plan.finish[id].map { $0.upperBound.timeIntervalSince(start) } ?? -1
+                if abs(real - said) > 120 + real * 0.02 {
+                    off.append("seed \(seed), job \(id): \(Int(real)) s, not \(Int(said))")
+                }
+            }
+        }
+        // A few seconds can decide whether a job is still a quick one, and then the rest of the night is another one.
+        #expect(off.count * 20 < all, "\(off.count) of \(all): \(off.prefix(5).joined(separator: "; "))")
+    }
 }
 
 private struct Night {
@@ -75,6 +96,32 @@ private struct Night {
         arriving.sort { $0.at < $1.at }
     }
 
+    /// No job arrives later, and each one is as long and as big as it says.
+    mutating func bringEverythingAtOnce() {
+        for index in arriving.indices {
+            arriving[index].at = now
+            var facts = arriving[index].work.facts
+            let work = arriving[index].work
+            facts.memoryNeed = work.realNeed
+            facts.forecast = .seconds(Double(work.frames) * work.frameTime + facts.loadingTime)
+            arriving[index].work.facts = facts
+        }
+    }
+
+    var plan: FinishPlan {
+        let jobs = arriving.map(\.work)
+        return FinishPlan(
+            QueueSnapshot(
+                now: now, mac: MacState(totalMemory: total, freeMemory: total), limits: limits,
+                jobs: jobs.map(\.facts)),
+            Dictionary(
+                uniqueKeysWithValues: jobs.map { work in
+                    let rest = Double(work.frames) * work.frameTime + work.facts.loadingTime
+                    return (work.facts.id, .init(rest: rest...rest, frame: work.frameTime))
+                }))
+    }
+
+    var ends: [JobID: Date] = [:]
     var used: Int64 { work.values.reduce(0) { $0 + $1.facts.memoryUsed } }
 
     mutating func run() {
@@ -201,6 +248,7 @@ private struct Night {
             job.facts.forecast = .seconds(Double(job.frames) * job.frameTime)
             if job.frames == 0 {
                 work[id] = nil
+                ends[id] = now
                 continue
             }
             if case .rendering(let guest?) = job.facts.phase {

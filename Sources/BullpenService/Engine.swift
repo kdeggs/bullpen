@@ -75,6 +75,14 @@ public actor Engine {
     private(set) var isKeptAwake = false
     /// What keeps every job from rendering, as of the last look at the Mac.
     private var hold: MacHold?
+    private var outsideSince: Date?
+    private var lastReading: MacReading?
+    /// Goes up with every decision.
+    private var decisions = 0
+    private var plan: (decision: Int, task: Task<FinishPlan, Never>)?
+    private var isHot = false
+    private var hotSince: Date?
+    private var progress: [JobID: Progress] = [:]
     /// Resets up to here have been dealt with.
     private var lastReset: Date
     /// Reports with a time that hasn't come yet. The clock was wrong when they were written.
@@ -216,7 +224,13 @@ public actor Engine {
         let until = min(resumesAt, lastReset.addingTimeInterval(settings.resetWait))
         let waitsForGPU = until > now
         hold = waitsForGPU ? .recoveringFromGPUReset(until: until) : settings.hold(reading)
+        lastReading = reading
+        decisions += 1
         outside = reading.outsideGPUJobs
+        outsideSince = outside.isEmpty ? nil : outsideSince ?? now
+        isHot = reading.isHot
+        hotSince = isHot ? hotSince ?? now : nil
+        progress = progress.filter { queued.contains($0.key) }
         isOneAtATime = settings.isOneAtATime(reading)
         let decision = decide(
             jobs.compactMap { facts(for: $0, reading, now: now) }, reading, queued: queued,
@@ -224,7 +238,8 @@ public actor Engine {
             now: now)
         reasons = decision.waiting
         if reading.outsideGPUJobs.isEmpty,
-            let own = leftOver.filter({ !$1.isStandingStill }).keys.filter(hasGPU).min()
+            let own = leftOver.filter({ !$1.isStandingStill }).keys.filter({ isOneAtATime || hasGPU($0) })
+                .min()
                 ?? steps.running.keys.min()
         {
             // A program of ours that outlasted its job, or the service that started it, is nothing from outside.
@@ -291,19 +306,7 @@ public actor Engine {
         var limits = limits
         // One job at a time is what one GPU job at a time does, when every job counts as one.
         if isOneAtATime { limits.graphicsJobs = 1 }
-        // Steps that run count with the job around them. If that one stands still or is over, they count themselves.
-        var stray = 0
-        for id in steps.running.keys where leftOver[id]?.workload != .gpu {
-            let isResting = steps.resting.contains(id)
-            if let index = facts.firstIndex(where: { $0.id == id }), facts[index].isRendering || isResting {
-                // One that stands still at a checkpoint goes on with the GPU.
-                facts[index].workload = .gpu
-            } else if isResting {
-                continue
-            } else if leftOver[id] == nil || !isOneAtATime {
-                stray += 1
-            }
-        }
+        let stray = countSteps(&facts)
         let outside = reading.outsideGPUJobs.count + stray
         let (real, onRecord) = (facts, leftOver.filter { !$1.isStandingStill })
         func snapshot(lentTo lent: Set<JobID>) -> QueueSnapshot {
@@ -337,6 +340,24 @@ public actor Engine {
             if lent.contains(id) || steps.running[id] != nil || hasGPU(id) { startSteps(of: id) }
         }
         return decision
+    }
+
+    /// Steps that run on the GPU count with the job around them. Returns how many count themselves, because that job stands
+    /// still or is over.
+    private func countSteps(_ facts: inout [JobFacts]) -> Int {
+        var stray = 0
+        for id in steps.running.keys where leftOver[id]?.workload != .gpu {
+            let isResting = steps.resting.contains(id)
+            if let index = facts.firstIndex(where: { $0.id == id }), facts[index].isRendering || isResting {
+                // One that stands still at a checkpoint goes on with the GPU.
+                facts[index].workload = .gpu
+            } else if isResting {
+                continue
+            } else if leftOver[id] == nil || !isOneAtATime {
+                stray += 1
+            }
+        }
+        return stray
     }
 
     /// Whether the place of a job is one on the GPU.
@@ -438,8 +459,7 @@ public actor Engine {
     /// Long renders wait for their hours, if the owner set any. So does one that nobody can estimate.
     private func mayRun(_ job: JobRecord, isOpen: Bool, now: Date) -> Bool {
         guard let hours = settings.hours else { return true }
-        let time = Calendar.current.dateComponents([.hour, .minute], from: now)
-        if hours.contains(minute: (time.hour ?? 0) * 60 + (time.minute ?? 0)) { return true }
+        if hours.contains(now) { return true }
         switch forecast(job, isOpen: isOpen) {
         case .seconds(let seconds): return seconds <= Settings.longRender
         case .needsTrial, .unknown: return false
@@ -448,14 +468,17 @@ public actor Engine {
 
     private func freeSpace(_ folder: String?) -> Int64? { folder.flatMap(mac.freeSpace) }
 
-    private func forecast(_ job: JobRecord, isOpen: Bool) -> Forecast {
-        let known = (try? store.frames(of: job.id)) ?? []
-        let times = known.sorted { $0.at < $1.at }.compactMap(\.seconds).suffix(10)
-        let left = job.frames.map { $0.subtracting(FrameSet(known.map(\.frame))).count }
+    func forecast(_ job: JobRecord, isOpen: Bool) -> Forecast {
+        let progress = try? progress(of: job)
+        let left = job.frames.map { $0.subtracting(progress?.over ?? FrameSet()).count }
         let loading = isOpen ? 0 : job.findings.loadingSeconds ?? 0
-        if let left, !times.isEmpty {
-            let average = times.reduce(0, +) / Double(times.count)
-            return .seconds(Double(left) * average + loading)
+        // The middle, because the ends of the range are there for doubt.
+        if let estimate = estimate(job) {
+            let (least, most) = (estimate.least, estimate.most)
+            return .seconds(least > 0 ? (least * most).squareRoot() : most / 2)
+        }
+        if let left, let done = progress?.done, !done.isEmpty {
+            return .seconds(Double(left) * done.reduce(0) { $0 + $1.seconds } / Double(done.count) + loading)
         }
         if let expected = job.request.expectedSeconds { return .seconds(expected) }
         if let left, let past = job.findings.pastSecondsPerFrame {
@@ -1187,7 +1210,8 @@ public actor Engine {
 
     /// A job as clients see it.
     public func report(
-        _ job: JobRecord, isDetailed: Bool = false, log: @Sendable (JobRecord) -> String
+        _ job: JobRecord, isDetailed: Bool = false, plan: FinishPlan? = nil,
+        log: @Sendable (JobRecord) -> String
     ) async throws -> JobReport {
         let known = try store.frames(of: job.id)
         let done = known.filter { $0.state == .done }
@@ -1203,7 +1227,12 @@ public actor Engine {
             report.framesDone = done.count
             report.framesTotal = frames.count
         }
-        if !job.state.hasEnded { report.timeLeft = timeLeft(job, known) }
+        if !job.state.hasEnded {
+            report.timeLeft = timeLeft(job)
+            let finish = plan?.finish[job.id]
+            report.timeLeft?.earliestFinish = finish?.lowerBound
+            report.timeLeft?.latestFinish = finish?.upperBound
+        }
         if job.placement != .automatic { report.placement = job.placement }
         let isStanding = job.state == .paused && active[job.id] == nil && !isRunningFromBefore(job.id)
         if isStanding || job.state == .needsApproval || state == .held || needsSomeone(job.id) {
@@ -1311,29 +1340,177 @@ public actor Engine {
         return others.first { job in line.firstIndex(of: job.id).map { $0 > new && $0 < now } ?? false }
     }
 
+    // MARK: Time left
+
+    /// What a job has done so far, as far as forecasts need it.
+    private struct Progress {
+        var changes: Int
+        /// Finished or set aside.
+        var over: FrameSet
+        /// In the order they finished.
+        var done: [TimeEstimate.Frame]
+        /// When the last few of them finished.
+        var ends: [Date]
+    }
+
+    /// Read once after every change, because clients ask for the whole queue all the time.
+    private func progress(of job: JobRecord) throws -> Progress {
+        let changes = store.frameChanges(of: job.id)
+        if let known = progress[job.id], known.changes == changes { return known }
+        let frames = try store.frameTimes(of: job.id)
+        let done = frames.filter { $0.isDone && $0.seconds != nil }
+        let found = Progress(
+            changes: changes, over: FrameSet(frames.map(\.frame)),
+            done: done.map { .init($0.frame, seconds: $0.seconds!) }, ends: done.suffix(20).map(\.at))
+        progress[job.id] = found
+        return found
+    }
+
+    /// What the finished frames say about the rest.
+    private func estimate(_ job: JobRecord) -> TimeEstimate? {
+        guard let frames = job.frames, let progress = try? progress(of: job) else { return nil }
+        let running = active[job.id]
+        let current = running?.performance?.current.map { frame in
+            TimeEstimate.Current(
+                frame.frame, elapsed: clock().timeIntervalSince(frame.began),
+                progress: frame.samplesDone.flatMap { done in
+                    frame.samples.map { Double(done) / Double(max(1, $0)) }
+                })
+        }
+        let isOpen = running.map { $0.mustRender || $0.isLoaded } ?? false
+        return TimeEstimate(
+            done: progress.done, left: frames.subtracting(progress.over), current: current,
+            loading: isOpen ? 0 : job.findings.loadingSeconds ?? 0)
+    }
+
+    /// A likely reason why the last frames took longer than the ones before: something that began in between and still
+    /// goes on. Never one that no reading shows.
+    private func slowdown(_ job: JobRecord) -> String? {
+        guard active[job.id]?.mustRender == true, let progress = try? progress(of: job) else { return nil }
+        let frames = Array(zip(progress.done.suffix(progress.ends.count), progress.ends).suffix(13))
+        func middle(_ frames: some Collection<(TimeEstimate.Frame, Date)>) -> Double {
+            frames.map(\.0.seconds).sorted()[frames.count / 2]
+        }
+        let (before, slow) = (frames.dropLast(3), frames.suffix(3))
+        // What began long before the first slow frame isn't the reason. The frame before that can have been under way.
+        guard before.count >= 3, middle(slow) > 1.25 * middle(before), let first = before.last,
+            let firstSlow = slow.first
+        else { return nil }
+        func fits(_ since: Date?) -> Bool {
+            since.map { $0 > first.1.addingTimeInterval(-first.0.seconds) && $0 < firstSlow.1 } ?? false
+        }
+        if let other = outside.first, fits(outsideSince) {
+            return "Frames take longer while \(other), started outside Bullpen, uses the GPU"
+        }
+        let beside = active.filter {
+            $0.key != job.id && $0.value.mustRender && fits($0.value.renderingSince)
+        }
+        if let name = beside.keys.min().flatMap({ try? store.job($0) })?.request.name {
+            return "Frames take longer while \(name) runs beside it"
+        }
+        return isHot && fits(hotSince) ? "Frames take longer while the Mac is hot" : nil
+    }
+
+    /// When each job should be done, as far as anybody can know. The scheduler runs through the queue as it is now.
+    ///
+    /// A long queue takes a moment, and clients ask all the time. So it is worked out once after each decision, and not
+    /// while the queue waits for it.
+    public func finishPlan() async throws -> FinishPlan {
+        if let plan, plan.decision == decisions { return await plan.task.value }
+        let ask = try planned()
+        let task = Task.detached(priority: .utility) { ask?() ?? FinishPlan() }
+        plan = (decisions, task)
+        return await task.value
+    }
+
+    /// The queue as it is now, ready to be planned. Nil while nobody can know anything.
+    private func planned() throws -> (@Sendable () -> FinishPlan)? {
+        guard let reading = lastReading else { return nil }
+        let now = clock()
+        var start = now
+        switch hold {
+        case .recoveringFromGPUReset(let until): start = max(start, until)
+        case nil: break
+        // Nobody knows for how long.
+        default: return nil
+        }
+        let queue = try store.queue()
+        var facts = queue.compactMap { self.facts(for: $0, reading, now: now) }
+        var limits = limits
+        if isOneAtATime {
+            limits.graphicsJobs = 1
+            for index in facts.indices { facts[index].workload = .gpu }
+        }
+        let stray = countSteps(&facts)
+        var (work, left): ([JobID: FinishPlan.Work], [FinishPlan.LeftOver]) = ([:], [])
+        for job in queue {
+            let rest = timeLeft(job).map { $0.leastSeconds...max($0.leastSeconds, $0.mostSeconds) }
+            if let program = leftOver[job.id], !program.isStandingStill {
+                left.append(
+                    .init(id: job.id, rest: rest, usesGPU: isOneAtATime || job.request.workload == .gpu))
+                continue
+            }
+            // It stops for somebody to look at its test frames.
+            let needsSomebody = job.request.testFrames != nil && !job.isApproved
+            let progress = try? progress(of: job)
+            let count = job.frames.map { $0.subtracting(progress?.over ?? FrameSet()).count } ?? 1
+            // Before the first one is finished, all frames count as alike.
+            let frame =
+                job.isWhole
+                ? nil
+                : progress?.done.last?.seconds ?? job.findings.pastSecondsPerFrame
+                    ?? rest.map { ($0.lowerBound + $0.upperBound) / 2 / Double(max(1, count)) }
+            work[job.id] = .init(
+                rest: needsSomebody ? nil : rest, frame: frame,
+                untilFrameEnd: untilFrameEnd(job, usual: frame),
+                began: active[job.id]?.began,
+                leaves: job.state == .paused ? .pauses : job.state == .stopping ? .ends : nil)
+        }
+        let snapshot = QueueSnapshot(
+            now: start,
+            mac: MacState(
+                totalMemory: reading.totalMemory, freeMemory: reading.freeMemory,
+                outsideGraphicsJobs: reading.outsideGPUJobs.count + stray + left.count(where: \.usesGPU)),
+            limits: limits, order: settings.order, jobs: facts,
+            standingStill: Set(queue.map(\.id)).subtracting(facts.map(\.id)))
+        let hours = settings.hours.map { hours in
+            FinishPlan.Hours(
+                longRender: Settings.longRender, contains: { hours.contains($0) },
+                nextChange: { hours.nextChange(after: $0) })
+        }
+        return { [work, left] in FinishPlan(snapshot, work, leftOver: left, hours: hours) }
+    }
+
+    /// Seconds until the frame that is rendering should be done.
+    private func untilFrameEnd(_ job: JobRecord, usual: Double?) -> Double? {
+        guard let current = active[job.id]?.performance?.current else { return nil }
+        let elapsed = max(0, clock().timeIntervalSince(current.began))
+        if let done = current.samplesDone, let all = current.samples, done * 5 >= all, done > 0 {
+            return elapsed * Double(all - done) / Double(done)
+        }
+        return usual.map { max(0, $0 - elapsed) }
+    }
+
     /// Hidden until there is something real to go by.
-    private func timeLeft(_ job: JobRecord, _ known: [FrameRecord]) -> TimeLeft? {
+    private func timeLeft(_ job: JobRecord) -> TimeLeft? {
         guard !job.request.isTurn || job.request.expectedSeconds != nil else { return nil }
-        let times = known.filter { $0.state == .done }.sorted { $0.at < $1.at }.compactMap(\.seconds).suffix(
-            10)
-        let left = job.frames.map { Double($0.subtracting(FrameSet(known.map(\.frame))).count) }
-        if let left, times.count >= 3 {
-            let average = times.reduce(0, +) / Double(times.count)
-            let spread = times.reduce(0) { $0 + ($1 - average) * ($1 - average) } / Double(times.count - 1)
-            // How far off the average may be, and how much the frames ahead vary among themselves.
-            let doubt = 2 * (spread / Double(times.count) + spread / max(1, left)).squareRoot()
-            let margin = max(doubt, average * 0.05)
-            let begun = active[job.id]?.performance?.current.map { clock().timeIntervalSince($0.began) } ?? 0
-            let ahead = max(0, left * average - min(begun, average))
-            return TimeLeft(
-                leastSeconds: (max(0, ahead - left * margin)).rounded(),
-                mostSeconds: (ahead + left * margin).rounded(), basedOn: .recentFrames)
+        if let estimate = estimate(job) {
+            var left = TimeLeft(
+                leastSeconds: estimate.least.rounded(), mostSeconds: estimate.most.rounded(),
+                basedOn: .recentFrames)
+            left.slowdown = slowdown(job)
+            return left
+        }
+        let left = (try? progress(of: job)).flatMap { progress in
+            job.frames.map { Double($0.subtracting(progress.over).count) }
         }
         // What a whole job takes, less the time it has run. Once that is used up, nobody knows any more.
         let begun =
             active[job.id].map { one in
                 one.rendered + (one.renderingSince.map { clock().timeIntervalSince($0) } ?? 0)
-            } ?? 0
+            }
+            // A script from before a restart has run since then.
+            ?? (leftOver[job.id] == nil ? nil : job.startedAt.map { clock().timeIntervalSince($0) }) ?? 0
         func rest(_ least: Double, _ most: Double, _ basis: TimeLeft.Basis) -> TimeLeft? {
             guard most > begun else { return nil }
             return TimeLeft(
