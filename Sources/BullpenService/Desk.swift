@@ -251,7 +251,7 @@ public actor Desk {
         if !finish.isEmpty || others > 0 {
             answer.finish = .init(
                 earliest: finish.map(\.lowerBound).max(), latest: finish.map(\.upperBound).max(),
-                unknownJobs: others)
+                unknownJobs: max(0, others))
         }
         return answer
     }

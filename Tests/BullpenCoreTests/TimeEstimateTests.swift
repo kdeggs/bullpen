@@ -34,7 +34,7 @@ struct TimeEstimateTests {
     func recorded(_ step: Int, _ isBackwards: Bool) throws {
         var (inside, all) = (0, 0)
         for render in RecordedRenders.all {
-            // The same frames the other way round are another shot, which nobody has looked at to choose the numbers.
+            // Backwards, a shot that gets heavier becomes one that gets lighter.
             let seconds = isBackwards ? render.seconds.reversed() : render.seconds
             let result = try replay(seconds, every: step)
             (inside, all) = (inside + result.inside, all + result.all)

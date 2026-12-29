@@ -25,29 +25,13 @@ public struct Settings: Hashable, Sendable {
             return contains(minute: (time.hour ?? 0) * 60 + (time.minute ?? 0))
         }
 
-        /// The next moment within these hours, which can be this one.
-        func opening(_ date: Date, _ calendar: Calendar = .current) -> Date {
-            contains(date, calendar) ? date : Self.next(start, after: date, calendar)
-        }
-
-        private static func next(_ minute: Int, after date: Date, _ calendar: Calendar) -> Date {
-            calendar.nextDate(
-                after: date, matching: DateComponents(hour: minute / 60, minute: minute % 60, second: 0),
-                matchingPolicy: .nextTime) ?? .distantFuture
-        }
-
-        /// When something ends that takes so many seconds and only goes on within these hours.
-        func end(from start: Date, after seconds: Double, _ calendar: Calendar = .current) -> Date {
-            var (now, left) = (opening(start, calendar), seconds)
-            // A year of nights is enough for any answer.
-            for _ in 0..<366 {
-                let close = Self.next(end, after: now, calendar)
-                let length = close.timeIntervalSince(now)
-                if left <= length { return now.addingTimeInterval(left) }
-                left -= length
-                now = Self.next(self.start, after: close.addingTimeInterval(-1), calendar)
-            }
-            return .distantFuture
+        /// The next time they begin or end.
+        func nextChange(after date: Date, _ calendar: Calendar = .current) -> Date {
+            [start, end].compactMap { minute in
+                calendar.nextDate(
+                    after: date, matching: DateComponents(hour: minute / 60, minute: minute % 60, second: 0),
+                    matchingPolicy: .nextTime)
+            }.min() ?? .distantFuture
         }
     }
 

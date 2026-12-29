@@ -66,7 +66,9 @@ struct SharingTests {
         await shot.finishFrame()
         try await waitUntil("it stopped") { try store.job(job.id)?.state == .cancelled }
         #expect(try store.job(job.id)?.endedAt != nil)
-        #expect(try store.events(of: job.id).last?.text == "Stopped after the frame")
+        try await waitUntil("it says so") {
+            try store.events(of: job.id).last?.text == "Stopped after the frame"
+        }
         made.withLock { $0 = [:] }
         try await engine.resume(job.id)
         _ = try await running("shot")
@@ -237,7 +239,7 @@ struct SharingTests {
         try await engine.stop(first.id)
         #expect(try await finish(first.id) == nil, "it won't be done")
         #expect(
-            try await finish(second.id) == (now + 600)...(now + 660),
+            try await finish(second.id) == (now + 660)...(now + 660),
             "and gives its place away after its frame")
         await render.finishFrame()
         _ = try await running("second")
@@ -305,6 +307,38 @@ struct SharingTests {
         #expect(try await most() > without + 540, "it notices that a frame is gone")
     }
 
+    @Test("The scheduler and the time left use the same forecast, and the frame in progress counts")
+    func oneForecast() async throws {
+        defer { remove() }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let engine = try engine(clock: { now })
+        let job = try await engine.add(request("shot") { $0.frames = try? FrameSet(parsing: "1-21") })
+        let shot = try await running("shot")
+        // The heavy part is at the end, and the last frames say nothing about it.
+        for (index, frame) in [1, 21, 11, 2, 3, 4, 5, 6].enumerated() {
+            let seconds = frame == 21 ? 600.0 : frame == 11 ? 300 : 60
+            try store.record(
+                FrameRecord(
+                    job: job.id, frame: frame, state: .done, files: [], seconds: seconds, attempts: 1,
+                    at: now + Double(index)))
+        }
+        let known = try #require(try store.job(job.id))
+        func left() async throws -> TimeLeft {
+            try #require(try await engine.report(known) { _ in "" }.timeLeft)
+        }
+        let before = try await left()
+        guard case .seconds(let seconds) = await engine.forecast(known, isOpen: true) else {
+            return #expect(Bool(false))
+        }
+        #expect(before.leastSeconds < seconds && seconds < before.mostSeconds)
+        #expect(seconds > 3000, "13 frames as heavy as the last few would take 780 seconds")
+
+        // Half of frame 7 took 500 seconds, although it lies between light ones.
+        shot.frame.withLock { $0 = .init(frame: 7, began: now - 500, samplesDone: 64, samples: 128) }
+        #expect(try await left().mostSeconds > before.mostSeconds + 300)
+        try await engine.cancel(job.id)
+    }
+
     @Test("It says why frames take longer only if something began when they did")
     func slowdown() async throws {
         defer { remove() }
@@ -342,6 +376,8 @@ struct SharingTests {
         #expect(try await reason() == nil)
         mac.state.withLock { $0.outside = ["Blender"] }
         await engine.decide()
+        // Another decision may have been under way, and this one comes right after it.
+        try await settle()
         try render(20, 3)
         #expect(
             try await reason() == "Frames take longer while Blender, started outside Bullpen, uses the GPU")
@@ -349,6 +385,7 @@ struct SharingTests {
         try render(10, 14)
         mac.state.withLock { $0.isHot = true }
         await engine.decide()
+        try await settle()
         try render(20, 3)
         #expect(try await reason() == "Frames take longer while the Mac is hot")
         try await engine.cancel(job.id)

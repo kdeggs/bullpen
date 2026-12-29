@@ -71,7 +71,9 @@ actor PretendJob: Performance {
     private(set) var closed = 0
     private(set) var isOpen = false
     var isLoaded: Bool { isOpen }
-    nonisolated var current: JobRun.Current? { nil }
+    /// What it says about the frame it renders, if a test wants it to say something.
+    let frame = Shared<JobRun.Current?>(nil)
+    nonisolated var current: JobRun.Current? { frame.withLock { $0 } }
 
     init(_ name: String, frames: Int, isHeld: Bool, counter: Counter) {
         self.name = name

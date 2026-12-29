@@ -76,6 +76,7 @@ public actor Engine {
     /// What keeps every job from rendering, as of the last look at the Mac.
     private var hold: MacHold?
     private var outsideSince: Date?
+    private var lastReading: MacReading?
     private var isHot = false
     private var hotSince: Date?
     private var progress: [JobID: Progress] = [:]
@@ -220,6 +221,7 @@ public actor Engine {
         let until = min(resumesAt, lastReset.addingTimeInterval(settings.resetWait))
         let waitsForGPU = until > now
         hold = waitsForGPU ? .recoveringFromGPUReset(until: until) : settings.hold(reading)
+        lastReading = reading
         outside = reading.outsideGPUJobs
         outsideSince = outside.isEmpty ? nil : outsideSince ?? now
         isHot = reading.isHot
@@ -456,7 +458,7 @@ public actor Engine {
 
     private func freeSpace(_ folder: String?) -> Int64? { folder.flatMap(mac.freeSpace) }
 
-    private func forecast(_ job: JobRecord, isOpen: Bool) -> Forecast {
+    func forecast(_ job: JobRecord, isOpen: Bool) -> Forecast {
         let progress = try? progress(of: job)
         let left = job.frames.map { $0.subtracting(progress?.over ?? FrameSet()).count }
         let loading = isOpen ? 0 : job.findings.loadingSeconds ?? 0
@@ -1380,7 +1382,8 @@ public actor Engine {
             frames.map(\.0.seconds).sorted()[frames.count / 2]
         }
         let (before, slow) = (frames.dropLast(3), frames.suffix(3))
-        guard before.count >= 3, middle(slow) > 1.25 * middle(before), let first = before.first,
+        // What began long before the first slow frame isn't the reason. The frame before that can have been under way.
+        guard before.count >= 3, middle(slow) > 1.25 * middle(before), let first = before.last,
             let firstSlow = slow.first
         else { return nil }
         func fits(_ since: Date?) -> Bool {
@@ -1398,62 +1401,53 @@ public actor Engine {
         return isHot && fits(hotSince) ? "Frames take longer while the Mac is hot" : nil
     }
 
-    /// When each job should be done, as far as anybody can know.
+    /// When each job should be done, as far as anybody can know. The scheduler runs through the queue as it is now.
     public func finishPlan() throws -> FinishPlan {
-        var start = clock()
+        guard let reading = lastReading else { return FinishPlan() }
+        let now = clock()
+        var start = now
         switch hold {
         case .recoveringFromGPUReset(let until): start = max(start, until)
         case nil: break
         // Nobody knows for how long.
-        default: return FinishPlan([], places: 1, from: start)
+        default: return FinishPlan()
         }
-        var (jobs, stuck, leaving): ([(place: Int, job: FinishPlan.Job)], Set<JobID>, [JobID]) = ([], [], [])
-        for job in try store.queue() {
-            let isRendering = active[job.id]?.mustRender == true || leftOver[job.id]?.isStandingStill == false
-            guard isRendering || mayStartByItself(job) else {
-                stuck.insert(job.id)
+        let queue = try store.queue()
+        var facts = queue.compactMap { self.facts(for: $0, reading, now: now) }
+        var limits = limits
+        if isOneAtATime {
+            limits.graphicsJobs = 1
+            for index in facts.indices { facts[index].workload = .gpu }
+        }
+        var (work, left): ([JobID: FinishPlan.Work], [FinishPlan.LeftOver]) = ([:], [])
+        for job in queue {
+            let rest = timeLeft(job).map { $0.leastSeconds...max($0.leastSeconds, $0.mostSeconds) }
+            if let program = leftOver[job.id], !program.isStandingStill {
+                left.append(
+                    .init(id: job.id, rest: rest, usesGPU: isOneAtATime || job.request.workload == .gpu))
                 continue
             }
-            var rest = timeLeft(job).map { $0.leastSeconds...max($0.leastSeconds, $0.mostSeconds) }
             // It stops for somebody to look at its test frames.
-            if job.request.testFrames != nil, !job.isApproved { rest = nil }
-            if [.paused, .stopping].contains(job.state) {
-                // It gives its place away after this frame.
-                leaving.append(job.id)
-                rest = (try? progress(of: job))?.done.last.map { 0...$0.seconds } ?? rest
-            }
-            jobs.append(
-                (
-                    isRendering ? -1 : line.firstIndex(of: job.id) ?? .max,
-                    .init(
-                        id: job.id, rest: rest, workload: isOneAtATime ? .gpu : job.request.workload,
-                        isRendering: isRendering, waitsFor: Set(job.request.waitsFor))
-                ))
+            let needsSomebody = job.request.testFrames != nil && !job.isApproved
+            let frame = (try? progress(of: job))?.done.last?.seconds ?? job.findings.pastSecondsPerFrame
+            work[job.id] = .init(
+                rest: needsSomebody ? nil : rest, frame: job.isWhole ? nil : frame,
+                began: active[job.id]?.began, leaves: [.paused, .stopping].contains(job.state))
         }
-        let hours = settings.hours.map { hours in
-            FinishPlan.Hours(
-                longRender: Settings.longRender, opening: { hours.opening($0) },
-                end: { hours.end(from: $0, after: $1) })
-        }
-        var plan = FinishPlan(
-            jobs.sorted { ($0.place, $0.job.id) < ($1.place, $1.job.id) }.map(\.job), stuck: stuck,
-            places: isOneAtATime ? 1 : limits.graphicsJobs, from: start, hours: hours)
-        for id in leaving { plan.forget(id) }
-        return plan
-    }
-
-    /// Whether a job that isn't rendering goes on without anybody doing something, and without something from outside that
-    /// nobody can foresee.
-    private func mayStartByItself(_ job: JobRecord) -> Bool {
-        guard ![.paused, .needsApproval].contains(job.state), job.placement != .byHand(.hold),
-            blocked[job.id] == nil, !needsSomeone(job.id),
-            // Whoever started that render knows when it ends.
-            outside.isEmpty || job.request.workload != .gpu
-        else { return false }
-        switch reasons[job.id] {
-        case .disk, .tooBig, .outsideRender, .memory, .lowMemory, .onHold: return false
-        default: return true
-        }
+        let snapshot = QueueSnapshot(
+            now: start,
+            mac: MacState(
+                totalMemory: reading.totalMemory, freeMemory: reading.freeMemory,
+                outsideGraphicsJobs: reading.outsideGPUJobs.count + left.count(where: \.usesGPU)),
+            limits: limits, order: settings.order, jobs: facts,
+            standingStill: Set(queue.map(\.id)).subtracting(facts.map(\.id)))
+        return FinishPlan(
+            snapshot, work, leftOver: left,
+            hours: settings.hours.map { hours in
+                .init(
+                    longRender: Settings.longRender, contains: { hours.contains($0) },
+                    nextChange: { hours.nextChange(after: $0) })
+            })
     }
 
     /// Hidden until there is something real to go by.
