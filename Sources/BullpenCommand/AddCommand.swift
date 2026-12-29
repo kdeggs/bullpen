@@ -59,7 +59,7 @@ struct NewJob: ParsableArguments {
             guard let value = environment[name] else { throw ValidationError("There is no variable \(name)") }
             passed[name] = value
         }
-        let command = Self.found(command, path: passed["PATH"] ?? "")
+        let command = CommandLineText.found(command, path: passed["PATH"] ?? "")
         var ask = AddAsk(command: command, directory: directory, environment: passed, sender: who.sender)
         if command.contains(where: { $0.contains("{frame") }) { ask.frameCommand = command }
         ask.name = name
@@ -77,20 +77,6 @@ struct NewJob: ParsableArguments {
         ask.note = note
         ask.why = why
         return ask
-    }
-
-    /// Blender for Mac is an app and usually not in the `PATH`, so `blender` alone finds it in Applications too.
-    static func found(
-        _ command: [String], path: String,
-        applications: [String] = ["/Applications", NSHomeDirectory() + "/Applications"]
-    ) -> [String] {
-        let files = FileManager.default
-        guard command.first == "blender",
-            !path.split(separator: ":").contains(where: { files.isExecutableFile(atPath: "\($0)/blender") }),
-            let app = applications.map({ $0 + "/Blender.app/Contents/MacOS/Blender" })
-                .first(where: files.isExecutableFile)
-        else { return command }
-        return [app] + command.dropFirst()
     }
 
     static func whole(_ path: String, in directory: String) -> String {

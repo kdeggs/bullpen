@@ -137,7 +137,7 @@ public enum Removal {
         let folder = home.folder
         // Nothing can be deleted in a folder that nobody may look into.
         _ = try isThere(folder.appending(path: "bullpen.sqlite"))
-        for name in ["bullpend.sock", "service.log", "service.plist", "lock"] {
+        for name in ["bullpend.sock", "service.log", "service.plist", "lock", AgentGuide.recordName] {
             try delete(folder.appending(path: name))
         }
         try clear(home.logs) { $0.wholeMatch(of: /job-\d+\.log/) != nil }

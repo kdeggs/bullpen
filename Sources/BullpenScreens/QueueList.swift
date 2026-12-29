@@ -11,6 +11,9 @@ struct QueueList: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
+                if !queue.requests.isEmpty || !queue.approvals.isEmpty {
+                    NeedsYou(queue: queue)
+                }
                 Section(
                     title: headings.running, spoken: "Running", aside: nil, jobs: queue.rendering,
                     empty: "No render is running", queue: queue)
@@ -207,6 +210,8 @@ struct ProgressBar: View {
 /// The newest frame, small, with the icon of whoever submitted the job.
 struct Thumbnail: View {
     let job: JobReport
+    var width: CGFloat = 64
+    var height: CGFloat = 36
     @State private var picture: Pictures.Picture?
     @Environment(\.palette) private var palette
 
@@ -223,7 +228,7 @@ struct Thumbnail: View {
                 AppIcon(path: AppIcon.path(of: job.program), size: 22)
             }
         }
-        .frame(width: 64, height: 36)
+        .frame(width: width, height: height)
         .clipped()
         .overlay(alignment: .bottomTrailing) {
             AppIcon(path: AppIcon.path(of: job.submittedBy), size: 17).offset(x: 4, y: 4)

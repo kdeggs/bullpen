@@ -163,6 +163,8 @@ struct Stripes: View {
 
 /// The mark of the app: home plate with the seam of a ball.
 struct Mark: View {
+    /// For the menu bar, where macOS picks the color and the seam is cut out.
+    var isTemplate = false
     @Environment(\.palette) private var palette
 
     var body: some View {
@@ -176,9 +178,9 @@ struct Mark: View {
                 path.addLine(to: CGPoint(x: 9, y: 90))
                 path.closeSubpath()
             }
-            context.fill(plate, with: .color(palette.text))
-            context.stroke(
-                plate, with: .color(palette.text), style: StrokeStyle(lineWidth: 6, lineJoin: .round))
+            let color = GraphicsContext.Shading.color(isTemplate ? .black : palette.text)
+            context.fill(plate, with: color)
+            context.stroke(plate, with: color, style: StrokeStyle(lineWidth: 6, lineJoin: .round))
             context.clip(to: plate)
             let seam = Path { path in
                 path.move(to: CGPoint(x: 31, y: 5))
@@ -192,12 +194,23 @@ struct Mark: View {
                     path.addLine(to: CGPoint(x: x + 12.5, y: y + 3.5))
                 }
             }
+            if isTemplate { context.blendMode = .destinationOut }
             context.stroke(
-                seam, with: .color(.hex(0xd12f2f)), style: StrokeStyle(lineWidth: 4.5, lineCap: .round))
+                seam, with: isTemplate ? .color(.black) : .color(.hex(0xd12f2f)),
+                style: StrokeStyle(lineWidth: isTemplate ? 6 : 4.5, lineCap: .round))
         }
-        .frame(width: 26, height: 26)
+        .frame(width: isTemplate ? 18 : 26, height: isTemplate ? 18 : 26)
         .accessibilityHidden(true)
     }
+
+    /// Drawn once.
+    @MainActor static let menuImage: NSImage = {
+        let drawing = ImageRenderer(content: Mark(isTemplate: true))
+        drawing.scale = 2
+        let image = drawing.nsImage ?? NSImage()
+        image.isTemplate = true
+        return image
+    }()
 }
 
 /// Every button of the app. `isOn` marks the chosen one of a few, or the main one on a screen.

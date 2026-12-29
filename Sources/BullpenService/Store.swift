@@ -318,6 +318,17 @@ public final class Store: @unchecked Sendable {
         return found.isEmpty ? nil : FrameSet(found)
     }
 
+    /// A few finished frames, in the order of their numbers.
+    func finished(_ frames: FrameSet, of job: JobID, limit: Int) throws -> [FrameRecord] {
+        let numbers = frames.frames.prefix(limit).map(String.init).joined(separator: ",")
+        return try locked { database in
+            try database.run(
+                "SELECT * FROM frame WHERE job = ? AND state = 'done' AND frame IN (\(numbers)) ORDER BY frame",
+                [Self.value(job)]
+            ).map(Self.frame)
+        }
+    }
+
     // MARK: Events
 
     /// Adds a line to the log of a job. The log is for people, so a line that can't be written stops nothing.

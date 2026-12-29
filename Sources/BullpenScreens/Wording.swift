@@ -88,6 +88,27 @@ enum Wording {
         return "GPU jobs wait for \(names), started outside Bullpen"
     }
 
+    /// The two answers to a request, each saying what it does.
+    static func allows(_ request: ChangeRequest) -> String {
+        switch request.kind.action {
+        case .pause: "Pause it"
+        case .resume, .resumeReplacing: "Resume it"
+        case .cancel: "Cancel the job"
+        case .stopAfterFrame: "Stop after this frame"
+        case .approve: "Approve and render the rest"
+        case nil: request.kind == .move ? "Move ahead" : "Allow it"
+        }
+    }
+    static func declines(_ request: ChangeRequest) -> String {
+        switch request.kind.action {
+        case .cancel: "Keep the job"
+        case .stopAfterFrame: "Keep rendering"
+        case .pause, .resume, .resumeReplacing: "Leave it as it is"
+        case .approve: "Don't approve"
+        case nil: request.kind == .move ? "Keep current order" : "Decline"
+        }
+    }
+
     /// When a job ended, and how if it didn't come to its end.
     static func end(_ job: JobReport) -> String {
         let state = Reading.state(job)

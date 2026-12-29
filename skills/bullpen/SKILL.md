@@ -26,7 +26,7 @@ Add the job, then run `bullpen wait <job> --timeout 9m` in the background. Exit 
 - `1` failed. Read `bullpen log <job>`, and `bullpen log <job> --output` for what the program printed
 - `4` needs approval. Tell the user, because the test frames are for them to look at
 - `5` still running, so run it again
-- `6` cancelled. Ask before you start it again
+- `6` cancelled. If the reason asks for changes, make them and add the job again. Otherwise ask before you start it again
 - `7` can't go on until somebody does something, such as resuming it. The output says why, and running `wait` again won't help. Often a file is in the way: ask the user before you use `bullpen resume <job> --replace`
 
 A job belongs to Bullpen and goes on when your session ends.

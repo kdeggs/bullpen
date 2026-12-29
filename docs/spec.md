@@ -351,6 +351,7 @@ The `bullpen` command is an equal way in, for people, scripts and AI agents. It 
 | `bullpen update` | Look for a new version, see what changed and install it |
 | `bullpen uninstall` | Remove Bullpen from this Mac. Rendered frames stay |
 | `bullpen guide` | How scripts and AI agents use Bullpen |
+| `bullpen agents` | Which AI agents know the guide. `on` and `off` add and remove it |
 | `bullpen checkpoint` | Called by a script between its frames, to allow a break there |
 | `bullpen feedback` | Save a draft about a missing feature, for the owner to review and post. Without options, it lists the drafts |
 

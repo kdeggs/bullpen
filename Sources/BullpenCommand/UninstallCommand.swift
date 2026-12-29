@@ -67,8 +67,11 @@ struct UninstallCommand: AsyncParsableCommand {
         await Self.end(found.scripts, ask, with: service)
 
         let report: RemovalReport
+        var guidesKept: [String] = []
         do {
             try await agent.remove()
+            // Before the queue goes, because what Bullpen added is on record beside it.
+            guidesKept = try Self.removeGuides(home)
             ask.onlyLooks = false
             report = try Self.remove(ask, with: service)
             if let problem = report.problem { throw problem }
@@ -86,6 +89,10 @@ struct UninstallCommand: AsyncParsableCommand {
             throw error
         }
         for line in Self.words(for: report, home: home) { Out.line(line) }
+        if !guidesKept.isEmpty {
+            Out.line("\nYou have changed the guide for agents, so it stays:")
+            for file in guidesKept { Out.line("  \(file.tilde)") }
+        }
         // Another folder is a second Bullpen that shares the programs with the usual one.
         guard home.isUsual else { return }
         for one in programs {
@@ -100,6 +107,20 @@ struct UninstallCommand: AsyncParsableCommand {
         _ others: [(home: String, program: String)], using programs: Set<InstalledPrograms>
     ) -> (home: String, program: String)? {
         others.first { InstalledPrograms(service: $0.program).map(programs.contains) == true }
+    }
+
+    /// Returns the ones that the owner has changed. A second Bullpen leaves those alone that it didn't add.
+    private static func removeGuides(_ home: BullpenHome) throws -> [String] {
+        let guide = AgentsCommand.guide
+        return try AgentGuide.Agent.allCases.filter { home.isUsual || guide.hasAdded($0) }.compactMap {
+            agent in
+            switch guide.state(of: agent) {
+            case .on, .outdated: try guide.turnOff(agent)
+            case .edited: return guide.file(for: agent).path(percentEncoded: false)
+            case .off, .foreign: break
+            }
+            return nil
+        }
     }
 
     private static func failure(_ words: String) -> ServiceAgent.Failure { .init(description: words) }

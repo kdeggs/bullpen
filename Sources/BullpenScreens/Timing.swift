@@ -85,7 +85,7 @@ struct TimingView: View {
                 }
                 .lineLimit(1)
                 chart.frame(height: 78).padding(.top, 6)
-                Seam(part: timing.part)
+                Seam(part: timing.part ?? 0)
                     .accessibilityHidden(false).spoken(
                         "\(job.framesDone ?? 0) of \(job.framesTotal ?? 0) frames finished")
                 if !timing.innings.isEmpty { innings.padding(.top, 4) }

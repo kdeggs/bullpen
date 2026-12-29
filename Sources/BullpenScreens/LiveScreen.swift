@@ -13,9 +13,23 @@ struct LiveScreen: View {
             QueueList(queue: queue, headings: headings).frame(width: 290)
             palette.line.frame(width: 1)
             if let job = queue.shown {
-                JobScreen(job: job, queue: queue).frame(maxWidth: .infinity, maxHeight: .infinity)
+                if job.state == .needsApproval {
+                    ReviewScreen(job: job, queue: queue).id(job.job)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    JobScreen(job: job, queue: queue).frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
                 palette.line.frame(width: 1)
-                JobNumbers(job: job).frame(width: 270)
+                Group {
+                    if let request = queue.request {
+                        RequestPanel(request: request, queue: queue)
+                    } else if job.state == .needsApproval {
+                        ReviewPanel(job: job, queue: queue).id(job.job)
+                    } else {
+                        JobNumbers(job: job)
+                    }
+                }
+                .frame(width: 270)
             } else if queue.current != nil {
                 // The answer about it is on its way.
                 palette.stage

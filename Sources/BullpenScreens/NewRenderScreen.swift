@@ -1,0 +1,445 @@
+import AppKit
+import BullpenCore
+import BullpenProtocol
+import SwiftUI
+
+/// Adds a job, and shows first where it would stand and which command does the same.
+struct NewRenderScreen: View {
+    @Bindable var queue: Queue
+    @State private var preview: PreviewAsk.Answer?
+    @State private var refusal: String?
+    @State private var isAdding = false
+    @Environment(\.palette) private var palette
+
+    private var draft: NewRender { queue.draft }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("New render").font(.title).accessibilityAddTraits(.isHeader)
+                    source
+                    if draft.hasFrames { output }
+                    priority
+                }
+                .padding(.horizontal, 18).padding(.vertical, 14)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            palette.line.frame(width: 1)
+            result.frame(width: 320).frame(maxHeight: .infinity, alignment: .top)
+        }
+        .background { Stripes() }
+        // Again now and then, because the queue goes on.
+        .task(id: draft) {
+            try? await Task.sleep(for: .milliseconds(250))
+            while !Task.isCancelled {
+                await look()
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+    }
+
+    private func look() async {
+        do {
+            let answer = try await queue.preview()
+            if !Task.isCancelled { (preview, refusal) = (answer, nil) }
+        } catch {
+            if !Task.isCancelled { (preview, refusal) = (nil, Self.words(error)) }
+        }
+    }
+
+    static func words(_ error: any Error) -> String {
+        switch error {
+        case let error as NewRender.Incomplete: error.sentence
+        case let problem as Problem: problem.message
+        default: "The Bullpen service doesn't answer"
+        }
+    }
+
+    // MARK: What to render
+
+    private var source: some View {
+        Section(title: "Source") {
+            Pick(
+                options: NewRender.Source.allCases.map { ($0, $0.title) }, chosen: $queue.draft.source,
+                name: "Source")
+            switch draft.source {
+            case .blender:
+                HStack(alignment: .top, spacing: 16) {
+                    FileField(
+                        title: "Scene file", text: $queue.draft.scene, kind: .file("Choose a Blender scene"))
+                    Field(title: "Frames", text: $queue.draft.frames, hint: "All in the scene").frame(
+                        width: 190)
+                    Field(title: "Test frames first", text: $queue.draft.testFrames, hint: "None").frame(
+                        width: 190)
+                }
+            case .ffmpeg:
+                HStack(alignment: .top, spacing: 16) {
+                    FileField(
+                        title: "First picture of the sequence", text: $queue.draft.firstPicture,
+                        kind: .file("Choose the first picture"))
+                    Field(title: "Frames per second", text: $queue.draft.frameRate, hint: "24").frame(
+                        width: 150)
+                }
+                HStack(alignment: .top, spacing: 16) {
+                    FileField(
+                        title: "Audio", text: $queue.draft.audio, hint: "None", kind: .file("Choose audio"))
+                    FileField(title: "Save the video as", text: $queue.draft.video, kind: .new("Video.mov"))
+                }
+            case .command:
+                Field(
+                    title: "Command", text: $queue.draft.command,
+                    hint: "./render.sh --frame {frame} --out {into}")
+                Text(
+                    "With {frame} and {into} in it, it runs once for each frame. Then it can resume, retry and let quick jobs in between."
+                )
+                .font(.small).foregroundStyle(palette.quiet).fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .top, spacing: 16) {
+                    FileField(
+                        title: "Folder it runs in", text: $queue.draft.directory,
+                        kind: .folder("Choose a folder"))
+                    if draft.hasFrames {
+                        Field(title: "Frames", text: $queue.draft.frames, hint: "1-240").frame(width: 190)
+                        Field(title: "Test frames first", text: $queue.draft.testFrames, hint: "None")
+                            .frame(width: 190)
+                    }
+                }
+            }
+            if let missing = draft.missingProgram(path: NewRender.searchPath()) {
+                Text(missing).font(.small).foregroundStyle(palette.amber)
+            }
+        }
+    }
+
+    private var output: some View {
+        Section(title: "Output") {
+            FileField(
+                title: "Output folder", text: $queue.draft.folder,
+                hint: draft.source == .blender ? "The one set in the scene" : "",
+                kind: .folder("Choose an output folder"))
+            if let free = preview?.freeDiskBytes {
+                HStack {
+                    Text("Free disk space").foregroundStyle(palette.quiet)
+                    Spacer()
+                    Text(Words.disk(free))
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+
+    // MARK: When
+
+    private var priority: some View {
+        Section(title: "Priority") {
+            Pick(
+                options: NewRender.Priority.allCases.map { ($0, $0.title) }, chosen: $queue.draft.priority,
+                name: "Priority")
+            Text(draft.priority.detail).foregroundStyle(palette.quiet)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .top, spacing: 16) {
+                if draft.priority == .manual {
+                    menu("Place", Self.shown(draft.place, queue.inLine)) {
+                        Button("Next in the queue") { queue.draft.place = .byHand(.next) }
+                        ForEach(queue.inLine, id: \.job) { job in
+                            Button("After \(job.name)") { queue.draft.place = .byHand(.after(job.job)) }
+                        }
+                        Button("Hold until I start it") { queue.draft.place = .byHand(.hold) }
+                    }
+                }
+                if draft.hasFrames {
+                    Field(title: "Render these frames first", text: $queue.draft.firstFrames, hint: "None")
+                        .frame(width: 220)
+                }
+                menu("Wait for", queue.unfinished.first { $0.job == draft.waitsFor }?.name ?? "None") {
+                    Button("None") { queue.draft.waitsFor = nil }
+                    ForEach(queue.unfinished, id: \.job) { job in
+                        Button(job.name) { queue.draft.waitsFor = job.job }
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            if draft.hasFrames {
+                palette.line.frame(height: 1)
+                HStack {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Allow quick jobs between frames").font(.strong)
+                        Text("The render pauses for them and resumes at the next frame")
+                            .font(.small).foregroundStyle(palette.quiet)
+                    }
+                    .accessibilityHidden(true)
+                    Spacer()
+                    Switch(title: "Allow quick jobs between frames", isOn: draft.allowsPauses) {
+                        queue.draft.allowsPauses = $0
+                    }
+                }
+            }
+        }
+    }
+
+    static func shown(_ place: Placement, _ jobs: [JobReport]) -> String {
+        switch place {
+        case .byHand(.after(let id)):
+            jobs.first { $0.job == id }.map { "After \($0.name)" } ?? "Next in the queue"
+        case .byHand(.hold): "Hold until I start it"
+        default: "Next in the queue"
+        }
+    }
+
+    private func menu(_ title: String, _ shown: String, @ViewBuilder _ content: () -> some View) -> some View
+    {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).foregroundStyle(palette.quiet).accessibilityHidden(true)
+            Menu(content: content) {
+                HStack(spacing: 7) {
+                    Text(shown).lineLimit(1)
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+                }
+            }
+            .menuStyle(.button).menuIndicator(.hidden).buttonStyle(PlainButton()).fixedSize()
+            .accessibilityLabel(title).accessibilityValue(shown)
+        }
+    }
+
+    // MARK: What it comes to
+
+    private var result: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Queue preview").font(.text(15, .semibold)).padding(.bottom, 10)
+                .accessibilityAddTraits(.isHeader)
+            if let preview {
+                ForEach(Self.nearby(places(preview))) { entry in
+                    palette.line.frame(height: 1)
+                    HStack(spacing: 12) {
+                        Flap(text: "\(entry.place)", size: 22, height: 34, width: 28)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(entry.name).font(.strong).lineLimit(1)
+                                .foregroundStyle(entry.isNew ? palette.amber : palette.text)
+                            Text(entry.detail).font(.small).foregroundStyle(palette.quiet)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.vertical, 8)
+                    .accessibilityElement(children: .combine)
+                }
+            } else if let refusal {
+                Text(refusal).foregroundStyle(palette.quiet).fixedSize(horizontal: false, vertical: true)
+            }
+            if let command = try? draft.typed() {
+                HStack {
+                    Text("Same job in Terminal").font(.strong).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Button("Copy") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(command, forType: .string)
+                    }
+                    .buttonStyle(PlainButton()).accessibilityLabel("Copy the command")
+                }
+                .padding(.top, 14).padding(.bottom, 8)
+                Text(command)
+                    .font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
+                    .foregroundStyle(Color.hex(0xededea))
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                    .background(Color.hex(0x111111), in: .rect(cornerRadius: 6))
+            }
+            if let problem = queue.problem {
+                Text(problem).foregroundStyle(palette.amber).padding(.top, 12)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Button("Add to queue") {
+                isAdding = true
+                Task {
+                    await queue.add()
+                    isAdding = false
+                }
+            }
+            .buttonStyle(PlainButton(isOn: true))
+            .disabled(preview == nil || isAdding)
+            .padding(.top, 16)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(18)
+    }
+
+    struct Place: Identifiable {
+        var place = 0
+        var id: Int { place }
+        var name: String
+        var detail: String
+        var isNew = false
+    }
+
+    /// The first ones and the new job with its neighbors. A long queue would push the button off the screen.
+    static func nearby(_ places: [Place]) -> [Place] {
+        guard places.count > 7, let mine = places.firstIndex(where: \.isNew) else { return places }
+        return places.enumerated().filter { $0.offset < 3 || abs($0.offset - mine) <= 1 }.map(\.element)
+    }
+
+    /// The new job and all others, as the scheduler would place them.
+    private func places(_ preview: PreviewAsk.Answer) -> [Place] {
+        let mine = Place(
+            name: preview.name, detail: Self.words(preview, draft, queue.unfinished), isNew: true)
+        var places = (preview.line ?? [nil]).compactMap { id -> Place? in
+            guard let id else { return mine }
+            guard let job = queue.unfinished.first(where: { $0.job == id }) else { return nil }
+            return Place(
+                name: job.name,
+                detail: preview.pauses == id ? "Pauses after its frame" : Wording.activity(job))
+        }
+        for index in places.indices { places[index].place = index + 1 }
+        return places
+    }
+
+    static func words(_ preview: PreviewAsk.Answer, _ draft: NewRender, _ jobs: [JobReport]) -> String {
+        var words: [String] = []
+        if let paused = preview.pauses.flatMap({ id in jobs.first { $0.job == id } }) {
+            words.append("Starts once \(paused.name) has finished its frame")
+        } else if preview.startsNow == true {
+            words.append("Can start now")
+        } else if let reason = preview.reason {
+            words.append(reason)
+        }
+        if draft.hasFrames, !draft.testFrames.isEmpty {
+            words.append("Test frames first, then your approval, then the rest")
+        }
+        if let finish = preview.finish {
+            var left = TimeLeft(leastSeconds: 0, mostSeconds: 0, basedOn: .recentFrames)
+            (left.earliestFinish, left.latestFinish) = (finish.earliest, finish.latest)
+            if let text = Wording.finish(left) { words.append("Estimated finish \(text)") }
+        }
+        return words.isEmpty ? "Waits for its turn" : words.joined(separator: ". ")
+    }
+}
+
+// MARK: - Parts of a form
+
+private struct Section<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: Content
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title).font(.text(15, .semibold)).accessibilityAddTraits(.isHeader)
+            content
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.box)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
+    }
+}
+
+/// One of a few, side by side.
+private struct Pick<Value: Hashable>: View {
+    let options: [(value: Value, title: String)]
+    @Binding var chosen: Value
+    let name: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(options, id: \.value) { option in
+                Button {
+                    chosen = option.value
+                } label: {
+                    HStack(spacing: 8) {
+                        AppIcon(path: AppIcon.path(of: option.title), size: 18)
+                        Text(option.title)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 36)
+                }
+                .buttonStyle(WideButton(isOn: chosen == option.value))
+                .accessibilityAddTraits(chosen == option.value ? .isSelected : [])
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(name)
+    }
+}
+
+/// Like the plain button, and as wide as there is room.
+private struct WideButton: ButtonStyle {
+    let isOn: Bool
+    @Environment(\.palette) private var palette
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.text(13, .medium))
+            .foregroundStyle(isOn ? palette.panel : palette.text)
+            .background(isOn ? palette.text : palette.button, in: .rect(cornerRadius: 6))
+            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(isOn ? palette.text : palette.line) }
+            .opacity(configuration.isPressed ? 0.75 : 1)
+            .contentShape(.rect)
+    }
+}
+
+private struct Field: View {
+    let title: String
+    @Binding var text: String
+    var hint = ""
+    @Environment(\.palette) private var palette
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).foregroundStyle(palette.quiet).accessibilityHidden(true)
+            TextField(title, text: $text, prompt: Text(hint).foregroundStyle(palette.quiet))
+                .labelsHidden()
+                .textFieldStyle(.plain)
+                .autocorrectionDisabled()
+                .focused($isFocused)
+                .padding(.horizontal, 10).frame(height: 32)
+                .background(palette.button, in: .rect(cornerRadius: 6))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 6).strokeBorder(isFocused ? palette.text : palette.line)
+                }
+                .accessibilityLabel(title)
+        }
+    }
+}
+
+/// A path to type, choose or drop.
+private struct FileField: View {
+    enum Kind {
+        case file(String)
+        case folder(String)
+        /// A file that isn't there yet, with a name to begin with.
+        case new(String)
+    }
+    let title: String
+    @Binding var text: String
+    var hint = ""
+    let kind: Kind
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            Field(title: title, text: $text, hint: hint)
+            Button("Choose") { choose() }.buttonStyle(PlainButton()).accessibilityLabel("Choose: \(title)")
+        }
+        .dropDestination(for: URL.self) { files, _ in
+            guard let file = files.first, file.isFileURL else { return false }
+            text = Self.shown(file)
+            return true
+        }
+    }
+
+    private func choose() {
+        let panel: NSSavePanel
+        switch kind {
+        case .new(let name):
+            panel = NSSavePanel()
+            panel.nameFieldStringValue = name
+        case .file(let words), .folder(let words):
+            let open = NSOpenPanel()
+            if case .folder = kind { (open.canChooseDirectories, open.canChooseFiles) = (true, false) }
+            open.canCreateDirectories = true
+            open.message = words
+            panel = open
+        }
+        if panel.runModal() == .OK, let file = panel.url { text = Self.shown(file) }
+    }
+
+    private static func shown(_ file: URL) -> String {
+        (NewRender.whole(file.path(percentEncoded: false)) as NSString).abbreviatingWithTildeInPath
+    }
+}

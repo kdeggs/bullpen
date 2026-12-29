@@ -1,0 +1,117 @@
+import BullpenProtocol
+import BullpenSetup
+import CryptoKit
+import Foundation
+import Testing
+
+@Suite("The guide for agents")
+final class AgentGuideTests {
+    private let root = URL.temporaryDirectory.appending(path: "bullpen-guide-\(UUID().uuidString)")
+    private let user: URL
+    private let guide: AgentGuide
+
+    init() throws {
+        user = root.appending(path: "user")
+        try FileManager.default.createDirectory(at: user, withIntermediateDirectories: true)
+        guide = AgentGuide(
+            home: BullpenHome(environment: ["BULLPEN_HOME": root.appending(path: "home").path]), user: user)
+    }
+    deinit { try? FileManager.default.removeItem(at: root) }
+
+    /// Every file and folder of the owner, with what is in the files.
+    private func everything() throws -> [String: String] {
+        let names = try FileManager.default.subpathsOfDirectory(atPath: user.path)
+        return Dictionary(
+            uniqueKeysWithValues: names.map {
+                ($0, (try? String(contentsOf: user.appending(path: $0), encoding: .utf8)) ?? "folder")
+            })
+    }
+    private func write(_ text: String, to path: String) throws {
+        let file = user.appending(path: path)
+        try FileManager.default.createDirectory(
+            at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try text.write(to: file, atomically: true, encoding: .utf8)
+    }
+
+    @Test("On and off leaves everything as it was", arguments: AgentGuide.Agent.allCases, [false, true])
+    func roundTrip(_ agent: AgentGuide.Agent, hasOthers: Bool) throws {
+        if hasOthers {
+            try write("mine", to: ".claude/skills/other/SKILL.md")
+            try write("mine", to: ".agents/notes.md")
+        }
+        let before = try everything()
+        #expect(guide.state(of: agent) == .off)
+        try guide.turnOn(agent)
+        #expect(guide.state(of: agent) == .on && guide.hasAdded(agent))
+        #expect(try String(contentsOf: guide.file(for: agent), encoding: .utf8) == AgentGuide.text)
+        try guide.turnOn(agent)
+        try guide.turnOff(agent)
+        #expect(try everything() == before)
+        #expect(guide.state(of: agent) == .off && !guide.hasAdded(agent))
+    }
+
+    @Test("A folder stays if something else is in it by now")
+    func folderInUse() throws {
+        try guide.turnOn(.codex)
+        try write("mine", to: ".agents/skills/other/SKILL.md")
+        try guide.turnOff(.codex)
+        #expect(
+            try everything() == [
+                ".agents": "folder", ".agents/skills": "folder", ".agents/skills/other": "folder",
+                ".agents/skills/other/SKILL.md": "mine",
+            ])
+    }
+
+    @Test("One that the owner changed goes or is replaced only when they say so")
+    func edited() throws {
+        let before = try everything()
+        try guide.turnOn(.claudeCode)
+        try write("mine", to: ".claude/skills/bullpen/SKILL.md")
+        #expect(guide.state(of: .claudeCode) == .edited)
+        #expect(throws: ServiceAgent.Failure.self) { try guide.turnOff(.claudeCode) }
+        #expect(throws: ServiceAgent.Failure.self) { try guide.turnOn(.claudeCode) }
+        #expect(try String(contentsOf: guide.file(for: .claudeCode), encoding: .utf8) == "mine")
+        try guide.turnOff(.claudeCode, removingEdited: true)
+        #expect(try everything() == before)
+    }
+
+    @Test("One from somewhere else is never removed")
+    func foreign() throws {
+        try write("theirs", to: ".claude/skills/bullpen/SKILL.md")
+        let before = try everything()
+        #expect(guide.state(of: .claudeCode) == .foreign)
+        #expect(throws: ServiceAgent.Failure.self) { try guide.turnOn(.claudeCode) }
+        #expect(throws: ServiceAgent.Failure.self) { try guide.turnOff(.claudeCode, removingEdited: true) }
+        #expect(try everything() == before)
+    }
+
+    @Test("A guide that can't be added leaves nothing behind")
+    func failure() throws {
+        try write("a file, not a folder", to: ".agents")
+        let before = try everything()
+        #expect(throws: (any Error).self) { try guide.turnOn(.codex) }
+        #expect(try everything() == before)
+        #expect(!guide.hasAdded(.codex))
+    }
+
+    @Test("One from another version is brought up to date")
+    func outdated() throws {
+        try guide.turnOn(.codex)
+        let record = root.appending(path: "home").appending(path: AgentGuide.recordName)
+        // As if another version with another text had added it.
+        try write("older", to: ".agents/skills/bullpen/SKILL.md")
+        var saved = try #require(
+            JSONSerialization.jsonObject(with: Data(contentsOf: record)) as? [String: [String: Any]])
+        saved["codex"]?["digests"] = [Self.digest("older")]
+        try JSONSerialization.data(withJSONObject: saved).write(to: record)
+        #expect(guide.state(of: .codex) == .outdated)
+        try guide.turnOn(.codex)
+        #expect(guide.state(of: .codex) == .on)
+        try guide.turnOff(.codex)
+        #expect(try everything().isEmpty)
+    }
+
+    private static func digest(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+}

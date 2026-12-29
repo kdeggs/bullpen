@@ -25,7 +25,7 @@ public struct JobReport: Codable, Hashable, Sendable {
     public var job: JobID
     public var name: String
     public var state: State
-    /// Why it isn't rendering, or why it failed, as one plain sentence.
+    /// Why it isn't rendering, or why it failed or was cancelled, as one plain sentence.
     public var reason: String?
     public var framesDone: Int?
     public var framesTotal: Int?
@@ -190,6 +190,8 @@ extension JobReport {
         /// Frames that were rendering when the GPU was reset. They may be damaged.
         public var framesDuringReset: FrameSet?
         public var testFrames: FrameSet?
+        /// The finished test frames in their order, while they wait for approval.
+        public var testResults: [LatestFrame]?
         /// In the order they were finished, the last 200 unless the question asks for every one.
         public var frameTimes: [FrameTime]?
         public var memoryBytes: Int64?

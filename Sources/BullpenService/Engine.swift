@@ -970,9 +970,15 @@ public actor Engine {
 
     /// The last job with the same command says how much memory and time this one will need.
     private func useThePast(for job: JobRecord) throws {
-        guard let past = try store.past(like: job) else { return }
+        guard let past = try past(like: job) else { return }
+        try store.change(job.id, past)
+    }
+
+    /// What an earlier job like this one tells about it.
+    private func past(like job: JobRecord) throws -> ((inout JobRecord) -> Void)? {
+        guard let past = try store.past(like: job) else { return nil }
         let times = try store.frames(of: past.id).filter { $0.state == .done }.compactMap(\.seconds)
-        try store.change(job.id) {
+        return {
             // A run that was cut short may not have reached its peak.
             if past.state == .finished || !times.isEmpty {
                 $0.findings.memoryBytes = past.findings.memoryBytes
@@ -1083,17 +1089,19 @@ public actor Engine {
         await decide()
     }
 
-    public func cancel(_ id: JobID) async throws {
+    /// - Parameter why: For whoever submitted the job.
+    public func cancel(_ id: JobID, why: String? = nil) async throws {
         let now = clock()
         let job = try store.change(id) {
             guard !$0.state.hasEnded else { return }
             $0.state = .cancelled
             $0.endedAt = now
+            $0.reason = why
         }
         guard job?.state == .cancelled else { return }
         // The ones that run count until they are gone.
         steps.answerWaiting(of: id, .cancelled)
-        store.note(.cancelled, "Cancelled", for: id, at: now)
+        store.note(.cancelled, why.map { "Cancelled. \($0)" } ?? "Cancelled", for: id, at: now)
         // It still has to end, and may use the Mac until then.
         if leftOver[id]?.isStandingStill == true {
             steps.rest(id, false)
@@ -1214,7 +1222,7 @@ public actor Engine {
         switch job.state {
         case .finished: return (.finished, nil)
         case .failed: return (.failed, job.reason)
-        case .cancelled: return (.cancelled, nil)
+        case .cancelled: return (.cancelled, job.reason)
         case .needsApproval: return (.needsApproval, "The test frames are ready")
         case .paused: return (.paused, job.reason)
         case .waiting, .rendering, .stopping: break
@@ -1376,17 +1384,7 @@ public actor Engine {
         report.workload = job.request.workload
         report.memoryNeeded = job.findings.memoryBytes ?? job.request.memoryBytes
         report.secondsPerFrame = summary.averageSeconds
-        if let last = summary.latest {
-            // Loose files, such as passes in subfolders, come after the image itself.
-            let file = last.files.min { ($0.count { $0 == "/" }, $0) < ($1.count { $0 == "/" }, $1) }
-            report.latestFrame = .init(
-                frame: last.frame,
-                file: file.flatMap { file in
-                    report.folder.map {
-                        URL(filePath: $0).appending(path: file).path(percentEncoded: false)
-                    }
-                }, seconds: last.seconds, at: last.at)
-        }
+        report.latestFrame = summary.latest.map { Self.shown($0, in: report.folder) }
         let isStanding = job.state == .paused && active[job.id] == nil && !isRunningFromBefore(job.id)
         if isStanding || job.state == .needsApproval || state == .held || needsSomeone(job.id) {
             report.needsAnswer = true
@@ -1408,6 +1406,12 @@ public actor Engine {
             details.framesDuringReset = try store.frames(of: job.id, .duringReset)
         }
         details.testFrames = job.request.testFrames
+        if job.state == .needsApproval, let tests = job.request.testFrames {
+            // More than anybody looks at one by one.
+            details.testResults = try store.finished(tests, of: job.id, limit: 50).map {
+                Self.shown($0, in: report.folder)
+            }
+        }
         let known = try timing(of: job.id)
         details.timing = known.timing
         details.frameTimes = known.last.isEmpty ? nil : known.last
@@ -1452,6 +1456,16 @@ public actor Engine {
         }
         report.details = details
         return report
+    }
+
+    private static func shown(_ frame: FrameRecord, in folder: String?) -> JobReport.LatestFrame {
+        // Loose files, such as passes in subfolders, come after the image itself.
+        let file = frame.files.min { ($0.count { $0 == "/" }, $0) < ($1.count { $0 == "/" }, $1) }
+        return .init(
+            frame: frame.frame,
+            file: file.flatMap { file in
+                folder.map { URL(filePath: $0).appending(path: file).path(percentEncoded: false) }
+            }, seconds: frame.seconds, at: frame.at)
     }
 
     private func summary(of job: JobID) throws -> Store.FrameSummary {
@@ -1658,6 +1672,39 @@ public actor Engine {
             pauses: pauses, changes: changes.filter { $0.job == job } + changes.filter { $0.job != job })
     }
 
+    /// Where a job would stand if it were added now. Nothing is saved.
+    func preview(_ request: JobRecord.Request, at placement: Placement) async throws -> PreviewAsk.Answer {
+        if lastReading == nil { await decide() }
+        // Behind every other one, the way a new job is.
+        let id = JobID(Int.max)
+        var job = JobRecord(
+            id: id, request: request, state: .waiting, placement: placement, placedAt: clock(),
+            addedAt: clock(),
+            isApproved: false)
+        try past(like: job)?(&job)
+        defer { progress[id] = nil }
+        var answer = PreviewAsk.Answer(name: request.name, freeDiskBytes: freeSpace(request.folder))
+        guard let ask = try planned(adding: job) else {
+            answer.reason = hold.map { WaitReason.mac($0).sentence { "job \($0)" } }
+            return answer
+        }
+        let decision = Scheduler.decide(ask.snapshot)
+        let rendering = active.filter { $0.value.mustRender }.keys.sorted().filter {
+            !decision.line.contains($0)
+        }
+        answer.line = (rendering + decision.line.filter { !rendering.contains($0) }).map {
+            $0 == id ? nil : $0
+        }
+        answer.startsNow = decision.start.contains(id)
+        answer.pauses = decision.breaks.first { $0.value == id }?.key
+        answer.reason = decision.waiting[id]?.sentence { other in
+            (try? store.job(other))?.request.name ?? "job \(other)"
+        }
+        let plan = await Task.detached(priority: .utility) { ask.plan() }.value
+        answer.finish = plan.finish[id].map { .init(earliest: $0.lowerBound, latest: $0.upperBound) }
+        return answer
+    }
+
     /// All that the plan is made from. Working it out takes a moment, and needs nothing else.
     private struct Planned: Sendable {
         var snapshot: QueueSnapshot
@@ -1669,8 +1716,12 @@ public actor Engine {
 
     /// The queue as it is now, ready to be planned. Nil while nobody can know anything.
     ///
-    /// - Parameter move: A job that stands somewhere else than it does, to see what that would change.
-    private func planned(moving move: (job: JobID, to: Placement)? = nil) throws -> Planned? {
+    /// - Parameters:
+    ///   - move: A job that stands somewhere else than it does, to see what that would change.
+    ///   - new: A job that isn't in the queue, to see what it would change there.
+    private func planned(moving move: (job: JobID, to: Placement)? = nil, adding new: JobRecord? = nil) throws
+        -> Planned?
+    {
         guard let reading = lastReading else { return nil }
         let now = clock()
         var start = now
@@ -1680,7 +1731,7 @@ public actor Engine {
         // Nobody knows for how long.
         default: return nil
         }
-        let queue = try store.queue()
+        let queue = try store.queue() + (new.map { [$0] } ?? [])
         var facts = queue.compactMap { self.facts(for: $0, reading, now: now) }
         var limits = limits
         if isOneAtATime {

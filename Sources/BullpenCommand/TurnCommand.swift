@@ -37,7 +37,7 @@ struct TurnCommand: AsyncParsableCommand {
             throw ValidationError("Put your command after two dashes:  bullpen turn -- ./render.sh")
         }
         guard !(cpu && gpu) else { throw ValidationError("Choose either --cpu or --gpu") }
-        let command = NewJob.found(command, path: ProcessInfo.processInfo.environment["PATH"] ?? "")
+        let command = CommandLineText.found(command, path: ProcessInfo.processInfo.environment["PATH"] ?? "")
         var ask = TurnAsk(
             command: command, directory: FileManager.default.currentDirectoryPath, sender: who.sender)
         ask.name = name

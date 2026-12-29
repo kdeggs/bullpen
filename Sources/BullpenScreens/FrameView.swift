@@ -10,14 +10,17 @@ enum Overlay: String, CaseIterable {
 /// The newest finished frame of a job, with facts on top if wanted.
 struct FrameView: View {
     let job: JobReport
+    /// Another frame than the newest one.
+    var chosen: JobReport.LatestFrame?
     let overlay: Overlay
     let hasGrid: Bool
     @State private var picture: (job: JobID, frame: Int, picture: Pictures.Picture)?
     @Environment(\.palette) private var palette
 
     private var key: Pictures.Key? {
-        job.latestFrame.flatMap { frame in frame.file.map { .init(path: $0, at: frame.at, side: 2400) } }
+        shownFrame.flatMap { frame in frame.file.map { .init(path: $0, at: frame.at, side: 2400) } }
     }
+    private var shownFrame: JobReport.LatestFrame? { chosen ?? job.latestFrame }
     private var shape: Double {
         if let known { return Double(known.picture.width) / Double(max(1, known.picture.height)) }
         if let width = job.width, let height = job.height, width > 0, height > 0 {
@@ -47,7 +50,7 @@ struct FrameView: View {
         .accessibilityAddTraits(.isImage)
         .accessibilityLabel(known.map { "Frame \($0.frame) of \(job.name)" } ?? placeholder)
         .task(id: key) {
-            guard let key, let frame = job.latestFrame?.frame else { return }
+            guard let key, let frame = shownFrame?.frame else { return }
             // While the next one loads, the frame before stays.
             if let new = await Pictures.shared.picture(key) { picture = (job.job, frame, new) }
         }
@@ -56,19 +59,19 @@ struct FrameView: View {
     private var known: (frame: Int, picture: Pictures.Picture)? {
         if let picture, picture.job == job.job { return (picture.frame, picture.picture) }
         return key.flatMap(Pictures.shared.known).flatMap { picture in
-            job.latestFrame.map { ($0.frame, picture) }
+            shownFrame.map { ($0.frame, picture) }
         }
     }
 
     private var placeholder: String {
-        if job.latestFrame?.file != nil { return "The last frame can't be shown" }
+        if shownFrame?.file != nil { return "The last frame can't be shown" }
         return job.framesTotal == nil ? "This job has no frames to show" : "No frame is finished yet"
     }
 
     // MARK: Facts
 
     private func facts(_ known: (frame: Int, picture: Pictures.Picture)) -> some View {
-        let isNewest = known.frame == job.latestFrame?.frame
+        let isNewest = known.frame == shownFrame?.frame
         return ZStack {
             if overlay == .full {
                 GeometryReader { place in
@@ -85,7 +88,7 @@ struct FrameView: View {
             label(
                 [
                     Wording.size(known.picture.width, known.picture.height),
-                    isNewest ? job.latestFrame?.seconds.map { "Render time \(Words.clock($0))" } : nil,
+                    isNewest ? shownFrame?.seconds.map { "Render time \(Words.clock($0))" } : nil,
                 ], .topTrailing)
             if overlay == .full {
                 let scene = job.details?.scene

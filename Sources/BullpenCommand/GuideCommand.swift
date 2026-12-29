@@ -1,22 +1,22 @@
 import ArgumentParser
+import BullpenProtocol
+import BullpenSetup
 import Foundation
 
 struct GuideCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "guide", abstract: "Show how scripts and AI agents use Bullpen.",
         discussion: """
-            The same text is the skill for Claude Code and Codex. To install it by hand, save the output of
-            bullpen guide --skill  as SKILL.md in one of these folders:
+            The same text is the skill for Claude Code and Codex. To add it there:
 
-              ~/.claude/skills/bullpen/
-              ~/.agents/skills/bullpen/
+              bullpen agents
             """)
     @Flag(name: .long, help: "Print the whole skill file, with the part that tells an agent when to use it.")
     var skill = false
 
     func run() { Out.write(skill ? Self.file : Self.text, to: STDOUT_FILENO) }
 
-    static let file = String(decoding: PackageResources.SKILL_md, as: UTF8.self)
+    static let file = AgentGuide.text
 
     /// Without the header that only agents read.
     static var text: String {
@@ -25,3 +25,107 @@ struct GuideCommand: ParsableCommand {
         return String(parts[2].drop { $0.isNewline })
     }
 }
+
+struct AgentsCommand: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "agents", abstract: "Show or change which AI agents know the guide.",
+        discussion: """
+            The guide tells new sessions how to use Bullpen. It is one file in your home folder, and turning it off removes
+            exactly what was added.
+
+              bullpen agents on claude-code
+              bullpen agents off codex
+            """, subcommands: [List.self, On.self, Off.self], defaultSubcommand: List.self)
+
+    static var guide: AgentGuide { AgentGuide(home: Service.home, user: user) }
+    /// Another home folder, so that tests leave the real one alone.
+    private static var user: URL {
+        ProcessInfo.processInfo.environment["BULLPEN_USER_FOLDER"].map { URL(filePath: $0) } ?? .homeDirectory
+    }
+
+    struct Entry: Codable, Sendable {
+        var agent: String
+        var title: String
+        var state: AgentGuide.State
+        var file: String
+    }
+
+    struct Entries: Codable, Sendable { var agents: [Entry] }
+
+    struct List: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Show which agents know the guide.")
+        @OptionGroup var common: Common
+        func run() async throws {
+            let entries = AgentGuide.Agent.allCases.map {
+                Entry(
+                    agent: $0.rawValue, title: $0.title, state: guide.state(of: $0),
+                    file: guide.file(for: $0).path(percentEncoded: false))
+            }
+            if common.json { return try printJSON(Entries(agents: entries)) }
+            let style = Style.usual()
+            for entry in entries {
+                let word = AgentsCommand.words(entry.state)
+                Out.line(
+                    "\(style.bold(entry.title.padded(14)))\(word.padded(34))\(style.dim(entry.file.tilde))")
+            }
+            Out.line("\n\(style.dim("Any other agent or script can run:  "))bullpen guide")
+        }
+    }
+
+    struct On: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "Add the guide for an agent, or bring it up to date.")
+        @Argument(help: "claude-code or codex.") var agent: AgentGuide.Agent
+        @Flag(name: .long, help: "Add it without showing the text and asking first.") var yes = false
+        @Flag(name: .long, help: "Replace a guide that you wrote or changed.") var replace = false
+        func run() async throws {
+            let file = guide.file(for: agent).path(percentEncoded: false).tilde
+            if !yes, guide.state(of: agent) != .on {
+                guard isatty(STDIN_FILENO) == 1 else {
+                    throw ValidationError("Nobody is here to ask. To add \(file) anyway, use --yes")
+                }
+                Out.line(AgentGuide.text)
+                Out.write("Save this as \(file)? [y/N] ", to: STDOUT_FILENO)
+                guard readLine()?.lowercased().hasPrefix("y") == true else {
+                    return Out.line("Nothing was added.")
+                }
+            }
+            do { try guide.turnOn(agent, replacing: replace) } catch let failure as ServiceAgent.Failure {
+                throw Problem(
+                    .notPossibleNow,
+                    "\(failure.description)\nTo replace it:  bullpen agents on \(agent.rawValue) --replace")
+            }
+            Out.line(
+                "\(Style.usual().good("New \(agent.title) sessions know Bullpen.")) \(Style.usual().dim(file))"
+            )
+        }
+    }
+
+    struct Off: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Remove the guide for an agent.")
+        @Argument(help: "claude-code or codex.") var agent: AgentGuide.Agent
+        @Flag(name: .long, help: "Remove it even if you have changed it.") var evenEdited = false
+        func run() async throws {
+            let wasThere = guide.state(of: agent) != .off
+            // Exit code 3 is only for a service that can't be reached.
+            do { try guide.turnOff(agent, removingEdited: evenEdited) } catch let failure
+                as ServiceAgent.Failure
+            {
+                throw Problem(.notPossibleNow, failure.description)
+            }
+            Out.line(wasThere ? "The guide for \(agent.title) is removed." : "\(agent.title) had no guide.")
+        }
+    }
+
+    static func words(_ state: AgentGuide.State) -> String {
+        switch state {
+        case .off: "off"
+        case .on: "on"
+        case .outdated: "on, from another version"
+        case .edited: "on, and changed by you"
+        case .foreign: "there is one, not from Bullpen"
+        }
+    }
+}
+
+extension AgentGuide.Agent: ExpressibleByArgument {}
