@@ -500,6 +500,31 @@ final class EndToEndTests: Sendable {
         }
     }
 
+    @Test("Uninstalling asks about jobs first, then leaves only the rendered frames")
+    func uninstall() async throws {
+        let add = ["add", "--cpu", "--memory", "1MB", "--frames", "1-2", "--to", "out"]
+        let script = ["--", "./render.sh", "{frame}", "{into}"]
+        #expect(try await bullpen(all: add + script).code == 0)
+        #expect(try await bullpen("wait", "1", "--timeout", "30s").code == 0)
+        #expect(try await bullpen(all: add + ["--priority", "hold"] + script).code == 0)
+
+        let refused = try await bullpen("uninstall")
+        #expect(refused.code == 1 && refused.aside.contains("1 job hasn't ended"), "\(refused.aside)")
+        #expect(try await bullpen("show", "2").code == 0, "nothing has changed")
+
+        // This service wasn't installed, so nobody but the test can end it.
+        service.terminate()
+        service.waitUntilExit()
+        #expect(try await bullpen("uninstall").code == 1, "the queue file knows about the job too")
+        let done = try await bullpen("uninstall", "--cancel-jobs")
+        #expect(done.code == 0 && done.output.hasPrefix("Bullpen is uninstalled."), "\(done.aside)")
+        #expect(!FileManager.default.fileExists(atPath: home))
+        let out = try FileManager.default.contentsOfDirectory(atPath: folder.appending(path: "out").path)
+        #expect(out.sorted() == ["1.png", "2.png"])
+        #expect(FileManager.default.isExecutableFile(atPath: products.appending(path: "bullpend").path))
+        #expect(try await bullpen("uninstall").output == "Bullpen isn't installed.\n")
+    }
+
     @Test("Mistakes come with help that works as it is typed")
     func help() async throws {
         for (command, name) in [

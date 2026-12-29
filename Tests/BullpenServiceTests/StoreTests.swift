@@ -36,10 +36,10 @@ struct StoreTests {
     @Test("Two services can't use the same queue")
     func onlyOne() throws {
         try withStore { _ in
-            let failure = #expect(throws: Database.Failure.self) {
+            let failure = #expect(throws: Store.InUse.self) {
                 _ = try Store(folder: folder, patience: .milliseconds(100))
             }
-            #expect(failure?.message == "Another Bullpen service is using this queue")
+            #expect(failure?.description == "Another Bullpen service is using this queue")
         }
     }
 

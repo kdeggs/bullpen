@@ -36,11 +36,8 @@ install: macmon ## Install the command for you, in ~/.local or PREFIX
 	$(NICE) xcrun swift build -c release -j $(JOBS)
 	./scripts/install.sh
 
-uninstall: ## Remove the service and the command. The queue, its history and all frames stay
-	-"$${PREFIX:-$$HOME/.local}/bin/bullpen" service remove
-	rm -f "$${PREFIX:-$$HOME/.local}/bin/bullpen"
-	rm -rf "$${PREFIX:-$$HOME/.local}/libexec/bullpen"
-	@rmdir "$${PREFIX:-$$HOME/.local}/libexec" 2>/dev/null || true # Only if nothing else is in it
+uninstall: ## Remove everything Bullpen put on this Mac. Rendered frames stay
+	"$${PREFIX:-$$HOME/.local}/bin/bullpen" uninstall
 
 clean: ## Remove build products
 	rm -rf .build

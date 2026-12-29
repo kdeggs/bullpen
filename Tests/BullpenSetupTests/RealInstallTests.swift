@@ -67,9 +67,20 @@ struct RealInstallTests {
 
         try await agent.restart()
         #expect(try await ask(ShowAsk(job: job)).state == .cancelled)
-        try await agent.remove()
+
+        // The command that comes with this service takes all of it off again.
+        let uninstall = Process()
+        uninstall.executableURL = URL(filePath: try #require(program)).deletingLastPathComponent()
+            .appending(path: "bullpen")
+        uninstall.arguments = ["uninstall"]
+        uninstall.environment = [
+            "BULLPEN_HOME": home.path, "HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin",
+        ]
+        try uninstall.run()
+        uninstall.waitUntilExit()
+        #expect(uninstall.terminationStatus == 0)
         #expect(!agent.isInstalled && !agent.isLoaded)
         #expect(throws: Client.Unreachable.notRunning) { try Client(path: home.socket) }
-        try FileManager.default.removeItem(at: home.folder)
+        #expect(!FileManager.default.fileExists(atPath: home.path))
     }
 }

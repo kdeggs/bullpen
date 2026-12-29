@@ -40,7 +40,7 @@ bullpen status
 
 The first time a job needs a folder such as Documents, macOS asks whether Bullpen may open it.
 
-To take it off again, run `make uninstall`. The queue, its history and all frames stay.
+To take it off again, run `bullpen uninstall`. It removes the service, the command, the queue with its history, and the settings. Rendered frames stay.
 
 ## What works today
 
