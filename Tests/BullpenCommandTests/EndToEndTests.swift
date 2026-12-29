@@ -508,14 +508,16 @@ final class EndToEndTests: Sendable {
         #expect(try await bullpen("wait", "1", "--timeout", "30s").code == 0)
         #expect(try await bullpen(all: add + ["--priority", "hold"] + script).code == 0)
 
-        let refused = try await bullpen("uninstall")
-        #expect(refused.code == 1 && refused.aside.contains("1 job hasn't ended"), "\(refused.aside)")
-        #expect(try await bullpen("show", "2").code == 0, "nothing has changed")
-
         // This service wasn't installed, so nobody but the test can end it.
+        let running = try await bullpen("uninstall", "--cancel-jobs")
+        #expect(running.code == 3 && running.aside.contains("wasn't installed"), "\(running.aside)")
+        #expect(try await bullpen("show", "2").code == 0, "nothing has changed")
         service.terminate()
         service.waitUntilExit()
-        #expect(try await bullpen("uninstall").code == 1, "the queue file knows about the job too")
+        let refused = try await bullpen("uninstall")
+        #expect(refused.code == 1 && refused.aside.contains("1 job hasn't ended"), "\(refused.aside)")
+        let other = try await bullpen("uninstall", "--cancel-jobs", "--as", "Somebody else")
+        #expect(other.code == 4 && other.aside.contains("belongs to Script"), "\(other.aside)")
         let done = try await bullpen("uninstall", "--cancel-jobs")
         #expect(done.code == 0 && done.output.hasPrefix("Bullpen is uninstalled."), "\(done.aside)")
         #expect(!FileManager.default.fileExists(atPath: home))

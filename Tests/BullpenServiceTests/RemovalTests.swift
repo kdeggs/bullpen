@@ -13,7 +13,7 @@ struct RemovalTests {
         BullpenHome(environment: ["BULLPEN_HOME": root.appending(path: "home").path])
     }
 
-    private func remove() { try? FileManager.default.removeItem(at: root) }
+    private func clean() { try? FileManager.default.removeItem(at: root) }
     private func exists(_ path: String) -> Bool {
         FileManager.default.fileExists(atPath: root.appending(path: path).path)
     }
@@ -22,6 +22,13 @@ struct RemovalTests {
         try FileManager.default.createDirectory(
             at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("content".utf8).write(to: file)
+    }
+
+    private func remove(
+        givingUp: Bool = false, as sender: Sender = Sender(name: "Test", project: "/one"),
+        looking: Bool = false
+    ) async throws -> RemovalReport {
+        try await Removal.run(home, RemovalAsk(sender: sender, givesUpJobs: givingUp, onlyLooks: looking))
     }
 
     /// A queue with one job that renders into `out`, with everything a service leaves behind.
@@ -33,7 +40,7 @@ struct RemovalTests {
         let job = try store.add(
             JobRecord.Request(
                 name: "shot", command: ["true"], directory: "/", environment: [:],
-                sender: Sender(name: "Test"),
+                sender: Sender(name: "Test", project: "/one"),
                 folder: root.appending(path: "out").path, frames: nil, workload: .cpu, waitsFor: [],
                 allowPauses: true),
             at: Date())
@@ -48,35 +55,43 @@ struct RemovalTests {
 
     @Test("Everything Bullpen keeps goes, and rendered frames stay")
     func everything() async throws {
-        defer { remove() }
+        defer { clean() }
         let name = try leaveQueue()
         try write("out/.bullpen/staging/\(name)-2/0002.png")
-        let report = try await Removal.run(home, givingUp: false)
+        let report = try await remove()
         #expect(report == RemovalReport())
         #expect(!exists("home") && !exists("out/.bullpen") && exists("out/0001.png"))
         // Asked again, there is nothing to do.
-        #expect(try await Removal.run(home, givingUp: false) == RemovalReport())
+        #expect(try await remove() == RemovalReport())
     }
 
     @Test("With jobs that haven't ended, nothing goes unless somebody gives them up")
     func unfinished() async throws {
-        defer { remove() }
+        defer { clean() }
         _ = try leaveQueue(state: .waiting)
-        #expect(try await Removal.run(home, givingUp: false).unfinished == 1)
+        let refused = try #require(try await remove().problem)
+        #expect(refused.message.hasPrefix("1 job hasn't ended, so nothing was removed."))
+        // Somebody else's job isn't theirs to give up, also if it is the same agent in another project.
+        for other in [Sender(name: "Agent", project: "/one"), Sender(name: "Test", project: "/two")] {
+            #expect(try await remove(givingUp: true, as: other).problem?.code == .needsApproval)
+        }
         #expect(exists("home/bullpen.sqlite") && exists("home/logs/job-1.log"))
-        #expect(try await Removal.run(home, givingUp: true).unfinished == 1)
+        let owner = Sender(name: "You", isPerson: true)
+        #expect(try await remove(givingUp: true, as: owner, looking: true).problem == nil)
+        #expect(exists("home/bullpen.sqlite"), "it only looked")
+        #expect(try await remove(givingUp: true).problem == nil)
         #expect(!exists("home"))
     }
 
     @Test("Frames that were replaced or never moved into place stay, and the report says where")
     func keptFrames() async throws {
-        defer { remove() }
+        defer { clean() }
         let name = try leaveQueue()
         for kept in ["replaced/0001 before/0001.png", "staging/\(name)-3/0003.png"] {
             try write("out/.bullpen/\(kept)")
         }
         try write("out/.bullpen/staging/\(name)-3/.finished")
-        let report = try await Removal.run(home, givingUp: false)
+        let report = try await remove()
         #expect(report.foldersWithFrames == [root.appending(path: "out").path])
         #expect(exists("out/.bullpen/replaced/0001 before/0001.png"))
         #expect(exists("out/.bullpen/staging/\(name)-3/0003.png"))
@@ -85,26 +100,28 @@ struct RemovalTests {
 
     @Test("What another queue is rendering into the same folder isn't touched")
     func anotherQueue() async throws {
-        defer { remove() }
+        defer { clean() }
         _ = try leaveQueue()
         try write("out/.bullpen/staging/0123abcd-job1-7/0007.png")
-        #expect(try await Removal.run(home, givingUp: true).foldersWithFrames.count == 1)
+        #expect(try await remove(givingUp: true).foldersWithFrames.count == 1)
         #expect(exists("out/.bullpen/staging/0123abcd-job1-7/0007.png"))
     }
 
     @Test("Files from somebody else in the same folder stay")
     func otherFiles() async throws {
-        defer { remove() }
+        defer { clean() }
         _ = try leaveQueue()
-        for name in ["letter.txt", "logs/build.log", "programs/mine.py"] { try write("home/\(name)") }
-        #expect(try await Removal.run(home, givingUp: false).hasOtherFiles)
+        for name in ["letter.txt", "logs/build.log", "programs/mine.py"] {
+            try write("home/\(name)")
+        }
+        #expect(try await remove().hasOtherFiles)
         #expect(exists("home/letter.txt") && exists("home/logs/build.log") && exists("home/programs/mine.py"))
         #expect(!exists("home/bullpen.sqlite") && !exists("home/logs/job-1.log") && !exists("home/feedback"))
     }
 
     @Test("A program that a job left running is ended before its files go")
     func leftOver() async throws {
-        defer { remove() }
+        defer { clean() }
         let program = Process()
         program.executableURL = URL(filePath: "/usr/bin/perl")
         // Bullpen's programs lead a group of their own.
@@ -115,29 +132,65 @@ struct RemovalTests {
         _ = try output.fileHandleForReading.read(upToCount: 1)
         let identity = try #require(ProcessTable.identity(of: program.processIdentifier))
         _ = try leaveQueue(state: .rendering, program: identity)
-        #expect(try await Removal.run(home, givingUp: false).unfinished == 1)
+        #expect(try await remove().problem != nil)
         #expect(ProcessTable.identity(of: identity.pid) == identity)
-        _ = try await Removal.run(home, givingUp: true)
+        _ = try await remove(givingUp: true)
         #expect(ProcessTable.identity(of: identity.pid) != identity)
     }
 
     @Test("While a service uses the queue, nothing goes")
     func inUse() async throws {
-        defer { remove() }
+        defer { clean() }
         let store = try Store(folder: home.folder)
-        await #expect(throws: (any Error).self) { try await Removal.run(home, givingUp: false) }
-        await #expect(throws: (any Error).self) { try await Removal.run(home, givingUp: true) }
+        await #expect(throws: Store.InUse.self) { try await remove() }
+        await #expect(throws: Store.InUse.self) { try await remove(givingUp: true) }
+        #expect(try await remove(looking: true) == RemovalReport(), "looking is always possible")
         #expect(exists("home/bullpen.sqlite"))
         withExtendedLifetime(store) {}
     }
 
-    @Test("A queue that can't be read goes only if somebody says that jobs may be lost")
+    @Test("A queue that can't be read goes only if the owner says that jobs may be lost")
     func damaged() async throws {
-        defer { remove() }
+        defer { clean() }
         try write("home/bullpen.sqlite")
-        await #expect(throws: (any Error).self) { try await Removal.run(home, givingUp: false) }
+        #expect(try await remove().problem?.code == .notPossibleNow)
+        #expect(try await remove(givingUp: true).problem?.code == .needsApproval)
         #expect(exists("home/bullpen.sqlite"))
-        _ = try await Removal.run(home, givingUp: true)
+        let report = try await remove(givingUp: true, as: Sender(name: "You", isPerson: true))
+        #expect(report.isQueueUnreadable && report.problem == nil)
         #expect(!exists("home"))
+    }
+
+    @Test("A frame that was read back but found something in its way stays")
+    func unplaced() async throws {
+        defer { clean() }
+        let name = try leaveQueue()
+        try write("out/.bullpen/staging/\(name)-2/0002.png")
+        try Store(folder: home.folder).record(
+            FrameRecord(
+                job: JobID(1), frame: 2, state: .placing, files: ["0002.png"], attempts: 1, at: Date()))
+        #expect(try await remove().foldersWithFrames == [root.appending(path: "out").path])
+        #expect(exists("out/.bullpen/staging/\(name)-2/0002.png"))
+    }
+
+    @Test("Without a queue in it, a folder is somebody else's")
+    func noQueue() async throws {
+        defer { clean() }
+        let names = ["lock/thesis.txt", "service.log/deep", "logs/job-7.log", "feedback/12.json"]
+        for name in names { try write("home/\(name)") }
+        #expect(try await remove(givingUp: true).hasOtherFiles)
+        #expect(names.allSatisfy { exists("home/\($0)") })
+    }
+
+    @Test("Folders that have moved are named, and so are the ones from before the scene changed its output")
+    func movedFolders() async throws {
+        defer { clean() }
+        let name = try leaveQueue()
+        let gone = root.appending(path: "gone").path
+        let earlier = root.appending(path: "earlier").path
+        try write("earlier/.bullpen/staging/\(name)-1/half.png")
+        try Store(folder: home.folder).change(JobID(1)) { $0.findings.earlierFolders = [gone, earlier] }
+        #expect(try await remove().foldersNotReached == [gone])
+        #expect(!exists("earlier/.bullpen"))
     }
 }

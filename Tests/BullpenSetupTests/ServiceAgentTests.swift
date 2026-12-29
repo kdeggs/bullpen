@@ -31,6 +31,22 @@ struct ServiceAgentTests {
         #expect((other["EnvironmentVariables"] as? [String: String]) == ["BULLPEN_HOME": "/tmp/one"])
     }
 
+    @Test("Other Bullpens in the same account are found with their programs")
+    func others() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for home in [nil, "/tmp/one"] {
+            let one = agent(home)
+            try PropertyListSerialization.data(
+                fromPropertyList: one.properties(program: "/bin/bullpend"), format: .xml, options: 0
+            ).write(to: one.file)
+        }
+        try Data().write(to: folder.appending(path: "com.example.other.plist"))
+        #expect(agent(nil).others.map(\.home) == ["/tmp/one"])
+        #expect(agent(nil).others.map(\.program) == ["/bin/bullpend"])
+        #expect(agent("/tmp/one").others.isEmpty, "only the usual one shares its programs")
+    }
+
     @Test("Nothing is installed when the program isn't there")
     func missingProgram() async {
         await #expect(throws: ServiceAgent.Failure.self) {

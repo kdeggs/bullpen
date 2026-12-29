@@ -90,12 +90,27 @@ public struct ServiceAgent: Sendable {
     }
 
     /// The program that is installed now.
-    public var program: String? {
-        guard let data = try? Data(contentsOf: file),
-            let properties = try? PropertyListSerialization.propertyList(from: data, format: nil)
-                as? [String: Any]
-        else { return nil }
-        return (properties["ProgramArguments"] as? [String])?.first
+    public var program: String? { (Self.read(file)?["ProgramArguments"] as? [String])?.first }
+
+    /// Other Bullpens in this account, each with a folder of its own.
+    public var others: [(home: String, program: String)] {
+        let names =
+            (try? FileManager.default.contentsOfDirectory(atPath: agents.path(percentEncoded: false))) ?? []
+        return names.sorted().compactMap { name in
+            guard name.hasPrefix("\(Self.usualLabel)."), name.hasSuffix(".plist"),
+                name != file.lastPathComponent,
+                let properties = Self.read(agents.appending(path: name)),
+                let program = (properties["ProgramArguments"] as? [String])?.first,
+                let home = (properties["EnvironmentVariables"] as? [String: String])?["BULLPEN_HOME"]
+            else { return nil }
+            return (home, program)
+        }
+    }
+
+    private static func read(_ file: URL) -> [String: Any]? {
+        (try? Data(contentsOf: file)).flatMap {
+            try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any]
+        }
     }
 
     public var isLoaded: Bool { Self.launchctl("print", "\(Self.domain)/\(label)").code == 0 }
@@ -103,8 +118,8 @@ public struct ServiceAgent: Sendable {
     private func unload() async throws {
         guard isLoaded else { return }
         _ = Self.launchctl("bootout", "\(Self.domain)/\(label)")
-        // launchd answers before the service has ended.
-        for _ in 0..<100 {
+        // launchd answers before the service has ended. It gives one that hangs 20 seconds.
+        for _ in 0..<300 {
             if !isLoaded { return }
             try await Task.sleep(for: .milliseconds(100))
         }

@@ -42,6 +42,8 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         public var scene: SceneFacts?
         /// Where the frames go: what the sender said, or else what the scene says.
         public var folder: String?
+        /// Where the frames went before the scene named another folder.
+        public var earlierFolders: [String]?
         /// Which version of the scene the program loaded last.
         public var version: String?
         /// When the scene file was saved, as it was when the program loaded it.

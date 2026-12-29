@@ -318,7 +318,7 @@ A crash at any point leaves either a finished frame or none. After a restart, Bu
 | Feedback drafts | `~/Library/Application Support/Bullpen/feedback` |
 | The previous version, and a copy of the queue | With the queue, until the new version has started |
 
-**Uninstalling** removes all of it: the service, the app, the command, the queue with its history and logs, the settings and the drafts. It refuses while jobs haven't ended, unless the owner says that they may be cancelled. Rendered frames stay, and so do replaced frames, with a note where they are. Files that aren't from Bullpen are never touched.
+**Uninstalling** removes all of it: the service, the app, the command, the queue with its history and logs, the settings and the drafts. It refuses while jobs haven't ended, unless the owner says that they may be cancelled. Rendered frames stay, and so do replaced frames and ones that never got into place, with a note where they are. Files that aren't from Bullpen are never touched.
 
 A job saves its command, its folder, `PATH` and the variables its sender names. It never saves the sender's whole environment, which often holds passwords and keys.
 

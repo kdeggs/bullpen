@@ -243,7 +243,12 @@ public actor JobRun {
                     $0.findings.loadingSeconds = loading
                     let folder = $0.request.folder ?? facts.folder
                     // The scene may save somewhere else now, and that can be on another drive.
-                    if folder != $0.findings.folder { $0.findings.volume = nil }
+                    if folder != $0.findings.folder {
+                        $0.findings.volume = nil
+                        if let last = $0.findings.folder {
+                            $0.findings.earlierFolders = ($0.findings.earlierFolders ?? []) + [last]
+                        }
+                    }
                     $0.findings.folder = folder
                 }
                 guard let job else { throw Stop(outcome: .failed("The job is gone")) }
@@ -330,7 +335,10 @@ public actor JobRun {
     // MARK: After a crash
 
     /// Another queue may use the same output folder, and has a job with this number too.
-    private func stagingName(_ frame: Int) -> String { "\(store.id)-job\(id)-\(frame)" }
+    static func stagingName(_ store: Store, _ id: JobID, _ frame: Int) -> String {
+        "\(store.id)-job\(id)-\(frame)"
+    }
+    private func stagingName(_ frame: Int) -> String { Self.stagingName(store, id, frame) }
 
     /// The job and frame a staging folder is for.
     private static func owner(of staging: String, in store: Store) -> (job: JobID, frame: Int)? {

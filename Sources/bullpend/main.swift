@@ -12,10 +12,10 @@ if CommandLine.arguments.contains("--version") {
 }
 
 // `bullpen uninstall` asks for this, after the service has ended.
-if CommandLine.arguments.contains("--remove-data") {
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--remove-data" {
     do {
-        let report = try await Removal.run(
-            BullpenHome(), givingUp: CommandLine.arguments.contains("--cancel-jobs"))
+        let ask = try Wire.decoder.decode(RemovalAsk.self, from: Data(CommandLine.arguments[2].utf8))
+        let report = try await Removal.run(BullpenHome(), ask)
         print(String(decoding: try Wire.encode(report), as: UTF8.self))
         exit(0)
     } catch {

@@ -20,66 +20,96 @@ struct UninstallCommand: AsyncParsableCommand {
         let home = Service.home
         let agent = ServiceAgent(home: home)
         let installed = agent.program
+        let programs = Set(
+            [ServiceCommand.besideThis(), installed].compactMap(\.self).compactMap(InstalledPrograms.init))
         guard
-            agent.isInstalled || agent.isLoaded || FileManager.default.fileExists(atPath: home.path)
-                || ServiceCommand.besideThis().flatMap(InstalledPrograms.init) != nil
+            agent.isInstalled || agent.isLoaded || !programs.isEmpty
+                || FileManager.default.fileExists(atPath: home.path)
         else { return Out.line("Bullpen isn't installed.") }
-        guard let service = ServiceCommand.besideThis() ?? installed,
-            FileManager.default.isExecutableFile(atPath: service)
+        guard
+            let service = [ServiceCommand.besideThis(), installed].compactMap(\.self).first(
+                where: FileManager.default.isExecutableFile)
         else {
-            throw ServiceAgent.Failure(
-                description:
-                    "The service program is missing, so nothing was removed. To repair Bullpen, install it "
-                    + "again")
+            throw Self.failure(
+                "The service program is missing, so nothing was removed. Install Bullpen again, then uninstall it"
+            )
         }
-        try await end()
+
+        // Everything that could be in the way is found before anything changes.
+        if home.isUsual,
+            let other = agent.others.first(where: { other in
+                InstalledPrograms(service: other.program).map(programs.contains) == true
+            })
+        {
+            throw Self.failure(
+                "Another Bullpen uses these programs, so nothing was removed. Uninstall that one first:\n"
+                    + "BULLPEN_HOME=\(ShowCommand.quoted([other.home])) bullpen uninstall")
+        }
+        if !agent.isInstalled, !agent.isLoaded, (try? Service.connect()) != nil {
+            throw Self.failure(
+                "A Bullpen service that wasn't installed is running, so nothing was removed. End it first")
+        }
+        var ask = RemovalAsk(sender: sender.sender, givesUpJobs: cancelJobs, onlyLooks: true)
+        let found = try Self.remove(ask, with: service)
+        if let problem = found.problem { throw problem }
+        await Self.end(found.scripts, ask, with: service)
+
         try await agent.remove()
         let report: RemovalReport
         do {
-            report = try Self.removeData(with: service, givingUp: cancelJobs)
-            if report.unfinished > 0, !cancelJobs { throw Self.refusal(report.unfinished) }
+            ask.onlyLooks = false
+            report = try Self.remove(ask, with: service)
+            if let problem = report.problem { throw problem }
         } catch {
             // The queue goes last, so the service can go on with it.
             if let installed { try await agent.install(program: installed) }
             throw error
         }
+        for line in Self.words(for: report, home: home) { Out.line(line) }
         // Another folder is a second Bullpen that shares the programs with the usual one.
-        if home.isUsual {
-            for programs in Set([service, installed].compactMap(\.self).compactMap(InstalledPrograms.init)) {
-                try programs.remove()
+        guard home.isUsual else { return }
+        for one in programs {
+            do { try one.remove() } catch {
+                throw Self.failure("The programs couldn't be deleted: \(error.localizedDescription)")
             }
         }
-        for line in Self.words(for: report, home: home) { Out.line(line) }
     }
 
-    /// Cancels what is left, or refuses while there is something.
-    private func end() async throws {
-        // Without an answer, the queue file says later what is left.
-        guard let status = try? await Service.ask(StatusAsk()) else { return }
-        let left = status.rendering + status.line
-        guard !left.isEmpty else { return }
-        guard cancelJobs else { throw Self.refusal(left.count) }
-        let me = sender.sender
-        if me.isPerson != true, let other = left.first(where: { $0.submittedBy != me.name }) {
-            throw Problem(
-                .needsApproval,
-                "Job \(other.job) belongs to \(other.submittedBy). Only the owner of this Mac can cancel it")
+    private static func failure(_ words: String) -> ServiceAgent.Failure { .init(description: words) }
+
+    /// Only the `bullpen turn` around a script can end it, and it hears that from the service.
+    private static func end(_ scripts: [RemovalReport.Script], _ ask: RemovalAsk, with service: String) async
+    {
+        guard !scripts.isEmpty else { return }
+        for script in scripts {
+            _ = await within(.seconds(5)) {
+                try await Service.ask(ControlAsk(job: script.job, action: .cancel, sender: ask.sender))
+            }
         }
-        for job in left { _ = try await Service.ask(ControlAsk(job: job.job, action: .cancel, sender: me)) }
+        for _ in 0..<60 {
+            guard let left = try? remove(ask, with: service).scripts, !left.isEmpty else { return }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
     }
 
-    static func refusal(_ count: Int) -> Problem {
-        Problem(
-            .notPossibleNow,
-            "\(Words.count(count, "job")) \(count == 1 ? "hasn't" : "haven't") ended, so nothing was removed.\n"
-                + "To cancel \(count == 1 ? "it" : "them") and uninstall:  bullpen uninstall --cancel-jobs")
+    /// Nil if it fails or takes longer. A service that hangs may never answer.
+    static func within<Answer: Sendable>(
+        _ limit: Duration, _ work: @escaping @Sendable () async throws -> Answer
+    ) async -> Answer? {
+        let (answers, answer) = AsyncStream<Answer?>.makeStream()
+        Task { answer.yield(try? await work()) }
+        Task {
+            try? await Task.sleep(for: limit)
+            answer.yield(nil)
+        }
+        return await answers.first { _ in true } ?? nil
     }
 
-    private static func removeData(with service: String, givingUp: Bool) throws -> RemovalReport {
+    private static func remove(_ ask: RemovalAsk, with service: String) throws -> RemovalReport {
         let process = Process()
         let (output, problems) = (Pipe(), Pipe())
         process.executableURL = URL(filePath: service)
-        process.arguments = ["--remove-data"] + (givingUp ? ["--cancel-jobs"] : [])
+        process.arguments = ["--remove-data", String(decoding: try Wire.encode(ask), as: UTF8.self)]
         process.standardOutput = output
         process.standardError = problems
         try process.run()
@@ -91,20 +121,32 @@ struct UninstallCommand: AsyncParsableCommand {
         else {
             let reason = String(decoding: problem, as: UTF8.self).trimmingCharacters(
                 in: .whitespacesAndNewlines)
-            throw ServiceAgent.Failure(description: "The queue couldn't be removed: \(reason)")
+            throw failure("Bullpen couldn't be removed: \(reason)")
         }
         return report
     }
 
     static func words(for report: RemovalReport, home: BullpenHome) -> [String] {
         var lines = ["Bullpen is uninstalled. Rendered frames are where they were."]
-        func list(_ title: String, _ folders: [String]) {
-            if !folders.isEmpty { lines += ["", title] + folders.map { "  \($0.tilde)" } }
+        func list(_ title: String, _ items: [String]) {
+            guard !items.isEmpty else { return }
+            lines += ["", title] + items.prefix(10).map { "  \($0.tilde)" }
+            if items.count > 10 { lines.append("  and \(items.count - 10) more") }
         }
-        list("Replaced frames are still in the hidden .bullpen folder of:", report.foldersWithFrames)
+        list("Still running, and yours to end:", report.scripts.map(\.name))
         list(
-            "A hidden .bullpen folder may be left in these folders, which couldn't be opened:",
+            "Replaced frames, or frames that never got into place, are still in the hidden .bullpen folder of:",
+            report.foldersWithFrames)
+        list(
+            "A hidden .bullpen folder may be left in these folders, which have moved or can't be opened:",
             report.foldersNotReached)
+        if report.isQueueUnreadable {
+            lines += [
+                "",
+                "The queue couldn't be read. A render may still be running, and output folders may still have a "
+                    + "hidden .bullpen folder.",
+            ]
+        }
         list("Files that aren't from Bullpen are still in:", report.hasOtherFiles ? [home.path] : [])
         return lines
     }

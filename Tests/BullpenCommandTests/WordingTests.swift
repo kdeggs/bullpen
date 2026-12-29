@@ -131,6 +131,30 @@ struct WordingTests {
         #expect(Style(isColored: true).bold("a") == "\u{1B}[1ma\u{1B}[0m" && plain.bold("a") == "a")
     }
 
+    @Test("After uninstalling, it says what is left and where")
+    func uninstalled() {
+        let home = BullpenHome(environment: ["BULLPEN_HOME": "/tmp/none"])
+        var report = RemovalReport()
+        #expect(
+            UninstallCommand.words(for: report, home: home)
+                == ["Bullpen is uninstalled. Rendered frames are where they were."])
+        report.foldersWithFrames = (1...12).map { "/shots/\($0)" }
+        report.scripts = [.init(job: JobID(3), name: "export.sh")]
+        report.hasOtherFiles = true
+        let words = UninstallCommand.words(for: report, home: home).joined(separator: "\n")
+        for part in ["export.sh", "/shots/10\n  and 2 more", "still in:\n  /tmp/none"] {
+            #expect(words.contains(part), "\(part)")
+        }
+    }
+
+    @Test("A question to a service that hangs has an end")
+    func timeLimit() async {
+        #expect(await UninstallCommand.within(.seconds(60)) { 5 } == 5)
+        #expect(
+            await UninstallCommand.within(.milliseconds(10)) { try await Task.sleep(for: .seconds(60)) }
+                == nil)
+    }
+
     @Test("Why the service can't be reached, and what to change")
     func unreachable() {
         let home = BullpenHome(environment: ["BULLPEN_HOME": "/tmp/none"])

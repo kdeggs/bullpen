@@ -68,19 +68,44 @@ struct RealInstallTests {
         try await agent.restart()
         #expect(try await ask(ShowAsk(job: job)).state == .cancelled)
 
-        // The command that comes with this service takes all of it off again.
-        let uninstall = Process()
-        uninstall.executableURL = URL(filePath: try #require(program)).deletingLastPathComponent()
-            .appending(path: "bullpen")
-        uninstall.arguments = ["uninstall"]
-        uninstall.environment = [
-            "BULLPEN_HOME": home.path, "HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin",
-        ]
-        try uninstall.run()
-        uninstall.waitUntilExit()
-        #expect(uninstall.terminationStatus == 0)
+        // Something that can't be deleted. The service comes back with its queue.
+        let stuck = home.logs.appending(path: "job-\(job).log").path
+        #expect(chflags(stuck, UInt32(UF_IMMUTABLE)) == 0)
+        #expect(try bullpen("uninstall").wait() == 3)
+        #expect(try await ask(ShowAsk(job: job)).state == .cancelled)
+        #expect(chflags(stuck, 0) == 0)
+
+        // A script in a turn that got it from an earlier service is ended by the command around it.
+        let turn = try bullpen("turn", "--cpu", "--memory", "1MB", "--", "/bin/sleep", "61")
+        try await waitUntil("the script runs") {
+            try await ask(StatusAsk()).rendering.contains { $0.name.hasPrefix("sleep") }
+        }
+        try await agent.restart()
+        #expect(try bullpen("uninstall").wait() == 1)
+        #expect(try bullpen("uninstall", "--cancel-jobs").wait() == 0)
+        #expect(!turn.isRunning)
         #expect(!agent.isInstalled && !agent.isLoaded)
         #expect(throws: Client.Unreachable.notRunning) { try Client(path: home.socket) }
         #expect(!FileManager.default.fileExists(atPath: home.path))
+    }
+
+    /// The command that comes with this service.
+    private func bullpen(_ arguments: String...) throws -> Process {
+        let process = Process()
+        process.executableURL = URL(filePath: try #require(program)).deletingLastPathComponent()
+            .appending(path: "bullpen")
+        process.arguments = arguments
+        process.environment = ["BULLPEN_HOME": home.path, "HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin"]
+        process.currentDirectoryURL = URL(filePath: "/tmp")
+        process.standardInput = FileHandle.nullDevice
+        try process.run()
+        return process
+    }
+}
+
+extension Process {
+    fileprivate func wait() -> Int32 {
+        waitUntilExit()
+        return terminationStatus
     }
 }

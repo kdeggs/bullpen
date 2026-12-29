@@ -41,6 +41,16 @@ public final class Store: @unchecked Sendable {
         database = opened
     }
 
+    /// Every job of a queue, without opening it for good. That works while a service uses it, and changes nothing.
+    static func look(in folder: URL) throws -> [JobRecord] {
+        let database = try Database(path: folder.appending(path: "bullpen.sqlite").path)
+        let found = try database.run("PRAGMA user_version")[0].integer("user_version")
+        guard found <= version else {
+            throw Database.Failure(message: "The queue file comes from a newer version of Bullpen")
+        }
+        return try database.run("SELECT * FROM job ORDER BY id").map(job)
+    }
+
     private static func prepare(_ database: Database) throws {
         try database.run("PRAGMA journal_mode = WAL")
         // The Mac may lose power right after a frame is recorded.
