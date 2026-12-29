@@ -1,0 +1,60 @@
+import BullpenCore
+import BullpenFrames
+import BullpenPrograms
+import Foundation
+
+/// Looks at every finished frame once, beside the render, so that the checks can compare it with its neighbors.
+public actor Looks {
+    private let store: Store
+    private let clock: @Sendable () -> Date
+    /// A folder that can't be read right now, and when to try again.
+    private var rests: [JobID: Date] = [:]
+    /// Older jobs that somebody asked about.
+    private var wanted: Set<JobID> = []
+    private static let mostAtOnce = 10
+    /// The history can be long, so without being asked it looks only at what is new.
+    private static let isNew: Double = 7 * 86400
+
+    public init(store: Store, clock: @escaping @Sendable () -> Date = { Date() }) {
+        (self.store, self.clock) = (store, clock)
+    }
+
+    public func want(_ job: JobID) { wanted.insert(job) }
+
+    /// Returns whether there may be more right away.
+    @discardableResult
+    public func lookAtDue() async -> Bool {
+        let now = clock()
+        let due = try? store.framesToSee(
+            since: now.addingTimeInterval(-Self.isNew), or: wanted, limit: Self.mostAtOnce,
+            except: Set(rests.filter { $0.value > now }.keys))
+        guard let due, !due.isEmpty else {
+            wanted = []
+            return false
+        }
+        for frame in due where rests[frame.job].map({ $0 <= clock() }) ?? true {
+            guard let job = try? store.job(frame.job), let folder = job.findings.folder ?? job.request.folder,
+                let file = Engine.main(frame.files)
+            else {
+                try? store.record(look: nil, of: frame)
+                continue
+            }
+            let place = URL(filePath: folder, directoryHint: .isDirectory)
+            let result = await DriveWork.shared.run(in: place, patience: .seconds(60), wait: .init()) {
+                let url = place.appending(path: file)
+                // A drive that is away says nothing about the frame.
+                guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else {
+                    throw FrameProblem(file: file, kind: .missing)
+                }
+                return FrameLook.read(url)
+            }
+            if case .success(let look)? = result {
+                rests[frame.job] = nil
+                try? store.record(look: look, of: frame)
+            } else {
+                rests[frame.job] = clock().addingTimeInterval(300)
+            }
+        }
+        return true
+    }
+}

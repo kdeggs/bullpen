@@ -26,7 +26,7 @@ struct StoreTests {
 
     @Test(
         "A queue file from any version before keeps its jobs, and learns what is new",
-        arguments: [1, 2, 3, 4])
+        arguments: [1, 2, 3, 4, 5])
     func olderFile(version: Int) throws {
         let file = folder.appending(path: "bullpen.sqlite").path
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -35,8 +35,11 @@ struct StoreTests {
         }
         do {
             let old = try Database(path: file)
-            try old.run("DROP TABLE copy")
-            try old.run("ALTER TABLE frame DROP COLUMN bytes")
+            try old.run("DROP TABLE look")
+            if version < 5 {
+                try old.run("DROP TABLE copy")
+                try old.run("ALTER TABLE frame DROP COLUMN bytes")
+            }
             if version < 4 { try old.run("DROP TABLE preset") }
             if version < 3 { try old.run("DROP TABLE request") }
             if version < 2 { try old.run("DROP TABLE gpuReset") }

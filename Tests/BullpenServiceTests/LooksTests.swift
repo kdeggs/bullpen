@@ -1,0 +1,124 @@
+import BullpenCore
+import BullpenFrames
+import BullpenProtocol
+import CoreGraphics
+import Foundation
+import ImageIO
+import Testing
+
+@testable import BullpenService
+
+@Suite("Looking at finished frames")
+final class LooksTests {
+    private let root = URL.temporaryDirectory.appending(path: "bullpen-\(UUID().uuidString)")
+    private let store: Store
+    private let time = Shared(Date(timeIntervalSince1970: 1_800_000_000))
+    private var frames: URL { root.appending(path: "frames") }
+
+    init() throws {
+        try FileManager.default.createDirectory(
+            at: root.appending(path: "frames"), withIntermediateDirectories: true)
+        store = try Store(folder: root.appending(path: "home"))
+    }
+    deinit { try? FileManager.default.removeItem(at: root) }
+
+    private func job(startedAt: Date? = nil) throws -> JobID {
+        let request = JobRecord.Request(
+            name: "shot", command: ["x"], directory: "/", environment: [:], sender: Sender(name: "You"),
+            folder: frames.path, frames: FrameSet(1...30), workload: .gpu, waitsFor: [], allowPauses: true)
+        let now = time.withLock { $0 }
+        let job = try store.add(request, at: now).id
+        try store.change(job) { $0.startedAt = startedAt ?? now }
+        return job
+    }
+    private func finish(_ frame: Int, of job: JobID, gray: Double, seconds: Double = 10, scene: String = "a")
+        throws
+    {
+        let context = CGContext(
+            data: nil, width: 64, height: 36, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.setFillColor(red: gray, green: gray, blue: gray, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 64, height: 36))
+        context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+        if gray > 0 { context.fill(CGRect(x: 0, y: 0, width: 8, height: 8)) }
+        let url = frames.appending(path: "\(frame).png")
+        let file = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil)!
+        CGImageDestinationAddImage(file, context.makeImage()!, nil)
+        #expect(CGImageDestinationFinalize(file))
+        try store.record(
+            FrameRecord(
+                job: job, frame: frame, state: .done, files: ["\(frame).png"], seconds: seconds, attempts: 1,
+                scene: scene, digest: try FrameDigest.of(["\(frame).png"], in: frames),
+                at: time.withLock { $0 }))
+    }
+    private func looks() -> Looks { Looks(store: store) { [time] in time.withLock { $0 } } }
+    private func engine() throws -> Engine {
+        try Engine(store: store, mac: PretendMac()) { _ in throw NeverHappened(what: "a job started") }
+    }
+
+    @Test("Each frame is looked at once, and the checks say what stands out")
+    func check() async throws {
+        let (job, engine) = (try job(), try engine())
+        for frame in 1...9 {
+            try finish(
+                frame, of: job, gray: frame == 4 ? 0 : frame == 7 ? 0.9 : 0.4, seconds: frame == 8 ? 60 : 10,
+                scene: frame == 2 ? "older" : "a")
+        }
+        try store.change(job) { $0.findings.version = "a" }
+        let before = try await engine.frames(of: job, since: nil)
+        #expect(before.framesLeft == 9 && before.frames?.count == 9)
+        #expect(before.frames?.compactMap(\.brightness).isEmpty == true)
+        let looks = looks()
+        while await looks.lookAtDue() {}
+        let answer = try await engine.frames(of: job, since: before.version)
+        #expect(answer.framesLeft == 0 && answer.version != before.version)
+        let flags = Dictionary(
+            uniqueKeysWithValues: (answer.frames ?? []).compactMap { one in
+                one.flags.map { (one.frame, $0.map(\.kind)) }
+            })
+        #expect(flags == [2: [.olderScene], 4: [.oneColor], 7: [.jump], 8: [.slow]])
+        #expect(answer.frames?[2].change == 0 && (answer.frames?[3].change ?? 0) > 0.2)
+        #expect(answer.frames?[0].file == frames.appending(path: "1.png").path)
+        // Nothing has changed, so nothing is sent again.
+        let again = try await engine.frames(of: job, since: answer.version)
+        #expect(again.frames == nil && again.version == answer.version)
+        // Rendered again, it is looked at again.
+        try finish(4, of: job, gray: 0.4)
+        #expect(try await engine.frames(of: job, since: answer.version).framesLeft == 1)
+        while await looks.lookAtDue() {}
+        #expect(try await engine.frames(of: job, since: nil).frames?[3].flags == nil)
+    }
+
+    @Test("Older jobs wait until somebody asks, and a folder that is away is tried again")
+    func rests() async throws {
+        let old = try job(startedAt: time.withLock { $0 }.addingTimeInterval(-30 * 86400))
+        try finish(1, of: old, gray: 0.5)
+        let looks = looks()
+        #expect(await looks.lookAtDue() == false)
+        #expect(try store.framesWithLooks(of: old)[0].isSeen == false)
+        await looks.want(old)
+        try FileManager.default.moveItem(at: frames, to: root.appending(path: "away"))
+        await looks.lookAtDue()
+        #expect(await looks.lookAtDue() == false, "it rests")
+        try FileManager.default.moveItem(at: root.appending(path: "away"), to: frames)
+        time.withLock { $0 += 301 }
+        await looks.want(old)
+        await looks.lookAtDue()
+        #expect(try store.framesWithLooks(of: old)[0].look != nil)
+    }
+
+    @Test("A file that macOS can't open is tried once")
+    func unknown() async throws {
+        let job = try job()
+        try Data("no picture".utf8).write(to: frames.appending(path: "1.abc"))
+        try store.record(
+            FrameRecord(
+                job: job, frame: 1, state: .done, files: ["1.abc"], attempts: 1, digest: "x",
+                at: time.withLock { $0 }))
+        let looks = looks()
+        while await looks.lookAtDue() {}
+        let seen = try store.framesWithLooks(of: job)[0]
+        #expect(seen.isSeen && seen.look == nil)
+    }
+}

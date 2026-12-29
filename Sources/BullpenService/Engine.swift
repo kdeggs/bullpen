@@ -133,6 +133,10 @@ public actor Engine {
     /// Requests whose answer is being carried out.
     private var answering: Set<Int> = []
     private var copies: Copies?
+    private var looks: Looks?
+    /// The frames that somebody looks at now. Its versions tell this service from the one before.
+    private var frameList: FramesAsk.Answer?
+    private let start = UUID().uuidString.prefix(8)
     private var effects: (decision: Int, known: [String: ChangeRequest.Effect]) = (0, [:])
     /// Counts programs that went away.
     private var changes = 0
@@ -1413,6 +1417,61 @@ public actor Engine {
         )
     }
 
+    /// Every finished frame, with what the checks found. Worked out once after every change.
+    func frames(of id: JobID, since: String?) async throws -> FramesAsk.Answer {
+        guard let job = try store.job(id) else { throw Problem(.noSuchJob, "There is no job \(id)") }
+        await looks?.want(id)
+        let resets = try store.gpuResets().count
+        let scene = job.findings.version ?? ""
+        let version = "\(start)-\(id)-\(store.frameChanges(of: id))-\(resets)-\(scene)"
+        if version != frameList?.version {
+            let known = try store.framesWithLooks(of: id)
+            let duringReset =
+                job.request.workload == .gpu
+                ? try store.frames(of: id, .duringReset) ?? FrameSet() : FrameSet()
+            let folder = job.findings.folder ?? job.request.folder
+            var size: (Int, Int)?
+            if let facts = job.findings.scene, facts.isSizeOfEveryFile, let width = facts.width,
+                let height = facts.height
+            {
+                size = (width, height)
+            }
+            // A long job takes a moment, and the queue must not wait for it.
+            let frames = await Task.detached(priority: .utility) { [size] in
+                Self.checked(known, duringReset, scene: job.findings.version, size: size, in: folder)
+            }.value
+            frameList = .init(version: version, frames: frames, framesLeft: known.count { !$0.isSeen })
+        }
+        guard var answer = frameList, answer.version == version else {
+            return try await frames(of: id, since: since)
+        }
+        if since == version { answer.frames = nil }
+        return answer
+    }
+
+    private static func checked(
+        _ known: [(frame: FrameRecord, look: FrameLook?, isSeen: Bool)], _ duringReset: FrameSet,
+        scene: String?,
+        size: (Int, Int)?, in folder: String?
+    ) -> [FramesAsk.Frame] {
+        let resets = Set(duringReset.frames)
+        let facts = known.map { one in
+            FrameChecks.Facts(
+                frame: one.frame.frame, seconds: one.frame.seconds, look: one.look,
+                wasReset: resets.contains(one.frame.frame),
+                isOlder: scene != nil && one.frame.scene != nil && one.frame.scene != scene)
+        }
+        let flags = FrameChecks.flags(facts, size: size.map { (width: $0.0, height: $0.1) })
+        return zip(known, FrameChecks.changes(facts)).map { one, change in
+            let shown = shown(one.frame, in: folder)
+            return FramesAsk.Frame(
+                frame: shown.frame, file: shown.file, seconds: shown.seconds, at: shown.at,
+                bytes: one.frame.bytes,
+                tries: one.frame.attempts, flags: flags[shown.frame], brightness: one.look?.brightness,
+                change: change, isChecked: one.frame.isChecked)
+        }
+    }
+
     /// How much the frames that are left will take, going by finished ones or by a past render of the same scene.
     private func sizeLeft(_ job: JobRecord, _ summary: Store.FrameSummary) -> (left: Int64, each: Int64)? {
         guard let frames = job.frames else { return nil }
@@ -1448,8 +1507,8 @@ public actor Engine {
         ].compactMap(\.self)
     }
 
-    /// Who copies finished frames, if anybody does.
-    public func setCopies(_ copies: Copies) { self.copies = copies }
+    /// Who copies finished frames and looks at them, if anybody does.
+    public func setHelpers(copies: Copies, looks: Looks) { (self.copies, self.looks) = (copies, looks) }
 
     /// A job as clients see it.
     public func report(
@@ -1570,9 +1629,13 @@ public actor Engine {
         return report
     }
 
+    /// The image itself. Loose files, such as passes in subfolders, come after it.
+    static func main(_ files: [String]) -> String? {
+        files.min { ($0.count { $0 == "/" }, $0) < ($1.count { $0 == "/" }, $1) }
+    }
+
     static func shown(_ frame: FrameRecord, in folder: String?) -> JobReport.LatestFrame {
-        // Loose files, such as passes in subfolders, come after the image itself.
-        let file = frame.files.min { ($0.count { $0 == "/" }, $0) < ($1.count { $0 == "/" }, $1) }
+        let file = main(frame.files)
         return .init(
             frame: frame.frame,
             file: file.flatMap { file in

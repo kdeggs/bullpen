@@ -32,6 +32,7 @@ Check `code` in programs and show `message` to people. If the service couldn't r
 | `show` | One job, with all its `details`. `frame_times` has the last 200 frames, or all of them with `every_frame` |
 | `log` | What happened to a job, line by line. `after` leaves out the lines you have. With `"is_cut": true` there are more, so ask again |
 | `add` | Put a job in the queue |
+| `frames` | Every finished frame of a job, with what the automatic checks found |
 | `presets` | Saved options for jobs. A `preset` with `options` saves one, and without them deletes it |
 | `find` | Jobs by name, sender, folder, command or number, and finished frames by number |
 | `preview` | Where the same job would stand if it were added now. Nothing is saved |
