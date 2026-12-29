@@ -21,6 +21,10 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         public var frameCommand: [String]?
         public var testFrames: FrameSet?
         public var firstFrames: FrameSet?
+        /// Every nth frame comes before the ones in between.
+        public var everyNth: Int?
+        /// Whether the job moves to the background once the frames somebody wants to see early are there.
+        public var restInBackground: Bool?
         public var workload: Workload
         public var memoryBytes: Int64?
         public var expectedSeconds: Double?
@@ -31,6 +35,13 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         /// Whether frames that are in the output folder already make room for the new ones. The old ones are kept apart.
         public var replaces = false
         public var note: String?
+    }
+
+    /// The order of its frames, once it is known which ones there are.
+    func order(of frames: FrameSet) -> FrameOrder {
+        FrameOrder(
+            frames: frames, testFrames: request.testFrames ?? FrameSet(),
+            firstFrames: request.firstFrames ?? FrameSet(), everyNth: request.everyNth ?? 1)
     }
 
     /// What Bullpen found out by running the job. It saves asking the program again.

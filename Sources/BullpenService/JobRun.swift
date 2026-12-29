@@ -174,10 +174,7 @@ public actor JobRun {
                 ready = folder
             }
             let known = try store.frames(of: id)
-            let next = FrameOrder(
-                frames: frames, testFrames: job.request.testFrames ?? FrameSet(),
-                firstFrames: job.request.firstFrames ?? FrameSet()
-            ).next(
+            let next = job.order(of: frames).next(
                 done: FrameSet(known.filter { $0.state == .done }.map(\.frame)),
                 setAside: FrameSet(known.filter { $0.state == .failed }.map(\.frame)),
                 isApproved: job.isApproved)

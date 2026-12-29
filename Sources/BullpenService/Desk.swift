@@ -453,6 +453,8 @@ public actor Desk {
             for (value, name) in [
                 (ask.frames, "a frame range"), (ask.testFrames, "test frames"),
                 (ask.firstFrames, "first frames"),
+                (ask.everyNth.map { FrameSet([$0]) }, "an order of frames"),
+                (ask.restInBackground == true ? FrameSet() : nil, "a place for the rest"),
             ] where value != nil {
                 throw Problem(
                     .badRequest,
@@ -469,6 +471,19 @@ public actor Desk {
             memoryBytes: ask.memoryBytes, expectedSeconds: ask.expectedSeconds, waitsFor: ask.waitsFor ?? [],
             allowPauses: ask.allowPauses ?? true, note: ask.note)
         request.replaces = ask.replaces ?? false
+        if let every = ask.everyNth {
+            guard 2...10_000 ~= every else {
+                throw Problem(.badRequest, "Every nth frame takes a number from 2 to 10,000, such as 10")
+            }
+            request.everyNth = every
+        }
+        if ask.restInBackground == true {
+            guard ask.testFrames != nil || ask.firstFrames != nil || ask.everyNth != nil else {
+                throw Problem(
+                    .badRequest, "Say which frames come first, so that it is clear what the rest is")
+            }
+            request.restInBackground = true
+        }
         return request
     }
 

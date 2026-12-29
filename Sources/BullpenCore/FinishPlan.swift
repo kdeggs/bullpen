@@ -17,6 +17,8 @@ public struct FinishPlan: Hashable, Sendable {
         public var untilFrameEnd: Double?
         /// If somebody pauses or stops it, it gives its place away after this frame.
         public var leaves: Leaving?
+        /// The part of `rest`, from 0 to 1, that runs in the background once the frames before it are there.
+        public var laterPart: Double?
 
         public enum Leaving: Hashable, Sendable {
             /// It goes on when somebody wants it to, and what waits for it waits until then.
@@ -27,13 +29,14 @@ public struct FinishPlan: Hashable, Sendable {
         public init(
             rest: ClosedRange<Double>?, frame: Double? = nil, untilFrameEnd: Double? = nil,
             began: Date? = nil,
-            leaves: Leaving? = nil
+            leaves: Leaving? = nil, laterPart: Double? = nil
         ) {
             self.rest = rest
             self.frame = frame
             self.untilFrameEnd = untilFrameEnd
             self.began = began
             self.leaves = leaves
+            self.laterPart = laterPart
         }
     }
 
@@ -94,6 +97,8 @@ private struct Rehearsal {
         var toFrameEnd: Double
         var began: Date
         let leaves: FinishPlan.Work.Leaving?
+        /// With this much left, it moves to the background.
+        var movesAt: Double?
         var isTrial = false
         /// Its program closed for a quick job, so loading it again counts as time given to that one.
         var closedForQuickJob = false
@@ -127,7 +132,8 @@ private struct Rehearsal {
             players[facts.id] = Player(
                 facts: facts, rest: rest, frame: frame,
                 toFrameEnd: min(max(0.001, work?.untilFrameEnd ?? frame), rest),
-                began: work?.began ?? now, leaves: work?.leaves)
+                began: work?.began ?? now, leaves: work?.leaves,
+                movesAt: rest.isFinite ? work?.laterPart.map { rest * $0 } : nil)
             if facts.quickTimeGiven > 0 { given[facts.id] = [(now, facts.quickTimeGiven)] }
         }
         for _ in 0..<Self.mostSteps where !players.isEmpty || !self.leftOver.isEmpty {
@@ -235,6 +241,9 @@ private struct Rehearsal {
                 delta = min(delta, player.rest - border)
             }
         }
+        for player in running {
+            if let border = player.movesAt, player.rest > border { delta = min(delta, player.rest - border) }
+        }
         for one in leftOver { delta = min(delta, one.rest) }
         guard delta.isFinite || hours != nil && players.values.contains(where: { !$0.facts.isWithinSetHours })
         else { return false }
@@ -276,6 +285,9 @@ private struct Rehearsal {
             players[id] = nil
             if player.leaves == nil { ends[id] = now }
             return
+        }
+        if let border = player.movesAt, player.rest <= border + 0.0005 {
+            (player.movesAt, player.facts.placement, player.facts.placedAt) = (nil, .background, now)
         }
         let isFrameDone = player.toFrameEnd <= 0.0005
         while player.toFrameEnd <= 0.0005 { player.toFrameEnd += player.frame }

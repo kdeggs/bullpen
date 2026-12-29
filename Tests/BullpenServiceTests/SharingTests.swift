@@ -465,6 +465,86 @@ struct SharingTests {
         for id in [shot.id, export.id, waiting.id] { try await engine.cancel(id) }
     }
 
+    @Test(
+        "Once the early frames are over, the rest moves to the background, wherever the job stood until then")
+    func rest() async throws {
+        defer { remove() }
+        let engine = try engine()
+        func add(_ name: String) async throws -> JobRecord {
+            try await engine.add(
+                request(name) {
+                    ($0.frames, $0.firstFrames) = (FrameSet(1...20), FrameSet([7]))
+                    ($0.everyNth, $0.restInBackground) = (10, true)
+                })
+        }
+        func finish(_ frames: [Int], of job: JobRecord, as state: FrameRecord.State = .done) async throws {
+            for frame in frames {
+                try store.record(
+                    FrameRecord(
+                        job: job.id, frame: frame, state: state, files: [], seconds: 5, attempts: 1,
+                        at: Date()))
+            }
+            await engine.decide()
+            try await settle()
+        }
+        func place(_ job: JobRecord) throws -> Placement? { try store.job(job.id)?.placement }
+        let shot = try await add("shot")
+        let (other, held) = (try await add("other"), try await add("held"))
+        try await engine.place(held.id, .byHand(.hold))
+        try await engine.place(other.id, .byHand(.next))
+        try await finish([7, 1], of: shot)
+        try await finish([11], of: shot, as: .placing)
+        #expect(try place(shot) == .automatic, "frame 11 isn't in its place yet")
+        try await finish([11], of: shot)
+        try await finish([7, 1, 11], of: other)
+        try await finish([7, 1, 11], of: held)
+        #expect(try place(shot) == .background && place(other) == .background)
+        #expect(try place(held) == .byHand(.hold), "it would start by itself")
+        try await engine.resume(held.id)
+        await engine.decide()
+        #expect(try place(held) == .background)
+        let words = try store.events(of: shot.id).map(\.text)
+        #expect(words.contains("The rest runs in the background from here on"))
+        // Somebody who places a held one with only the rest left means the rest.
+        let last = try await add("last")
+        try await engine.place(last.id, .byHand(.hold))
+        try await finish([7, 1, 11], of: last)
+        try await engine.place(last.id, .byHand(.next))
+        await engine.decide()
+        #expect(try place(last) == .byHand(.next))
+        try await engine.cancel(last.id)
+        // From then on, whoever moves it decides.
+        try await engine.place(shot.id, .automatic)
+        await engine.decide()
+        #expect(try place(shot) == .automatic)
+        for job in [shot, other, held] { try await engine.cancel(job.id) }
+    }
+
+    @Test("The finish times of others count on the rest moving out of the way")
+    func restInThePlan() async throws {
+        defer { remove() }
+        let engine = try engine()
+        let shot = try await engine.add(
+            request("shot") {
+                ($0.frames, $0.firstFrames, $0.restInBackground) = (
+                    FrameSet(1...100), FrameSet([1, 2]), true
+                )
+                $0.expectedSeconds = 100 * 600
+            })
+        _ = try await running("shot")
+        let other = try await engine.add(request("other") { $0.expectedSeconds = 7200 })
+        let plan = try await engine.finishPlan().finish
+        let (first, second) = (try #require(plan[other.id]), try #require(plan[shot.id]))
+        // Two frames of 10 minutes and the 2 hours, and not the 16 hours of the whole shot.
+        #expect(first.upperBound.timeIntervalSinceNow < 4 * 3600)
+        #expect(second.upperBound > first.upperBound)
+        // On hold it doesn't move, and the plan doesn't promise that.
+        try await engine.place(shot.id, .byHand(.hold))
+        let held = try #require(try await engine.finishPlan().finish[other.id])
+        #expect(held.lowerBound.timeIntervalSinceNow > 10 * 3600)
+        for id in [shot.id, other.id] { try await engine.cancel(id) }
+    }
+
     @Test("While somebody uses the Mac, one job runs at a time, whatever it uses")
     func oneAtATime() async throws {
         defer { remove() }

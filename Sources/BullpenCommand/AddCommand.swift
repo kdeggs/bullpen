@@ -16,6 +16,12 @@ struct NewJob: ParsableArguments {
     @Option(name: .long, help: "Render these first, then wait for approval.") var testFrames: String?
     @Option(name: .long, help: "Render these first, for an early look at the whole shot.") var firstFrames:
         String?
+    @Option(name: .long, help: "Render every nth frame before the ones in between, such as 10.") var every:
+        Int?
+    @Flag(
+        name: .long,
+        help: "Once the frames that come first are there, run the rest only when nothing else can.")
+    var restInBackground = false
     @Option(
         name: .long,
         help: "How long the job takes, such as 40s or 2h, if you know. Lets quick jobs go in between.")
@@ -67,6 +73,8 @@ struct NewJob: ParsableArguments {
         ask.frames = try frames.map { try Self.frames($0, "--frames") }
         ask.testFrames = try testFrames.map { try Self.frames($0, "--test-frames") }
         ask.firstFrames = try firstFrames.map { try Self.frames($0, "--first-frames") }
+        ask.everyNth = every
+        ask.restInBackground = restInBackground ? true : nil
         ask.expectedSeconds = try estimate.map(seconds)
         ask.memoryBytes = try memory.map { try Self.memory($0) }
         ask.waitsFor = after.isEmpty ? nil : after.map { JobID($0) }
