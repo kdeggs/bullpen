@@ -92,6 +92,8 @@ struct RerenderTests {
         #expect(await rendered() == [2])
         #expect(text(1) == "version 1 of 1" && text(2) == nil && text(3) == "version 1 of 3")
         #expect(try store.job(job)?.findings.again == nil)
+        let report = try await engine.report(try #require(store.job(job))) { _ in "" }
+        #expect(report.took == nil, "it did nothing in between")
         #expect(try store.frames(of: job, .rerendered) == FrameSet([2]))
         try await engine.resume(job)
         _ = try await ended(job, .finished)
@@ -154,6 +156,83 @@ struct RerenderTests {
         try await engine.rerender(job, FrameSet([1]))
         _ = try await ended(job, .finished)
         #expect(await rendered() == [1])
+        // What was saved when somebody stopped it isn't the answer to a later question.
+        try await engine.rerender(job, FrameSet([4]))
+        _ = try await ended(job, .finished)
+        #expect(await rendered() == [4])
+    }
+
+    @Test("Asked again while the frame is rendering, it renders once more, because that one began too early")
+    func askedTwice() async throws {
+        defer { remove() }
+        let engine = try engine()
+        let job = try await job(engine, done: 1...6, .finished)
+        let worker = PretendWorker(frames: "1-6")
+        await worker.afterEachFrame { _ in
+            if await worker.rendered.count == 1 { try? await engine.rerender(job, FrameSet([3])) }
+        }
+        next.withLock { $0 = worker }
+        try await engine.rerender(job, FrameSet([3, 5]))
+        _ = try await ended(job, .finished)
+        #expect(await worker.rendered == [3, 3, 5])
+    }
+
+    @Test("A frame that failed before makes no room for itself where somebody else has a file")
+    func notOurs() async throws {
+        defer { remove() }
+        let engine = try engine()
+        let job = try await job(engine, done: 1...3, failed: [4], .failed)
+        try Data("from another job".utf8).write(to: output.appending(path: "4.png"))
+        try await engine.rerender(job, FrameSet([4]))
+        try await waitUntil("it asks") { try store.job(job)?.state == .paused }
+        #expect(text(4) == "from another job")
+        #expect(try store.job(job)?.reason?.contains("--replace") == true)
+    }
+
+    @Test("The setting for flagged frames reaches no job that had ended before, also after a re-render")
+    func oldJobs() async throws {
+        defer { remove() }
+        var settings = Settings()
+        settings.rerendersFlagged = true
+        let engine = try engine(settings)
+        let old = try await job(engine, done: 1...6, .finished)
+        try await engine.rerender(old, FrameSet([2]))
+        #expect(try await ended(old, .finished).findings.sendsBack == nil)
+        try FileManager.default.removeItem(at: output)
+        let new = try await engine.add(request())
+        #expect(try await ended(new.id, .finished).findings.sendsBack == true)
+    }
+
+    @Test("From a scene with another size, only the new frame has the wrong size")
+    func otherSize() async throws {
+        defer { remove() }
+        let engine = try engine()
+        func facts(_ width: Int) -> SceneFacts {
+            var facts = SceneFacts(files: [])
+            (facts.width, facts.height, facts.isSizeOfEveryFile) = (width, 1, true)
+            facts.frames = FrameSet(1...6)
+            return facts
+        }
+        let job = try await job(engine, done: 1...6, .finished)
+        try store.change(job) { $0.findings.scene = facts(9) }
+        next.withLock { $0 = PretendWorker(frames: "1-6", facts: facts(1)) }
+        try await engine.rerender(job, FrameSet([2]))
+        #expect(try await ended(job, .finished).findings.sizeOfOthers == .init(width: 9, height: 1))
+    }
+
+    @Test("Chosen frames of a job whose rest runs in the background don't wait for a free Mac")
+    func background() async throws {
+        defer { remove() }
+        let engine = try engine()
+        let id = try await job(engine, done: 1...3, .cancelled)
+        try store.change(id) {
+            ($0.request.restInBackground, $0.request.firstFrames) = (true, FrameSet([1]))
+            $0.state = .waiting
+        }
+        var job = try #require(try store.job(id))
+        #expect(await engine.isAtRest(job))
+        job.findings.again = .init(frames: FrameSet([2]))
+        #expect(await !engine.isAtRest(job))
     }
 
     @Test("In a job whose last frames failed, a chosen one renders, and the job says what it said before")
@@ -166,6 +245,15 @@ struct RerenderTests {
         #expect(await rendered() == [1])
         #expect(after.reason?.contains("4-6 failed") == true)
         #expect(try store.frames(of: job, .failed) == FrameSet([4, 5, 6]))
+        let bad = PretendWorker(frames: "1-6")
+        await bad.always(4, .crash)
+        next.withLock { $0 = bad }
+        try await engine.rerender(job, FrameSet([4]))
+        #expect(try await ended(job, .failed).reason == "Frame 4 failed on every retry", "nothing is there")
+        try store.change(job) { $0.request.frames = FrameSet(1...8) }
+        try await engine.rerender(job, FrameSet([4, 5, 6]))
+        #expect(try await ended(job, .failed).reason == "2 frames of this job aren't rendered yet")
+        try store.change(job) { $0.request.frames = FrameSet(1...6) }
         // With the failed ones as well, everything is there.
         try await engine.rerender(job, FrameSet([4, 5, 6]))
         _ = try await ended(job, .finished)
@@ -185,7 +273,7 @@ struct RerenderTests {
         next.withLock { $0 = bad }
         try await engine.rerender(job, FrameSet([3]))
         let after = try await ended(job, .failed)
-        #expect(after.reason == "Frame 3 failed on every retry. An earlier version stays")
+        #expect(after.reason == "Frame 3 failed on every retry. The earlier version stays")
         #expect(text(3) == "version 1 of 3")
         #expect(try store.finished(FrameSet([3]), of: job, limit: 1) == before)
         // Resume tries it again, and only this one.
@@ -239,7 +327,8 @@ struct RerenderTests {
         let bad = PretendWorker(frames: "1-6")
         await bad.always(3, .crash)
         let run = JobRun(job, store: store, worker: bad, rules: fast)
-        #expect(await run.run { false } == .failed("Frame 3 failed on every retry. An earlier version stays"))
+        #expect(
+            await run.run { false } == .failed("Frame 3 failed on every retry. The earlier version stays"))
         #expect(Set(await bad.rendered) == [3], "frame 2 is there")
         #expect(text(2) == nil && text(3) == "version 1 of 3")
         #expect(try done(job) == [1, 2, 3, 4, 5, 6])
@@ -306,14 +395,25 @@ struct RerenderTests {
         ] {
             var job = try store.add(request(), at: Date())
             job.state = .rendering
-            job.findings.again = .init(frames: FrameSet([1, 3]), isNew: true)
+            job.findings.again = .init(frames: FrameSet([1, 3]), new: FrameSet([1, 3]))
             Engine.end(&job, with: outcome, at: Date())
             #expect(job.state == .waiting && job.findings.again?.before?.state == state)
             job.state = .rendering
-            job.findings.again?.isNew = nil
+            #expect(job.findings.again?.new == nil)
             Engine.end(&job, with: .asBefore, at: Date())
             #expect(job.state == state && job.findings.again == nil)
             #expect(job.reason == (state == .failed ? "It crashed" : nil))
+        }
+        // A test frame renders once more before anybody approves it. Pause and stop still mean what they say.
+        for (state, outcome, expected) in [
+            (JobRecord.State.rendering, JobRun.Outcome.needsApproval, JobRecord.State.waiting),
+            (.paused, .finished, .paused), (.stopping, .finished, .finished),
+            (.stopping, .paused, .cancelled),
+        ] {
+            var job = try store.add(request(), at: Date())
+            (job.state, job.findings.again) = (state, .init(frames: FrameSet([1]), new: FrameSet([1])))
+            Engine.end(&job, with: outcome, at: Date())
+            #expect(job.state == expected, "\(state) \(outcome)")
         }
     }
 }

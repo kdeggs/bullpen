@@ -89,7 +89,7 @@ public actor Copies {
                 }
                 troubles[id] = nil
                 frameTroubles[id]?[frame.frame] = nil
-                if frameTroubles[id]?.isEmpty ?? true, isSaid(id) {
+                if frameTroubles[id]?.isEmpty ?? true, isSaid(id), (try? store.copiesLeft(of: id)) == 0 {
                     said[id] = false
                     store.note(.changed, "Frames are copied again", for: id, at: clock())
                 }

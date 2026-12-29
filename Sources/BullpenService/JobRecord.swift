@@ -70,8 +70,12 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         public var copyDrive: String?
         /// Frames that somebody chose to render again.
         public var again: Again?
+        /// Whether it started once more after it had ended.
+        var wentOn: Bool?
         /// Whether the owner wanted flagged frames sent back when the job ended.
         var sendsBack: Bool?
+        /// How large the frames are, if chosen ones came from a scene with another size since.
+        var sizeOfOthers: PixelSize?
         /// Frames that the checks have sent back once already.
         public var sentBack: FrameSet?
         /// What the owner should know about the output folder.
@@ -134,8 +138,10 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         /// How the job had ended before. It renders nothing else then, and ends the same way.
         var before: End?
         var askedAt: Date?
-        /// Asked for since the job was looked at last.
-        var isNew: Bool?
+        /// Asked for since the job looked last. What is rendering at that moment began too early to be the answer.
+        var new: FrameSet?
+        /// Which ones had failed when somebody asked.
+        var failedBefore: FrameSet?
     }
 
     /// `nil` if no frame is left to render again. What a job that has ended left over isn't on its way any more.

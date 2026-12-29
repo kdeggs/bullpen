@@ -43,7 +43,7 @@ struct WordingTests {
                 job(.failed) { $0.reason = "Frame 4 failed on every retry" }, job(.cancelled),
                 job(.finished) {
                     $0.startedAt = added
-                    $0.endedAt = added.addingTimeInterval(4860)
+                    ($0.endedAt, $0.took) = (added.addingTimeInterval(4860), 4860)
                     $0.framesDone = 8
                     $0.framesTotal = 8
                 },

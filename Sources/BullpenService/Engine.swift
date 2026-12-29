@@ -892,8 +892,9 @@ public actor Engine {
                 var before: JobRecord.State?
                 let job = try store.change(id) {
                     before = $0.state
+                    let wasAgain = $0.findings.again?.before != nil
                     Self.end(&$0, with: outcome, at: now)
-                    if $0.state == .finished, before != .finished {
+                    if $0.state == .finished, before != .finished, !wasAgain {
                         $0.findings.sendsBack = settings.rerendersFlagged
                     }
                 }
@@ -952,17 +953,18 @@ public actor Engine {
             return
         }
         // Somebody chose frames while it was closing. It renders them and then ends as it would have now.
-        if job.findings.again?.isNew == true {
+        // If they stopped it after that, it stops.
+        if job.findings.again?.new != nil, job.state != .stopping {
             let end: JobRecord.Again.End? =
                 switch outcome {
                 case .finished: .init(state: .finished)
                 case .failed(let reason): .init(state: .failed, reason: reason)
-                case .asBefore: job.findings.again?.before
                 default: nil
                 }
-            if let end {
-                job.state = .waiting
+            if end != nil || outcome == .asBefore || outcome == .needsApproval {
+                if job.state != .paused { job.state = .waiting }
                 job.findings.again!.before = job.findings.again!.before ?? end
+                job.findings.again!.new = nil
                 return
             }
         }
@@ -1146,6 +1148,7 @@ public actor Engine {
             if replacing { $0.request.replaces = true }
             $0.findings.failedTries = nil
             $0.findings.failedStarts = nil
+            if $0.state.hasEnded { $0.findings.wentOn = true }
             if $0.state.hasEnded, var again = $0.findings.again {
                 again.frames = again.frames.union(again.failed ?? FrameSet())
                 (again.failed, again.inARow, again.reason) = (nil, nil, nil)
@@ -1172,7 +1175,9 @@ public actor Engine {
             throw Problem(
                 .notPossibleNow, "\(job.request.name) stops after this frame. Ask again once it has stopped")
         }
-        let others = frames.subtracting(FrameSet(try store.frames(of: id).map(\.frame)))
+        let known = try store.frames(of: id)
+        let others = frames.subtracting(FrameSet(known.map(\.frame)))
+        let failed = FrameSet(known.filter { $0.state == .failed }.map(\.frame))
         guard others.isEmpty else {
             throw Problem(
                 .badRequest,
@@ -1182,15 +1187,18 @@ public actor Engine {
         try store.change(id) {
             var again = $0.findings.again ?? JobRecord.Again()
             if $0.state.hasEnded {
+                $0.findings.wentOn = true
                 // What is left of an earlier choice isn't asked for any more.
-                (again.frames, again.failed) = (frames, nil)
+                (again.frames, again.failed, again.new) = (frames, nil, nil)
+                again.failedBefore = failed.isEmpty ? nil : failed
                 again.before = again.before ?? .init(state: $0.state, reason: $0.reason)
             } else {
                 again.frames = again.frames.union(frames)
                 let failed = again.failed?.subtracting(frames)
                 again.failed = failed?.isEmpty == false ? failed : nil
             }
-            (again.inARow, again.reason, again.askedAt, again.isNew) = (nil, nil, now, true)
+            (again.inARow, again.reason, again.askedAt) = (nil, nil, now)
+            again.new = frames.union(again.new ?? FrameSet())
             $0.findings.again = again
             for frame in $0.findings.failedTries?.keys.filter(frames.contains) ?? [] {
                 $0.findings.failedTries?[frame] = nil
@@ -1283,8 +1291,9 @@ public actor Engine {
     }
 
     /// Whether the frames that somebody wants to see before the rest are over.
-    private func isAtRest(_ job: JobRecord) -> Bool {
-        guard job.request.restInBackground == true, let frames = job.frames,
+    func isAtRest(_ job: JobRecord) -> Bool {
+        // Frames that somebody chose are wanted now.
+        guard job.request.restInBackground == true, job.framesAgain == nil, let frames = job.frames,
             job.request.testFrames == nil || job.isApproved, let progress = try? progress(of: job)
         else { return false }
         let early = job.order(of: frames).early
@@ -1544,16 +1553,15 @@ public actor Engine {
                 ? try store.frames(of: id, .duringReset) ?? FrameSet() : FrameSet()
             let folder = job.findings.folder ?? job.request.folder
             var size: (Int, Int)?
-            if let facts = job.findings.scene, facts.isSizeOfEveryFile, let width = facts.width,
-                let height = facts.height
-            {
-                size = (width, height)
+            if let one = job.findings.sizeOfOthers ?? job.findings.scene?.size {
+                size = (one.width, one.height)
             }
             let loading = job.findings.loadingSeconds ?? 0
             // A long job takes a moment, and the queue must not wait for it.
             let frames = await Task.detached(priority: .utility) { [size] in
                 Self.checked(
-                    known, duringReset, Set(marked.frames), scene: job.findings.version, loading: loading, size: size,
+                    known, duringReset, Set(marked.frames), scene: job.findings.version, loading: loading,
+                    size: size,
                     in: folder)
             }.value
             frameList = .init(version: version, frames: frames, framesLeft: known.count { !$0.isSeen })
@@ -1677,6 +1685,9 @@ public actor Engine {
             report.timeLeft?.latestFinish = finish?.upperBound
         }
         if job.placement != .automatic { report.placement = job.placement }
+        if job.state.hasEnded, job.findings.wentOn != true, let start = job.startedAt, let end = job.endedAt {
+            report.took = end.timeIntervalSince(start)
+        }
         report.program = job.findings.scene?.program
         report.engine = job.findings.scene?.engine
         report.width = job.findings.scene?.width

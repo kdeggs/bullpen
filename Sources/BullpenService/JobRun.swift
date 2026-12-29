@@ -175,8 +175,8 @@ public actor JobRun {
                 try await prepare(folder)
                 ready = folder
             }
-            if job.findings.again?.isNew == true {
-                job = try store.change(id) { $0.findings.again?.isNew = nil } ?? job
+            if job.findings.again?.new != nil {
+                job = try store.change(id) { $0.findings.again?.new = nil } ?? job
                 // Somebody may have repaired the scene first, and the program still has the old one in memory.
                 if isOpen, await hasSceneChanged(since: job) {
                     await worker.close()
@@ -196,10 +196,21 @@ public actor JobRun {
                 if let frame = left.first {
                     next = .render(frame)
                 } else if let failed = again?.failed {
-                    return .failed(Self.sentence(again: failed))
+                    return .failed(Self.sentence(again: failed, there: have(.done)))
                 } else if case .ended = next {
                 } else {
                     // It had ended before all of its frames were there, and nobody asked for the others.
+                    let failed = have(.failed)
+                    if again?.before?.state == .failed, let before = again?.failedBefore, before != failed {
+                        let missing = frames.subtracting(have(.done)).count
+                        let reason =
+                            failed.isEmpty
+                            ? "\(Words.count(missing, "frame")) of this job \(missing == 1 ? "isn't" : "aren't") rendered yet"
+                            : Self.sentence(again: failed, there: FrameSet())
+                        try store.change(id) {
+                            $0.findings.again?.before = .init(state: .failed, reason: reason)
+                        }
+                    }
                     return .asBefore
                 }
             }
@@ -211,7 +222,8 @@ public actor JobRun {
                 if !setAside.isEmpty {
                     return .failed(Self.sentence(setAside.union(again?.failed ?? FrameSet())))
                 }
-                return again?.failed.map { .failed(Self.sentence(again: $0)) } ?? .finished
+                return again?.failed.map { .failed(Self.sentence(again: $0, there: have(.done))) }
+                    ?? .finished
             case .render(let frame):
                 let isAgain = left.contains(frame)
                 let failed = isAgain ? again?.inARow ?? 0 : Self.failedInARow(known)
@@ -247,10 +259,13 @@ public actor JobRun {
             : "Frames \(setAside) failed on every retry. The rest is finished"
     }
 
-    private static func sentence(again failed: FrameSet) -> String {
-        failed.count == 1
-            ? "Frame \(failed) failed on every retry. An earlier version stays"
-            : "Frames \(failed) failed on every retry. Earlier versions stay"
+    /// - Parameter there: Frames that have an earlier version, which one that failed before doesn't.
+    private static func sentence(again failed: FrameSet, there: FrameSet) -> String {
+        let isOne = failed.count == 1
+        let stays =
+            failed.subtracting(there).isEmpty
+            ? isOne ? ". The earlier version stays" : ". The earlier versions stay" : ""
+        return "\(isOne ? "Frame" : "Frames") \(failed) failed on every retry\(stays)"
     }
 
     // MARK: Before the first frame
@@ -288,6 +303,8 @@ public actor JobRun {
                     let isOnlyAgain = $0.rendersOnlyAgain
                     // The chosen frames go back to where the others are, which are still the frames of this job.
                     let frames = isOnlyAgain ? $0.findings.scene?.frames : nil
+                    let size = $0.findings.sizeOfOthers ?? $0.findings.scene?.size
+                    $0.findings.sizeOfOthers = isOnlyAgain && size != facts.size ? size : nil
                     $0.findings.scene = facts
                     if let frames { $0.findings.scene?.frames = frames }
                     $0.findings.version = version?.id
@@ -468,8 +485,8 @@ public actor JobRun {
             case .inPlace where record.state == .placing:
                 var done = record
                 done.state = .done
-                try store.record(done)
                 try isOver(record.frame)
+                try store.record(done)
             case .inPlace: break
             case .staged: try await placeAgain(record, with: placer, job: job)
             // Somebody took it away after the job had ended, and didn't ask for a new one.
@@ -651,6 +668,9 @@ public actor JobRun {
             (record.files, record.digest) = try await onDrive(placer.output) {
                 (try placer.staged(name), try placer.digest(name))
             }
+        } catch let stop as Stop {
+            try stayAsBefore(frame.frame)
+            throw stop
         } catch let problem as PlacementProblem {
             if case .system = problem { throw problem }
             try giveUp(frame.frame)
@@ -662,16 +682,15 @@ public actor JobRun {
         }
         // From here on a crash can leave the file in place without a record that it is done.
         try store.record(record)
-        var size: PixelSize?
-        if let scene = job.findings.scene, scene.isSizeOfEveryFile, let width = scene.width,
-            let height = scene.height
-        {
-            size = PixelSize(width: width, height: height)
+        let size = job.findings.scene?.size
+        do { try goOn() } catch {
+            try stayAsBefore(frame.frame)
+            throw error
         }
         do {
             let (expected, now) = (size, clock())
-            let again = try store.job(id)?.findings.again
-            let isAgain = again?.frames.contains(record.frame) == true || again?.earlier?[record.frame] != nil
+            // Only its own version makes room. After a failed frame, a file of that name is from somebody else.
+            let isAgain = try store.job(id)?.findings.again?.earlier?[record.frame] != nil
             let replaces = job.request.replaces || isAgain
             record.isAgain = isAgain
             let checks = try await onDrive(placer.output) {
@@ -697,8 +716,9 @@ public actor JobRun {
             }
         }
         record.state = .done
-        try store.record(record)
+        // In this order, a crash in between leaves a frame that is there and only has to be written down.
         try isOver(record.frame)
+        try store.record(record)
     }
 
     /// Whatever became of it, the frame doesn't have to render again any more.
@@ -710,7 +730,7 @@ public actor JobRun {
             guard var again = $0.findings.again else { return }
             again.earlier?[frame] = nil
             if again.earlier?.isEmpty == true { again.earlier = nil }
-            if again.frames.contains(frame) {
+            if again.frames.contains(frame), again.new?.contains(frame) != true {
                 again.frames = again.frames.subtracting(FrameSet([frame]))
                 if let reason {
                     again.failed = (again.failed ?? FrameSet()).union(FrameSet([frame]))
@@ -721,6 +741,12 @@ public actor JobRun {
             }
             $0.findings.again = again
         }
+    }
+
+    /// Somebody stopped the job before the new version got into its place. If there is an earlier one, that is still
+    /// there, and the staged one is found again if nobody asks for another.
+    private func stayAsBefore(_ frame: Int) throws {
+        if try store.job(id)?.findings.again?.earlier?[frame] != nil { try giveUp(frame) }
     }
 
     /// What was staged isn't a frame. If there is an earlier version, that is still the one in place.
@@ -779,5 +805,13 @@ private final class FolderChecks: Sendable {
                 asking.withLock { $0[question]?.removeValue(forKey: ticket) }?.resume(returning: nil)
             }
         }
+    }
+}
+
+extension SceneFacts {
+    /// Of every frame, if the scene says that for all of its files.
+    var size: PixelSize? {
+        guard isSizeOfEveryFile, let width, let height else { return nil }
+        return PixelSize(width: width, height: height)
     }
 }
