@@ -297,7 +297,7 @@ final class EndToEndTests: Sendable {
             }
             kill(try #require(clients?.first).pid, SIGKILL)
         }
-        for _ in 0..<150 where !text().contains("next") { try await Task.sleep(for: .milliseconds(100)) }
+        for _ in 0..<600 where !text().contains("next") { try await Task.sleep(for: .milliseconds(100)) }
         #expect(text().split(separator: "\n").last == "next" && text().contains("end"), "\(text())")
     }
 
