@@ -27,7 +27,7 @@ Check `code` in programs and show `message` to people. If the service couldn't r
 
 | Question | What it does |
 | --- | --- |
-| `about` | Which version of the service this is |
+| `about` | Which version of the service this is. `is_on_trial` while it was just installed and could still be undone |
 | `status` | The whole queue: rendering, in line and lately ended. Long commands and notes are shortened |
 | `show` | One job, with all its `details` |
 | `log` | What happened to a job, line by line. `after` leaves out the lines you have. With `"is_cut": true` there are more, so ask again |
@@ -36,6 +36,7 @@ Check `code` in programs and show `message` to people. If the service couldn't r
 | `priority` | Give a job another place in line: `automatic`, `first`, `background`, `next`, `after:12` or `hold` |
 | `note` | Change the note a job carries |
 | `settings` | List the settings, or change one with `name` and `value` |
+| `prepare_update` | Makes room for another version of the service: nothing starts, renders pause after their frame, and the answer lists in `waits_for` what still has to end. It holds for 15 seconds, so keep asking until the list is empty. `is_called_off` ends it at once |
 | `mac` | How this Mac is doing. `cpu_watts` is an estimate on some chips, and macOS doesn't say on which |
 
 ### A turn for your own script

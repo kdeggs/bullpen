@@ -242,10 +242,30 @@ public struct AboutAsk: Ask {
     public struct Answer: Codable, Hashable, Sendable {
         public var version: String
         public var process: Int32
-        public init(version: String, process: Int32) {
+        /// It was just installed, and could still be undone.
+        public var isOnTrial: Bool?
+        public init(version: String, process: Int32, isOnTrial: Bool? = nil) {
             self.version = version
             self.process = process
+            self.isOnTrial = isOnTrial
         }
+    }
+}
+
+/// Makes room for an update. From here on nothing new starts, and renders pause after their frame. Commands in one piece
+/// run to their end, and scripts in turns go on, because an update doesn't touch them.
+///
+/// Ask again every second or so. The queue goes on by itself when nobody has asked for a while.
+public struct UpdateAsk: Ask {
+    public static let name = "prepare_update"
+    /// Goes on with the queue right away.
+    public var isCalledOff: Bool?
+    public init(isCalledOff: Bool? = nil) { self.isCalledOff = isCalledOff }
+
+    public struct Answer: Codable, Hashable, Sendable {
+        /// What still has to end. When this is empty, the service can be replaced.
+        public var waitsFor: [JobReport]
+        public init(waitsFor: [JobReport]) { self.waitsFor = waitsFor }
     }
 }
 

@@ -782,7 +782,9 @@ struct ChangeOfMindTests {
         await finish(next)
     }
 
-    @Test("A whole command isn't run a second time after the service restarted, unless the Mac did too")
+    @Test(
+        "A whole command isn't run a second time after the service restarted, however often, unless the Mac did too"
+    )
     func leftOverCommand() async throws {
         defer { remove() }
         for (macRestarted, expected) in [(false, JobRecord.State.paused), (true, .finished)] {
@@ -793,6 +795,8 @@ struct ChangeOfMindTests {
             }
             let again = slow("old")
             await finish(again)
+            // It restarts twice while the command runs.
+            _ = try engine(["old": again])
             let engine = try engine(["old": again])
             await engine.decide()
             if !macRestarted { #expect(await again.runs == 0) }
@@ -884,6 +888,150 @@ struct ChangeOfMindTests {
         await jobs["two"]!.finishFrame()
         try await waitUntil("it finished") { try state(second.id) == .finished }
         for job in try store.queue() { try await engine.cancel(job.id) }
+    }
+
+    @Test(
+        "A quick job that takes much longer than it said stops at a frame when the share is used up, unless it may not pause",
+        arguments: [(false, true), (true, true), (true, false)])
+    func quickJobOverruns(isOlder: Bool, mayPause: Bool) async throws {
+        defer { remove() }
+        let time = Shared(Date(timeIntervalSince1970: 1_800_000_000))
+        let long = PretendJob("long", frames: 9, isHeld: true, counter: counter)
+        let one = PretendJob("one", frames: 5, isHeld: true, counter: counter)
+        let clock: @Sendable () -> Date = { time.withLock { $0 } }
+        let engine = try Engine(store: store, mac: mac, clock: clock) { job in
+            job.request.name == "long" ? long : one
+        }
+        let wish = try request("one") {
+            ($0.expectedSeconds, $0.frames) = (60, try? FrameSet(parsing: "1-5"))
+            $0.allowPauses = mayPause
+        }
+        var older: JobID?
+        if isOlder {
+            older = try await engine.add(wish, placement: .byHand(.hold)).id
+            time.withLock { $0 += 1 }
+        }
+        let host = try await engine.add(try request("long"))
+        await long.frameBegins()
+        let newer: JobID
+        if let older {
+            newer = older
+            try await engine.place(older, .automatic)
+        } else {
+            newer = try await engine.add(wish).id
+        }
+        let guest = try #require(try store.job(newer))
+        await long.finishFrame()
+        await one.frameBegins()
+        time.withLock { $0 += 5 * 60 }
+        await one.finishFrame()
+        await one.frameBegins()
+        time.withLock { $0 += 6 * 60 }
+        await one.finishFrame()
+        guard mayPause else {
+            await one.frameBegins()
+            for id in [host.id, guest.id] { try await engine.cancel(id) }
+            return
+        }
+        await long.frameBegins()
+        // The render keeps its place from here on.
+        for _ in 0..<3 { await engine.decide() }
+        #expect(await engine.state(of: try #require(try store.job(host.id))).state == .rendering)
+        #expect(await engine.state(of: try #require(try store.job(guest.id))).state == .pausedForJob)
+        #expect(counter.most == 1)
+        for id in [host.id, guest.id] { try await engine.cancel(id) }
+    }
+
+    @Test(
+        "Loading a render again after a break counts toward the share, and so does a break before a restart")
+    func shareIsKept() async throws {
+        defer { remove() }
+        let time = Shared(Date(timeIntervalSince1970: 1_800_000_000))
+        let clock: @Sendable () -> Date = { time.withLock { $0 } }
+        let long = PretendJob("long", frames: 99, isHeld: true, counter: counter)
+        let engine = try Engine(store: store, mac: mac, clock: clock) { [counter] job in
+            job.request.name == "long"
+                ? long : PretendJob(job.request.name, frames: 1, isHeld: false, counter: counter)
+        }
+        let host = try await engine.add(try request("long"))
+        await long.frameBegins()
+        // The next break closes its program, and loading it again takes 4 minutes.
+        await long.closesWhenPaused { time.withLock { $0 += 4 * 60 } }
+        let first = try await engine.add(try request("one") { $0.expectedSeconds = 60 })
+        await long.finishFrame()
+        try await waitUntil("it went in") { try state(first.id) == .finished }
+        await long.frameBegins()
+        let breaks = try #require(try store.job(host.id)?.findings.quickBreaks)
+        let lost = breaks.reduce(0) { $0 + $1.upperBound.timeIntervalSince($1.lowerBound) }
+        #expect(lost == 240)
+
+        // A service that goes away during a break leaves it on record.
+        let now = clock()
+        try store.change(host.id) { $0.findings.breakSince = now }
+        time.withLock { $0 += 5 * 60 }
+        let next = try Engine(store: store, mac: mac, clock: clock) { [counter] job in
+            PretendJob(job.request.name, frames: 9, isHeld: true, counter: counter)
+        }
+        await next.decide()
+        #expect(try store.job(host.id)?.findings.quickBreaks?.count == breaks.count + 1)
+        #expect(try store.job(host.id)?.findings.breakSince == nil)
+        for service in [engine, next] { try await service.cancel(host.id) }
+    }
+
+    @Test("A break ends when somebody pauses the render during it, and counts until then")
+    func pausedDuringABreak() async throws {
+        defer { remove() }
+        let time = Shared(Date(timeIntervalSince1970: 1_800_000_000))
+        let long = PretendJob("long", frames: 9, isHeld: true, counter: counter)
+        let one = quick("one")
+        let clock: @Sendable () -> Date = { time.withLock { $0 } }
+        let engine = try Engine(store: store, mac: mac, clock: clock) { job in
+            job.request.name == "long" ? long : one
+        }
+        let host = try await engine.add(try request("long"))
+        await long.frameBegins()
+        let guest = try await engine.add(try request("one") { $0.expectedSeconds = 60 })
+        await long.finishFrame()
+        await one.frameBegins()
+        time.withLock { $0 += 120 }
+        try await engine.pause(host.id)
+        let findings = try #require(try store.job(host.id)?.findings)
+        #expect(findings.breakSince == nil)
+        #expect(findings.quickBreaks?.map { $0.upperBound.timeIntervalSince($0.lowerBound) } == [120])
+        await one.finishFrame()
+        for id in [host.id, guest.id] where try store.job(id)?.state.hasEnded == false {
+            try await engine.cancel(id)
+        }
+    }
+
+    @Test("The first in line keeps its waiting time over a restart and an update")
+    func frontIsKept() async throws {
+        defer { remove() }
+        let time = Shared(Date(timeIntervalSince1970: 1_800_000_000))
+        let clock: @Sendable () -> Date = { time.withLock { $0 } }
+        let start = clock()
+        mac.state.withLock { $0.free = 20 << 30 }
+        func make() throws -> Engine {
+            try Engine(store: store, mac: mac, clock: clock) { [counter] job in
+                PretendJob(job.request.name, frames: 9, isHeld: true, counter: counter)
+            }
+        }
+        let engine = try make()
+        let running = try await engine.add(try request("running") { $0.workload = .cpu })
+        let big = try await engine.add(
+            try request("big") { ($0.workload, $0.memoryBytes) = (.cpu, 60 << 30) })
+        #expect(try store.job(big.id)?.findings.frontSince == start)
+        time.withLock { $0 += 60 }
+        _ = await engine.prepareUpdate()
+        await engine.endUpdate()
+        #expect(try store.job(big.id)?.findings.frontSince == start)
+        time.withLock { $0 += 20 * 60 }
+        let next = try make()
+        await next.decide()
+        #expect(try store.job(big.id)?.findings.frontSince == start)
+        for service in [engine, next] {
+            for id in [running.id, big.id] { try await service.cancel(id) }
+        }
     }
 
     private func quick(_ name: String) -> PretendJob {

@@ -70,6 +70,7 @@ actor PretendJob: Performance {
     private var isInterrupted = false
     private(set) var closed = 0
     private(set) var isOpen = false
+    private var whileLoading: (@Sendable () -> Void)?
     var isLoaded: Bool { isOpen }
     /// What it says about the frame it renders, if a test wants it to say something.
     let frame = Shared<JobRun.Current?>(nil)
@@ -87,15 +88,22 @@ actor PretendJob: Performance {
     ) async -> JobRun.Outcome {
         counter.begin(name)
         defer { counter.end() }
+        if !isOpen { whileLoading?() }
         isOpen = true
         while left > 0 {
-            if await shouldPause() { return .paused }
+            if await shouldPause() {
+                if whileLoading != nil { isOpen = false }
+                return .paused
+            }
             if isHeld { await withCheckedContinuation { gate = $0 } } else { await Task.yield() }
             if isInterrupted { return .interrupted }
             left -= 1
         }
         return .finished
     }
+
+    /// From the next pause on, its program doesn't stay open, and this happens while it loads again.
+    func closesWhenPaused(_ whileLoading: @escaping @Sendable () -> Void) { self.whileLoading = whileLoading }
 
     /// Waits until a frame is rendering.
     func frameBegins() async {

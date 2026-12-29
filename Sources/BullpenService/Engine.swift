@@ -42,6 +42,8 @@ public actor Engine {
         /// Its script ended, and only its task still has to find out.
         var isOver = false
         var pausedSince: Date?
+        /// Since when it loads its program again, which had to close for another job.
+        var reloadsSince: Date?
         /// What its program holds right now.
         var memory: Int64 = 0
         var folder: String?
@@ -75,9 +77,13 @@ public actor Engine {
     private(set) var isKeptAwake = false
     /// What keeps every job from rendering, as of the last look at the Mac.
     private var hold: MacHold?
+    /// Until then nothing starts, because somebody replaces the service.
+    private var updatesUntil: Date?
+    /// Whether this version may still be undone, with the queue as it was before.
+    private(set) var isOnTrial = false
     private var outsideSince: Date?
     private var lastReading: MacReading?
-    /// Goes up with every decision.
+    /// Goes up with every decision, and with whatever leads to one.
     private var decisions = 0
     private var plan: (decision: Int, task: Task<FinishPlan, Never>)?
     private var isHot = false
@@ -115,8 +121,6 @@ public actor Engine {
     private var notedPauses: Set<JobID> = []
     private var line: [JobID] = []
     private var frontSince: [JobID: Date] = [:]
-    /// The times each long render stood still for quick jobs.
-    private var given: [JobID: [ClosedRange<Date>]] = [:]
     /// Counts programs that went away.
     private var changes = 0
     private var isDeciding = false
@@ -150,14 +154,22 @@ public actor Engine {
             guard let program = job.findings.program else { continue }
             leftOver[job.id] = LeftOver(
                 program: program, workload: job.request.workload, isTurn: job.request.isTurn,
-                isUncertain: job.state == .rendering && job.isWhole,
+                isUncertain: job.isWhole && [.rendering, .waiting].contains(job.state),
                 isScriptNamed: job.findings.isScriptNamed == true, isStandingStill: job.isStandingStill)
             if job.isStandingStill { steps.rest(job.id, true) }
             // It was being stopped when the service went away.
             if job.state == .cancelled, !job.request.isTurn { Task { await stopLeftOver(program) } }
         }
         for job in try store.queue() {
+            if let since = job.findings.frontSince { frontSince = [job.id: since] }
             try store.change(job.id) {
+                if let since = $0.findings.breakSince {
+                    // The Mac may have been off for a night. More than the share says nothing new.
+                    let gone = min(max(0, clock().timeIntervalSince(since)), settings.limits.quickShare)
+                    $0.findings.quickBreaks =
+                        ($0.findings.quickBreaks ?? []) + [since...since.addingTimeInterval(gone)]
+                    $0.findings.breakSince = nil
+                }
                 // The script of a turn isn't the service's own, and goes on without it.
                 if $0.request.isTurn, $0.state != .stopping, $0.findings.program != nil {
                     if $0.isStandingStill, $0.state == .rendering { $0.state = .waiting }
@@ -179,6 +191,8 @@ public actor Engine {
     /// Looks at the queue and the Mac, and does what the scheduler says. Call it whenever something changed, and now and
     /// then while there is anything in the queue.
     public func decide() async {
+        // Something has changed, so a plan from before is out of date, also if this one has to wait.
+        decisions += 1
         // Only one decision at a time. Anything that changes meanwhile leads to another one right after.
         mustDecideAgain = true
         guard !isDeciding else { return }
@@ -223,7 +237,10 @@ public actor Engine {
         // The owner can shorten the wait. Making it longer is for the next reset.
         let until = min(resumesAt, lastReset.addingTimeInterval(settings.resetWait))
         let waitsForGPU = until > now
-        hold = waitsForGPU ? .recoveringFromGPUReset(until: until) : settings.hold(reading)
+        if let end = updatesUntil, end <= now { updatesUntil = nil }
+        hold =
+            isOnTrial || updatesUntil != nil
+            ? .updating : waitsForGPU ? .recoveringFromGPUReset(until: until) : settings.hold(reading)
         lastReading = reading
         decisions += 1
         outside = reading.outsideGPUJobs
@@ -246,8 +263,8 @@ public actor Engine {
             for (id, reason) in reasons where reason == .outsideRender { reasons[id] = .turn(after: own) }
         }
         line = decision.line
-        frontSince = decision.front.map { [$0: frontSince[$0] ?? now] } ?? [:]
-        given = given.filter { queued.contains($0.key) }
+        // An update isn't a turn for anybody, so the first in line keeps the time it has waited.
+        if hold != .updating { noteFront(decision.front, now) }
         for id in active.keys where active[id]!.mustRender { active[id]!.breakFor = decision.breaks[id] }
         for id in decision.close.keys {
             active[id]?.mustClose = true
@@ -260,7 +277,7 @@ public actor Engine {
         // Also through the wait after a GPU reset. A Mac that fell asleep then would stop the queue for the night.
         isKeptAwake =
             active.values.contains { $0.mustRender } || leftOver.values.contains { !$0.isStandingStill }
-            || (waitsForGPU && !queued.isEmpty)
+            || ((waitsForGPU || hold == .updating) && !queued.isEmpty)
         awake.set(isKeptAwake)
     }
 
@@ -437,23 +454,51 @@ public actor Engine {
                 .rendering(breakFor: running.mustLeave ? nil : running.breakFor)
             case let running?: .onBreak(loaded: running.isLoaded)
             }
-        let since = now.addingTimeInterval(-limits.quickWindow)
-        let standing = running?.pausedSince.map { [$0...max($0, now)] } ?? []
-        let quickTime = ((given[job.id] ?? []) + standing).reduce(0) { total, time in
-            total + max(0, time.upperBound.timeIntervalSince(max(time.lowerBound, since)))
-        }
         return JobFacts(
             id: job.id, phase: phase, workload: job.request.workload, placement: job.placement,
-            placedAt: job.placedAt, waitingSince: job.addedAt, frontSince: frontSince[job.id],
+            placedAt: job.placedAt, waitingSince: max(job.addedAt, job.findings.overranAt ?? .distantPast),
+            frontSince: frontSince[job.id],
             memoryNeed: job.findings.memoryBytes ?? job.request.memoryBytes,
             memoryUsed: running?.memory
                 ?? (job.isStandingStill ? job.findings.program.flatMap { reading.memory[$0] } : nil) ?? 0,
             forecast: forecast(job, isOpen: running != nil), loadingTime: job.findings.loadingSeconds ?? 0,
             canBreak: job.request.allowPauses && !job.isWhole && running?.mustLeave != true
                 && (!job.request.isTurn || job.findings.offersPauses == true),
-            quickTimeGiven: quickTime, guestOf: running?.guestOf, waitsFor: Set(job.request.waitsFor),
+            quickTimeGiven: quickTime(of: job, now), guestOf: running?.guestOf,
+            waitsFor: Set(job.request.waitsFor),
             freeDisk: freeSpace(job.request.folder ?? job.findings.folder),
             isWithinSetHours: mayRun(job, isOpen: running != nil, now: now))
+    }
+
+    /// Seconds this render has lost to quick jobs within the last hour.
+    private func quickTime(of job: JobRecord, _ now: Date) -> Double {
+        let since = now.addingTimeInterval(-limits.quickWindow)
+        let current = [active[job.id]?.pausedSince, active[job.id]?.reloadsSince].compactMap(\.self).min()
+        let breaks = (job.findings.quickBreaks ?? []) + (current.map { [$0...max($0, now)] } ?? [])
+        return breaks.reduce(0) { total, time in
+            total + max(0, time.upperBound.timeIntervalSince(max(time.lowerBound, since)))
+        }
+    }
+
+    /// Writes down a break that is over, so that it also counts after a restart.
+    private func charge(_ id: JobID, since start: Date, _ now: Date) {
+        let window = now.addingTimeInterval(-limits.quickWindow)
+        _ = try? store.change(id) {
+            $0.findings.quickBreaks =
+                ($0.findings.quickBreaks ?? []).filter { $0.upperBound > window } + [start...max(start, now)]
+            $0.findings.breakSince = nil
+        }
+    }
+
+    /// The first in line keeps its waiting time over a restart. Otherwise it could wait forever on a service that is
+    /// restarted often.
+    private func noteFront(_ front: JobID?, _ now: Date) {
+        guard frontSince.keys.first != front else { return }
+        for id in frontSince.keys { _ = try? store.change(id) { $0.findings.frontSince = nil } }
+        frontSince = [:]
+        guard let front else { return }
+        frontSince = [front: now]
+        _ = try? store.change(front) { $0.findings.frontSince = now }
     }
 
     /// Long renders wait for their hours, if the owner set any. So does one that nobody can estimate.
@@ -498,7 +543,11 @@ public actor Engine {
         let id = job.id
         if let paused = active[id] {
             guard !paused.mustLeave else { return }
-            if let since = paused.pausedSince { given[id, default: []].append(since...max(since, now)) }
+            if let since = paused.pausedSince {
+                charge(id, since: since, now)
+                // Loading it again is part of what the break costs.
+                if !paused.isLoaded, !job.request.isTurn { active[id]!.reloadsSince = now }
+            }
             store.note(.resumed, "Resumed", for: id, at: now)
             active[id]!.mustRender = true
             active[id]!.renderingSince = now
@@ -677,6 +726,9 @@ public actor Engine {
                 active[id]!.breakFor = nil
                 // Only what other jobs take counts as given to them, and not a wait for power or room.
                 active[id]!.pausedSince = isForJob ? clock() : nil
+                if let since = active[id]!.pausedSince {
+                    _ = try? store.change(id) { $0.findings.breakSince = since }
+                }
                 active[id]!.rendered += active[id]!.renderingSince.map { clock().timeIntervalSince($0) } ?? 0
                 active[id]!.renderingSince = nil
                 decideSoon()
@@ -744,10 +796,24 @@ public actor Engine {
     private func shouldPause(_ id: JobID) -> Bool {
         guard let job = active[id], !job.mustLeave else { return true }
         let isRetrying = job.performance?.isRetrying == true
+        if !isRetrying, let since = job.reloadsSince {
+            active[id]!.reloadsSince = nil
+            charge(id, since: since, clock())
+        }
+        // It took longer than it promised, and the render it went in for has given all it has to.
+        if let host = job.guestOf, active[host]?.pausedSince != nil, let long = try? store.job(host),
+            quickTime(of: long, clock()) >= limits.quickShare,
+            (try? store.job(id))?.request.allowPauses == true
+        {
+            // From here on it isn't quick, and the render it held up comes first, even if this one is older.
+            _ = try? store.change(id) { $0.findings.overranAt = clock() }
+            return true
+        }
         if job.breakFor != nil || (job.isTrial && job.framesStarted > 0) { return true }
         // The scheduler lets it go on once there is room again.
         if let free = freeSpace(job.folder), free < limits.lowestDiskSpace { return true }
-        if hold != nil { return true }
+        // An update doesn't touch the script of a turn, so there is nothing to wait for.
+        if let hold, hold != .updating || (try? store.job(id))?.request.isTurn != true { return true }
         if isOneAtATime,
             let first = active.filter({ $0.value.mustRender && !$0.value.mustLeave }).min(by: {
                 ($0.value.began, $0.key) < ($1.value.began, $1.key)
@@ -971,6 +1037,11 @@ public actor Engine {
             throw Refusal(description: "\(job.request.name) can't pause, because \(why). It can be cancelled")
         }
         try store.change(id) { if !$0.state.hasEnded { $0.state = .paused } }
+        // The break for another job is over. From now on it stands still because somebody wants that.
+        if let since = active[id]?.pausedSince {
+            charge(id, since: since, clock())
+            active[id]?.pausedSince = nil
+        }
         active[id]?.mustLeave = true
         wake(id)
         await decide()
@@ -1063,6 +1134,29 @@ public actor Engine {
         try changed.set(name, to: text)
         try store.set(name, to: try Settings.key(name).typed(changed))
         settings = changed
+        await decide()
+    }
+
+    /// Makes room for another service, for as long as somebody keeps asking. Returns what still has to end.
+    public func prepareUpdate(for time: TimeInterval = 15) async -> [JobRecord] {
+        updatesUntil = clock().addingTimeInterval(time)
+        await decide()
+        // One that has ended counts until that is written down.
+        return Set(active.filter { $0.value.mustRender || $0.value.isLeaving }.keys).union(ended.keys)
+            .sorted()
+            .compactMap { try? store.job($0) }.filter { !$0.request.isTurn }
+    }
+
+    /// Nothing starts while a new version is on trial, because the queue may still go back to how it was.
+    public func setOnTrial(_ isOnTrial: Bool) async {
+        self.isOnTrial = isOnTrial
+        await decide()
+    }
+
+    /// The update is over, or somebody called it off.
+    public func endUpdate() async {
+        guard updatesUntil != nil else { return }
+        updatesUntil = nil
         await decide()
     }
 

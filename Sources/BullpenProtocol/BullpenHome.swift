@@ -29,6 +29,10 @@ public struct BullpenHome: Hashable, Sendable {
     /// What render programs print, one file for each job.
     public var logs: URL { folder.appending(path: "logs", directoryHint: .isDirectory) }
     public var feedback: URL { folder.appending(path: "feedback", directoryHint: .isDirectory) }
+    /// The service itself, and the version before with a copy of the queue while a new one is tried.
+    public var versions: URL { folder.appending(path: "service", directoryHint: .isDirectory) }
+    /// What launchd is told about the service, until it is whole.
+    public var unfinishedAgent: String { Self.path(folder.appending(path: "service.plist")) }
     /// Messages of the service itself.
     public var serviceLog: String { Self.path(folder.appending(path: "service.log")) }
 

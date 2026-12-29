@@ -61,6 +61,7 @@ public enum MacHold: Hashable, Sendable {
     case battery(percent: Int)
     case someoneIsUsingIt
     case recoveringFromGPUReset(until: Date)
+    case updating
     case queuePaused
 }
 
