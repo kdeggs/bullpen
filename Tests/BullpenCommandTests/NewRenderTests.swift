@@ -199,6 +199,34 @@ struct NewRenderTests {
         #expect(form.extras.typed == ["--memory", "18GB"] && form.frames == "1-9")
     }
 
+    @Test("The command that the export screen shows says the same as the screen") @MainActor
+    func exportCommand() async throws {
+        let folder = URL.temporaryDirectory.appending(path: "bullpen test \(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for name in ["f_1.png", "f_3.png", "other_1.png"] {
+            try Data("x".utf8).write(to: folder.appending(path: name))
+        }
+        var job = JobReport(
+            job: JobID(1), name: "Shot", state: .finished, submittedBy: "You", addedAt: Date(),
+            command: ["x"],
+            folder: folder.path)
+        job.details = .init()
+        let export = VideoExporting(job)
+        export.sequence = "f_####.png"
+        await export.lookAtFrames()
+        (export.frames, export.fps, export.name) = ("1-3", "23.976", "my shot")
+        (export.lines[1].isOn, export.replaces) = (true, true)
+        let typed = try #require(export.typed())
+        let words = try CommandLineText.words(typed.replacing(" \\\n", with: ""))
+        #expect(words.prefix(2) == ["bullpen", "export"])
+        let command = try ExportCommand.parse(Array(words.dropFirst(2)))
+        #expect(command.folder == folder.path && command.frames == "1-3" && command.fps == 23.976)
+        #expect(command.missing == .repeat && command.replace && command.name == "my shot")
+        #expect(command.format == "h264:1080p,hevc" && command.sequence == "f_####.png")
+        #expect(NewRender.whole(command.to ?? "") == folder.deletingLastPathComponent().path)
+    }
+
     @Test("An image sequence is found from its first picture")
     func sequence() {
         func found(_ picture: String) -> [String]? {

@@ -16,7 +16,7 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 - Settings: GPU jobs at once, memory and disk space to keep free, what happens while somebody uses the Mac, hours for long renders, battery, retries, queue order and quick jobs.
 - Storage: replaces existing frames only when asked and keeps the old ones, notices another drive with the same name, warns about temporary and synced folders, and lists frames from an older version of the scene.
 - Live readings of this Mac, with temperatures, fans and power from macmon.
-- The `bullpen` command: `add`, `run`, `turn`, `checkpoint`, `watch`, `status`, `show`, `log`, `wait`, `priority`, `note`, `pause`, `resume`, `stop`, `cancel`, `approve`, `requests`, `presets`, `find`, `check`, `rerender`, `mark`, `space`, `trash`, `mac`, `settings`, `guide`, `agents`, `feedback`, `service` and `uninstall`.
+- The `bullpen` command: `add`, `run`, `turn`, `checkpoint`, `watch`, `status`, `show`, `log`, `wait`, `priority`, `note`, `pause`, `resume`, `stop`, `cancel`, `approve`, `requests`, `presets`, `find`, `check`, `rerender`, `mark`, `space`, `trash`, `export`, `mac`, `settings`, `guide`, `agents`, `feedback`, `service` and `uninstall`.
 - Order of frames: every nth frame first for an early look at the whole shot, and the rest in the background if you like.
 - Presets and job files: options for jobs under a name, or in a small JSON file that stays with the project. `bullpen add --preset` and `--file` use them, and so does New render.
 - Copies: every finished frame goes to a second folder or drive too, if you like, and each copy is read back. A size forecast from finished frames or a past render, and a warning if the rest won't fit.
@@ -33,6 +33,8 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 - A usual place for frames: as the scene says, next to the project or in one folder, with the name, the day or the next version as the name of the folder.
 - Contact sheet, histogram, and a wipe between two versions of a frame.
 - OpenEXR frames in the colors of their scene, as Blender shows them.
+- Videos in H.264, HEVC and ProRes from any folder of frames, with audio, in the app and with `bullpen export`. Each one is opened again and counted.
+- Playback of the finished frames at the frame rate of the scene, with sound.
 - Recent issues: crashes, failed frames, GPU resets, drives that are full or missing, a hot Mac and low memory, each with the job it hit and its log.
 - Requests: changing somebody else's job, or going ahead of it, waits for the owner. `bullpen requests` lists them, with what each one would change.
 - One guide for AI agents, as a skill for Claude Code and Codex and from `bullpen guide`. A switch in the app, or `bullpen agents`, adds it and removes it without a trace.

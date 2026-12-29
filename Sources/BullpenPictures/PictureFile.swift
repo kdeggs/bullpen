@@ -21,6 +21,16 @@ public enum PictureFile {
         return look.shown(image, bits: bits)
     }
 
+    /// Read from the beginning of the file, without its picture.
+    public static func size(_ path: String) -> (width: Int, height: Int)? {
+        guard let source = CGImageSourceCreateWithURL(URL(filePath: path) as CFURL, nil),
+            let facts = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+            let width = facts[kCGImagePropertyPixelWidth] as? Int,
+            let height = facts[kCGImagePropertyPixelHeight] as? Int
+        else { return nil }
+        return (width, height)
+    }
+
     /// A smaller one, with the size of the whole picture.
     ///
     /// - Parameter side: The longer side of the result.

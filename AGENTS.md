@@ -25,6 +25,7 @@ The Makefile finds Xcode by itself. Don't run `xcode-select`.
 - `BullpenCore`: jobs, scheduling and forecasts. Pure code: no files, processes, clocks or randomness. Pass them in.
 - `BullpenProtocol`: messages between the service and its clients. Changes must stay readable by older clients.
 - `BullpenService`: the queue at work. `BullpenPrograms`, `BullpenFrames` and `BullpenMac` do its work with programs, files and readings.
+- `BullpenPictures` opens frames in the colors of their scene, and `BullpenVideo` makes videos of them. The app and the command use both.
 - `BullpenScreens`: the screens of the Mac app, with `App/` as the Xcode project around them. They too talk to the service only through the socket.
 - `BullpenCommand`: the `bullpen` command. It talks to the service only through the socket.
 - `skills/bullpen/SKILL.md`: the guide for agents. `bullpen guide` prints the same file.

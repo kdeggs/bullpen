@@ -10,6 +10,10 @@ struct FramesScreen: View {
     @AppStorage("grid") private var hasGrid = false
     @State private var isFull = false
     @AppStorage("contactSheet") private var isSheet = false
+    /// The job whose videos somebody makes. It stays the same if another one starts meanwhile.
+    @State private var exporting: VideoExporting?
+    /// For the frames of this job, as it was chosen last.
+    @State private var audio = ""
     /// What the frame on screen can be compared with, and what somebody chose of that.
     /// `nil` until they are known.
     @State private var versions: [VersionsAsk.Version]?
@@ -26,7 +30,10 @@ struct FramesScreen: View {
     private var list: FrameList { queue.frames }
 
     var body: some View {
-        if let job = queue.shown, list.job != job.job, job.framesTotal != nil || job.latestFrame != nil {
+        if let exporting {
+            ExportScreen(export: exporting) { self.exporting = nil }
+        } else if let job = queue.shown, list.job != job.job, job.framesTotal != nil || job.latestFrame != nil
+        {
             // Nothing of another job may stand under this name.
             VStack(spacing: 10) {
                 WhichJob(queue: queue)
@@ -47,7 +54,13 @@ struct FramesScreen: View {
                 HStack(spacing: 0) {
                     stage(job).frame(maxWidth: .infinity, maxHeight: .infinity)
                     palette.line.frame(width: 1)
-                    FrameFacts(job: job, queue: queue, spot: $spot).frame(width: 290)
+                    if queue.playback.isPlaying {
+                        // The facts are about one frame, and now there is another one at every moment.
+                        Text("Pause to see the facts about a frame").foregroundStyle(palette.quiet)
+                            .frame(width: 290).frame(maxHeight: .infinity)
+                    } else {
+                        FrameFacts(job: job, queue: queue, spot: $spot).frame(width: 290)
+                    }
                 }
             }
         } else {
@@ -67,7 +80,10 @@ struct FramesScreen: View {
             head(job)
             if let problem = queue.problem { Notice(text: problem) { queue.problem = nil } }
             Group {
-                if let frame = list.current, let file = frame.file, let comparison,
+                if queue.playback.isOpen {
+                    PlayerView(player: queue.playback.player)
+                        .accessibilityLabel("Frame \(queue.playback.frame) of \(job.name)")
+                } else if let frame = list.current, let file = frame.file, let comparison,
                     let version = comparison.version(in: versions ?? [])
                 {
                     CompareView(
@@ -107,7 +123,15 @@ struct FramesScreen: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            controls(job)
+            if queue.playback.isOpen || queue.playback.problem != nil {
+                if let problem = queue.playback.problem { Text(problem).foregroundStyle(palette.amber) }
+                PlaybackBar(
+                    playback: queue.playback, fps: job.details?.scene?.fps, audio: $audio,
+                    toggle: { play(job) },
+                    close: stopPlaying)
+            } else {
+                controls(job)
+            }
             strip
             track(job)
         }
@@ -116,8 +140,8 @@ struct FramesScreen: View {
         .focusable().focusEffectDisabled().focused($isFocused)
         .onMoveCommand { direction in
             switch direction {
-            case .left: queue.frames.move(by: -1)
-            case .right: queue.frames.move(by: 1)
+            case .left: queue.step(by: -1)
+            case .right: queue.step(by: 1)
             default: break
             }
         }
@@ -132,6 +156,20 @@ struct FramesScreen: View {
             }
             return .handled
         }
+        .onKeyPress(.space) {
+            play(job)
+            return .handled
+        }
+        .onChange(of: job.job, initial: true) { audio = VideoExporting.audio(for: job.folder ?? "") }
+        .onChange(of: audio) {
+            VideoExporting.keep(audio, for: job.folder ?? "")
+            // With another sound it is another video.
+            if queue.playback.isOpen { queue.playback.close() }
+        }
+        .onChange(of: queue.playback.isPlaying ? nil : queue.playback.place) { queue.followPlayback() }
+        .onChange(of: list.picked) { Task { await queue.followPick() } }
+        // The contact sheet has no picture that could play.
+        .onDisappear { queue.playback.close() }
         // Rendered again, it has one version more.
         .task(id: list.current.map { "\($0.frame) \($0.at)" }) {
             versions = nil
@@ -146,6 +184,25 @@ struct FramesScreen: View {
         .onAppear { isFocused = true }
         // After the search field, the keys are for the frames again.
         .onChange(of: queue.leftSearch) { isFocused = true }
+    }
+
+    private func play(_ job: JobReport) {
+        let playback = queue.playback
+        if playback.isPlaying {
+            playback.pause()
+            queue.followPlayback()
+        } else if playback.prepared == nil {
+            (comparison, isFull) = (nil, false)
+            playback.play(
+                list.all, fps: job.details?.scene?.fps ?? 24, look: job.look, audio: audio,
+                version: list.version ?? "", from: list.picked == list.all.last?.frame ? nil : list.picked)
+        }
+    }
+    private func stopPlaying() {
+        queue.playback.pause()
+        queue.followPlayback()
+        queue.playback.close()
+        isFocused = true
     }
 
     static func title(_ version: VersionsAsk.Version) -> String {
@@ -228,6 +285,13 @@ struct FramesScreen: View {
                 .help(
                     "One pixel of the file is one pixel of the screen. Drag to move, or press Shift and an arrow"
                 )
+            Button("Play") { play(job) }.buttonStyle(PlainButton()).disabled(list.all.count < 2)
+                .help("Plays the finished frames. Space does the same")
+            Button("Export video") {
+                queue.playback.close()
+                exporting = queue.export(of: job)
+            }
+            .buttonStyle(PlainButton()).disabled(list.all.isEmpty)
             marked(job)
         }
     }
