@@ -7,6 +7,11 @@ import Foundation
 /// Every change is on disk before the call returns, so a service that is killed at any moment comes back with the same
 /// queue.
 public final class Store: @unchecked Sendable {
+    /// Only one service can use a queue.
+    struct InUse: Error, CustomStringConvertible {
+        var description: String { "Another Bullpen service is using this queue" }
+    }
+
     private let database: Database
     /// The reason this class may be shared: every use of `database` goes through `locked`.
     private let lock = NSLock()
@@ -34,6 +39,16 @@ public final class Store: @unchecked Sendable {
         try Self.prepare(opened)
         id = try opened.run("SELECT id FROM queue")[0].text("id")
         database = opened
+    }
+
+    /// Every job of a queue, without opening it for good. That works while a service uses it, and changes nothing.
+    static func look(in folder: URL) throws -> [JobRecord] {
+        let database = try Database(path: folder.appending(path: "bullpen.sqlite").path)
+        let found = try database.run("PRAGMA user_version")[0].integer("user_version")
+        guard found <= version else {
+            throw Database.Failure(message: "The queue file comes from a newer version of Bullpen")
+        }
+        return try database.run("SELECT * FROM job ORDER BY id").map(job)
     }
 
     private static func prepare(_ database: Database) throws {
@@ -138,6 +153,8 @@ public final class Store: @unchecked Sendable {
     public func queue() throws -> [JobRecord] {
         try jobs("WHERE state NOT IN ('finished', 'failed', 'cancelled') ORDER BY id")
     }
+
+    public func everyJob() throws -> [JobRecord] { try jobs("ORDER BY id") }
 
     /// Jobs whose program may still be running, whatever their state is.
     public func withPrograms() throws -> [JobRecord] {
@@ -335,7 +352,7 @@ private final class Claim: Sendable {
             if flock(file, LOCK_EX | LOCK_NB) == 0 { return }
             usleep(50_000)
         } while ContinuousClock.now < end
-        throw Database.Failure(message: "Another Bullpen service is using this queue")
+        throw Store.InUse()
     }
     deinit { if file >= 0 { close(file) } }
 }

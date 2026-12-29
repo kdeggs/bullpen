@@ -8,12 +8,20 @@ public struct BullpenHome: Hashable, Sendable {
 
     public init(environment: [String: String] = ProcessInfo.processInfo.environment) {
         if let path = environment["BULLPEN_HOME"], !path.isEmpty {
-            folder = URL(filePath: path, directoryHint: .isDirectory).standardizedFileURL
+            folder = Self.oneSpelling(URL(filePath: path, directoryHint: .isDirectory).standardizedFileURL)
             isUsual = false
         } else {
             folder = URL.applicationSupportDirectory.appending(path: "Bullpen", directoryHint: .isDirectory)
             isUsual = true
         }
+    }
+
+    /// macOS shortens `/private/tmp` to `/tmp` only for a folder that exists. The service is named after the path, so it
+    /// has to be the same before and after.
+    private static func oneSpelling(_ folder: URL) -> URL {
+        let path = folder.path(percentEncoded: false)
+        guard ["/private/tmp/", "/private/var/"].contains(where: path.hasPrefix) else { return folder }
+        return URL(filePath: String(path.dropFirst("/private".count)), directoryHint: .isDirectory)
     }
 
     public var path: String { Self.path(folder) }

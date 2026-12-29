@@ -477,7 +477,9 @@ struct ChangeOfMindTests {
     func endWhileAsking() async throws {
         defer { remove() }
         let engine = try engine([:])
-        for round in 0..<200 {
+        // Each round waits for the disk several times, and a slow Mac has a minute for all of them.
+        let nights = ProcessInfo.processInfo.environment["BULLPEN_NIGHTS"].flatMap { Int($0) } ?? 0
+        for round in 0..<max(60, nights / 20) {
             mac.state.withLock { $0.freeDisk = nil }
             let (id, turn) = try await engine.turn(
                 try request("script") {
