@@ -37,6 +37,7 @@ struct StoreTests {
             let old = try Database(path: file)
             try old.run("DROP TABLE mark")
             try old.run("ALTER TABLE request DROP COLUMN frames")
+            try old.run("ALTER TABLE frame DROP COLUMN isAgain")
             if version < 6 { try old.run("DROP TABLE look") }
             if version < 5 {
                 try old.run("DROP TABLE copy")

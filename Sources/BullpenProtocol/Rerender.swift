@@ -7,7 +7,8 @@ public struct RerenderAsk: Ask {
     public typealias Answer = JobReport
 
     public var job: JobID?
-    /// Instead of the job: the output folder, whole. The newest job that rendered there counts.
+    /// Instead of the job: the output folder, whole. The newest job that has all of these frames there
+    /// counts.
     public var folder: String?
     /// Missing means the marked ones.
     public var frames: FrameSet?

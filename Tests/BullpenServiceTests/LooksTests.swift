@@ -132,9 +132,12 @@ final class LooksTests {
         await engine.sendBackFlagged()
         #expect(try store.job(job)?.findings.again == nil, "it is off at first")
         try await engine.set("rerender-flagged", to: "on")
+        await engine.sendBackFlagged()
+        #expect(try store.job(job)?.findings.again == nil, "it ended before somebody wanted that")
+        try store.change(job) { $0.findings.sendsBack = true }
         try store.mark(FrameSet([3]), of: job)
         await engine.sendBackFlagged()
-        #expect(try store.job(job)?.findings.again == FrameSet([3]) && store.job(job)?.state != .finished)
+        #expect(try store.job(job)?.framesAgain == FrameSet([3]))
         #expect(try store.marked(of: job).isEmpty)
         let report = try await engine.report(try #require(store.job(job)), isDetailed: true) { _ in "" }
         #expect(report.framesDone == 4 && report.details?.framesAgain == FrameSet([3]))

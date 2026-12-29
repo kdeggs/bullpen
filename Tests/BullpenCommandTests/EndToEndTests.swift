@@ -628,11 +628,23 @@ final class EndToEndTests: Sendable {
             again.code == 0 && again.output.contains("Frames 2-3 will render again"),
             "\(again.output)\(again.aside)")
         #expect(try await bullpen("wait", "1", "--timeout", "30s").code == 0)
-        let after = try made()
-        #expect(after.keys.sorted() == before.keys.sorted())
-        #expect(before.keys.filter { before[$0] != after[$0] }.sorted() == ["2.png", "3.png"])
+        let two = try made()
+        #expect(two.keys.sorted() == before.keys.sorted())
+        #expect(before.keys.filter { before[$0] != two[$0] }.sorted() == ["2.png", "3.png"])
         #expect(try await bullpen("mark", "1").output.contains("no frames are marked"))
         #expect(try await bullpen("show", "1").output.contains("5 of 5"))
+        // Another job renders more of the shot. A folder means the job that has the chosen frames.
+        #expect(
+            try await bullpen(
+                "add", "--cpu", "--memory", "1MB", "--frames", "6-7", "--to", "out", "--", "./render.sh",
+                "{frame}",
+                "{into}"
+            ).code == 0)
+        #expect(try await bullpen("wait", "2", "--timeout", "30s").code == 0)
+        #expect(try await bullpen("rerender", out.path, "1").code == 0)
+        #expect(try await bullpen("wait", "1", "--timeout", "30s").code == 0)
+        let after = try made()
+        #expect(after.count == 7 && after["1.png"] != before["1.png"])
 
         // From now on, the program fails.
         try "#!/bin/sh\nexit 3\n".write(
@@ -640,12 +652,13 @@ final class EndToEndTests: Sendable {
         try FileManager.default.setAttributes(
             [.posixPermissions: 0o755], ofItemAtPath: folder.appending(path: "render.sh").path)
         #expect(try await bullpen("rerender", out.path + "/", "5").code == 0)
-        #expect(try await bullpen("wait", "1", "--timeout", "30s").code == 0)
+        #expect(try await bullpen("wait", "1", "--timeout", "30s").code == 1, "the new version doesn't work")
         #expect(try made() == after)
         #expect(try await bullpen("log", "1").output.contains("The earlier version of frame 5 stays"))
         #expect(try await bullpen("show", "1").output.contains("5 of 5"))
 
         #expect(try await bullpen("rerender", "1", "9").aside.contains("has no finished frame 9"))
+        #expect(try await bullpen("mark", "1", "4,9").aside.contains("has no finished frame 9"))
         #expect(try await bullpen("rerender", "1").code == 2)
         #expect(
             try await bullpen("rerender", "/nowhere", "1").aside.contains(

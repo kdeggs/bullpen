@@ -893,6 +893,9 @@ public actor Engine {
                 let job = try store.change(id) {
                     before = $0.state
                     Self.end(&$0, with: outcome, at: now)
+                    if $0.state == .finished, before != .finished {
+                        $0.findings.sendsBack = settings.rerendersFlagged
+                    }
                 }
                 ended[id] = nil
                 if let job { noteEnd(of: job, before: before, outcome, at: now) }
@@ -916,6 +919,8 @@ public actor Engine {
         let isNoted = notedPauses.remove(job.id) != nil
         switch job.state {
         case .finished: note(.finished, "Completed")
+        case _ where outcome == .asBefore && job.state != .finished:
+            note(.changed, "The chosen frames are rendered again. The job is what it was before")
         case .failed: note(.failed, "Failed. \(job.reason ?? "The log of the program may say why")")
         case .needsApproval: note(.needsApproval, "The test frames are ready and need approval")
         case .paused:
@@ -931,7 +936,7 @@ public actor Engine {
     }
 
     /// The record may say more than the outcome, because people changed their minds while the program was closing.
-    private static func end(_ job: inout JobRecord, with outcome: JobRun.Outcome, at now: Date) {
+    static func end(_ job: inout JobRecord, with outcome: JobRun.Outcome, at now: Date) {
         // A script that is paused at its checkpoint is still there.
         if outcome == .paused, job.isStandingStill {
             if job.state == .rendering { job.state = .waiting }
@@ -940,19 +945,39 @@ public actor Engine {
         job.findings.program = nil
         job.findings.standsStill = nil
         guard !job.state.hasEnded else { return }
-        if job.state == .stopping, outcome != .finished {
+        if job.state == .stopping, outcome != .finished, outcome != .asBefore {
             job.state = .cancelled
             job.endedAt = now
             job.reason = nil
             return
         }
+        // Somebody chose frames while it was closing. It renders them and then ends as it would have now.
+        if job.findings.again?.isNew == true {
+            let end: JobRecord.Again.End? =
+                switch outcome {
+                case .finished: .init(state: .finished)
+                case .failed(let reason): .init(state: .failed, reason: reason)
+                case .asBefore: job.findings.again?.before
+                default: nil
+                }
+            if let end {
+                job.state = .waiting
+                job.findings.again!.before = job.findings.again!.before ?? end
+                return
+            }
+        }
         switch outcome {
-        // Somebody asked for more while it was closing.
-        case .finished where job.findings.again?.isEmpty == false: job.state = .waiting
         case .finished:
             job.state = .finished
             job.endedAt = now
             job.reason = nil
+            job.findings.again = nil
+        case .asBefore:
+            let before = job.findings.again?.before
+            job.state = before?.state ?? .finished
+            job.endedAt = now
+            job.reason = before?.reason
+            job.findings.again = nil
         case .failed(let reason):
             job.state = .failed
             job.endedAt = now
@@ -1110,14 +1135,24 @@ public actor Engine {
     ///
     /// - Parameter replacing: Whether files that are in the way make room. They are kept apart, not deleted.
     public func resume(_ id: JobID, replacing: Bool = false) async throws {
-        let failed = try store.frames(of: id).filter { $0.state == .failed }.map(\.frame)
-        try store.forget(failed, of: id)
+        // While it renders only chosen frames, nobody asked for the others.
+        if try store.job(id)?.rendersOnlyAgain != true {
+            let failed = try store.frames(of: id).filter { $0.state == .failed }.map(\.frame)
+            try store.forget(failed, of: id)
+        }
         // Between frames it can go straight on. If its program is closing already, it gets back in line.
         let goesOn = active[id].map { !$0.isLeaving } ?? isRunningFromBefore(id)
         let job = try store.change(id) {
             if replacing { $0.request.replaces = true }
             $0.findings.failedTries = nil
             $0.findings.failedStarts = nil
+            if $0.state.hasEnded, var again = $0.findings.again {
+                again.frames = again.frames.union(again.failed ?? FrameSet())
+                (again.failed, again.inARow, again.reason) = (nil, nil, nil)
+                // A job that hadn't finished now goes on with everything that is left.
+                if again.before?.state != .finished { again.before = nil }
+                $0.findings.again = again
+            }
             if $0.placement == .byHand(.hold) { $0.placement = .automatic }
             guard $0.state != .finished, $0.state != .rendering, $0.state != .needsApproval else { return }
             $0.state = goesOn ? .rendering : .waiting
@@ -1133,20 +1168,33 @@ public actor Engine {
     /// Renders finished or failed frames once more, and changes no other one.
     func rerender(_ id: JobID, _ frames: FrameSet) async throws {
         guard let job = try store.job(id) else { return }
-        let known = try store.frames(of: id)
-        func have(_ state: FrameRecord.State) -> FrameSet {
-            FrameSet(known.filter { $0.state == state }.map(\.frame)).intersection(frames)
+        guard job.state != .stopping else {
+            throw Problem(
+                .notPossibleNow, "\(job.request.name) stops after this frame. Ask again once it has stopped")
         }
-        let (done, failed) = (have(.done), have(.failed))
-        let others = frames.subtracting(done).subtracting(failed)
+        let others = frames.subtracting(FrameSet(try store.frames(of: id).map(\.frame)))
         guard others.isEmpty else {
             throw Problem(
                 .badRequest,
                 "\(job.request.name) has no finished \(others.count == 1 ? "frame" : "frames") \(others)")
         }
-        try store.forget(Array(failed.frames), of: id)
+        let now = clock()
         try store.change(id) {
-            if !done.isEmpty { $0.findings.again = done.union($0.findings.again ?? FrameSet()) }
+            var again = $0.findings.again ?? JobRecord.Again()
+            if $0.state.hasEnded {
+                // What is left of an earlier choice isn't asked for any more.
+                (again.frames, again.failed) = (frames, nil)
+                again.before = again.before ?? .init(state: $0.state, reason: $0.reason)
+            } else {
+                again.frames = again.frames.union(frames)
+                let failed = again.failed?.subtracting(frames)
+                again.failed = failed?.isEmpty == false ? failed : nil
+            }
+            (again.inARow, again.reason, again.askedAt, again.isNew) = (nil, nil, now, true)
+            $0.findings.again = again
+            for frame in $0.findings.failedTries?.keys.filter(frames.contains) ?? [] {
+                $0.findings.failedTries?[frame] = nil
+            }
         }
         try store.unmark(frames, of: id)
         let words = "\(frames.count == 1 ? "Frame" : "Frames") \(frames)"
@@ -1165,11 +1213,13 @@ public actor Engine {
         await decide()
     }
 
-    /// Sends frames back once that the checks found something wrong with, if the owner wants that.
+    /// Sends frames back once that the checks found something wrong with, if the owner wanted that when the job ended.
     public func sendBackFlagged() async {
         guard settings.rerendersFlagged, let ended = try? store.history(limit: 20) else { return }
         let wrong: Set<FrameFlag.Kind> = [.transparent, .oneColor, .wrongSize, .jump, .gpuReset]
-        for job in ended where job.state == .finished && !job.request.isTurn && !job.isWhole {
+        for job in ended
+        where job.state == .finished && job.findings.sendsBack == true && !job.request.isTurn && !job.isWhole
+        {
             // Every few seconds, so only what has changed since.
             let changes = store.frameChanges(of: job.id)
             guard sentBackAt[job.id] != changes,
@@ -1549,9 +1599,16 @@ public actor Engine {
                 frame: shown.frame, file: shown.file, seconds: shown.seconds, at: shown.at,
                 bytes: one.frame.bytes,
                 tries: one.frame.attempts, isMarked: marked.contains(shown.frame) ? true : nil,
+                isAgain: one.frame.isAgain ? true : nil,
                 flags: flags[shown.frame], brightness: facts.look?.brightness,
                 change: change, isChecked: one.frame.isChecked)
         }
+    }
+
+    /// Frames that are there and still render again.
+    private func doneAgain(_ job: JobRecord) throws -> Int {
+        guard let again = job.framesAgain else { return 0 }
+        return try store.frames(of: job.id, .done)?.intersection(again).count ?? 0
     }
 
     /// How much the frames that are left will take, going by finished ones or by a past render of the same scene.
@@ -1562,7 +1619,7 @@ public actor Engine {
             ?? (try? store.past(like: job)).flatMap { try? store.frameSummary(of: $0.id).averageBytes }
         guard let each else { return nil }
         return (
-            Int64(each * Double(max(0, frames.count - summary.done + (job.findings.again?.count ?? 0)))),
+            Int64(each * Double(max(0, frames.count - summary.done + ((try? doneAgain(job)) ?? 0)))),
             Int64(each)
         )
     }
@@ -1610,7 +1667,7 @@ public actor Engine {
             folder: job.request.folder ?? job.findings.folder, log: job.request.isTurn ? nil : log(job),
             note: isDetailed ? job.request.note : job.request.note.map { String($0.prefix(200)) })
         if let frames = job.frames {
-            report.framesDone = max(0, summary.done - (job.findings.again?.count ?? 0))
+            report.framesDone = max(0, summary.done - (try doneAgain(job)))
             report.framesTotal = frames.count
         }
         if !job.state.hasEnded {
@@ -1648,7 +1705,7 @@ public actor Engine {
         if job.request.workload == .gpu {
             details.framesDuringReset = try store.frames(of: job.id, .duringReset)
         }
-        details.framesAgain = job.findings.again
+        details.framesAgain = job.framesAgain
         details.testFrames = job.request.testFrames
         if job.state == .needsApproval, let tests = job.request.testFrames {
             // More than anybody looks at one by one.
@@ -1834,14 +1891,14 @@ public actor Engine {
     /// Read once after every change, because clients ask for the whole queue all the time.
     private func progress(of job: JobRecord) throws -> Progress {
         let changes = store.frameChanges(of: job.id)
-        if let known = progress[job.id], known.changes == changes { return known.without(job.findings.again) }
+        if let known = progress[job.id], known.changes == changes { return known.without(job.framesAgain) }
         let frames = try store.frameTimes(of: job.id)
         let done = frames.filter { $0.isDone && $0.seconds != nil }
         let found = Progress(
             changes: changes, over: FrameSet(frames.map(\.frame)),
             done: done.map { .init($0.frame, seconds: $0.seconds!) }, ends: done.suffix(20).map(\.at))
         progress[job.id] = found
-        return found.without(job.findings.again)
+        return found.without(job.framesAgain)
     }
 
     /// What the finished frames say about the rest.
@@ -1857,7 +1914,11 @@ public actor Engine {
         }
         let isOpen = running.map { $0.mustRender || $0.isLoaded } ?? false
         return TimeEstimate(
-            done: progress.done, left: frames.subtracting(progress.over), current: current,
+            done: progress.done,
+            left: job.rendersOnlyAgain
+                ? job.framesAgain ?? FrameSet()
+                : frames.subtracting(progress.over).union(job.framesAgain ?? FrameSet()),
+            current: current,
             loading: isOpen ? 0 : job.findings.loadingSeconds ?? 0)
     }
 

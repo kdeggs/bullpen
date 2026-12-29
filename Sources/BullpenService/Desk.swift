@@ -376,19 +376,23 @@ public actor Desk {
         }
     }
 
-    /// By number, or the newest one that rendered into a folder.
-    private func find(_ id: JobID?, in folder: String?) throws -> JobRecord {
+    /// By number, or the newest one that rendered into a folder. A shot may come from several jobs there, so one that has
+    /// all of these frames goes first.
+    private func find(_ id: JobID?, in folder: String?, with frames: FrameSet? = nil) throws -> JobRecord {
         if let id { return try find(id) }
         guard let folder else { throw Problem(.badRequest, "Say which job, or which folder") }
         func real(_ path: String) -> [String] { URL(filePath: path).resolvingSymlinksInPath().pathComponents }
         let place = real(folder)
-        let found = try store.everyJob().last {
+        let jobs = try store.everyJob().filter {
             guard $0.startedAt != nil, !$0.isWhole, let its = $0.findings.folder ?? $0.request.folder else {
                 return false
             }
             return its == folder || real(its) == place
         }
-        guard let found else {
+        let whole = try frames.flatMap { frames in
+            try jobs.last { try frames.subtracting(rendered($0.id)).isEmpty }
+        }
+        guard let found = whole ?? jobs.last else {
             throw Problem(
                 .noSuchJob,
                 "Bullpen didn't render into \(folder), so it doesn't know how. Use your own command for those frames"
@@ -397,13 +401,19 @@ public actor Desk {
         return found
     }
 
+    /// Finished or failed.
+    private func rendered(_ job: JobID) throws -> FrameSet {
+        FrameSet(try store.frames(of: job).map(\.frame))
+    }
+
     private func rerender(_ ask: RerenderAsk) async throws -> JobReport {
-        let job = try find(ask.job, in: ask.folder)
+        let job = try find(ask.job, in: ask.folder, with: ask.frames)
         guard !job.isWhole, !job.request.isTurn else {
             throw Problem(
                 .notPossibleNow, "\(job.request.name) runs as one piece, so single frames can't render again")
         }
-        let frames = try ask.frames ?? store.marked(of: job.id)
+        // A marked frame can be gone since.
+        let frames = try ask.frames ?? store.marked(of: job.id).intersection(rendered(job.id))
         guard !frames.isEmpty else {
             throw Problem(.badRequest, "No frames are marked, so say which ones to render again")
         }
@@ -415,7 +425,7 @@ public actor Desk {
     }
 
     private func mark(_ ask: MarkAsk) throws -> MarkAsk.Answer {
-        let job = try find(ask.job, in: ask.folder)
+        let job = try find(ask.job, in: ask.folder, with: ask.frames)
         if let isMarked = ask.isMarked {
             guard ask.sender.owns(job.request.sender) else {
                 throw Problem(
@@ -425,6 +435,13 @@ public actor Desk {
             if isMarked {
                 guard let frames = ask.frames, frames.count <= 100_000 else {
                     throw Problem(.badRequest, "Say which frames to mark")
+                }
+                let others = frames.subtracting(try rendered(job.id))
+                guard others.isEmpty else {
+                    throw Problem(
+                        .badRequest,
+                        "\(job.request.name) has no finished \(others.count == 1 ? "frame" : "frames") \(others)"
+                    )
                 }
                 try store.mark(frames, of: job.id)
             } else {

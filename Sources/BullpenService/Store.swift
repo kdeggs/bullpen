@@ -135,6 +135,7 @@ public final class Store: @unchecked Sendable {
                         PRIMARY KEY (job, frame)) WITHOUT ROWID
                     """)
                 try database.run("ALTER TABLE request ADD COLUMN frames TEXT")
+                try database.run("ALTER TABLE frame ADD COLUMN isAgain INTEGER NOT NULL DEFAULT 0")
             }
             // Only makes a question faster, so older versions don't have to know.
             try database.run("CREATE INDEX IF NOT EXISTS eventKind ON event (kind, number)")
@@ -272,14 +273,16 @@ public final class Store: @unchecked Sendable {
             _ = try database.run(
                 """
                 INSERT OR REPLACE INTO frame
-                    (job, frame, state, files, seconds, attempts, scene, digest, isChecked, bytes, reason, at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (job, frame, state, files, seconds, attempts, scene, digest, isChecked, isAgain, bytes, reason,
+                    at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     Self.value(frame.job), .integer(Int64(frame.frame)), .text(frame.state.rawValue),
                     .text(try Self.json(frame.files)), frame.seconds.map { .real($0) } ?? .null,
                     .integer(Int64(frame.attempts)), frame.scene.map { .text($0) } ?? .null,
                     frame.digest.map { .text($0) } ?? .null, .integer(frame.isChecked ? 1 : 0),
+                    .integer(frame.isAgain ? 1 : 0),
                     frame.bytes.map { .integer($0) } ?? .null, frame.reason.map { .text($0) } ?? .null,
                     Self.value(frame.at),
                 ])
@@ -341,9 +344,10 @@ public final class Store: @unchecked Sendable {
     }
 
     enum FrameKind {
-        case failed
+        case failed, done
         /// Finished, and only the render program says that they are whole.
         case unchecked
+        /// Rendered more than once, after a problem or because somebody asked.
         case rerendered
         case fromOtherScene(than: String)
         /// Rendering while the GPU was reset.
@@ -354,8 +358,9 @@ public final class Store: @unchecked Sendable {
         let (which, values): (String, [Database.Value]) =
             switch kind {
             case .failed: ("state = 'failed'", [])
+            case .done: ("state = 'done'", [])
             case .unchecked: ("state = 'done' AND isChecked = 0", [])
-            case .rerendered: ("state = 'done' AND attempts > 1", [])
+            case .rerendered: ("state = 'done' AND (attempts > 1 OR isAgain)", [])
             case .fromOtherScene(let version):
                 ("state = 'done' AND scene IS NOT NULL AND scene != ?", [.text(version)])
             case .duringReset:
@@ -823,7 +828,7 @@ public final class Store: @unchecked Sendable {
             attempts: try row.integer("attempts"),
             scene: row.isNull("scene") ? nil : try row.text("scene"),
             digest: row.isNull("digest") ? nil : try row.text("digest"),
-            isChecked: try row.integer("isChecked") != 0,
+            isChecked: try row.integer("isChecked") != 0, isAgain: try row.integer("isAgain") != 0,
             bytes: row.isNull("bytes") ? nil : Int64(try row.integer("bytes")),
             reason: row.isNull("reason") ? nil : try row.text("reason"), at: date(try row.real("at")))
     }
