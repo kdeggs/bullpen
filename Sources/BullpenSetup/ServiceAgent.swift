@@ -63,6 +63,7 @@ public struct ServiceAgent: Sendable {
             at: home.folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let data = try PropertyListSerialization.data(
             fromPropertyList: properties(program: program), format: .xml, options: 0)
+        try checkAccess()
         try await unload()
         try data.write(to: file, options: .atomic)
         let result = Self.launchctl("bootstrap", Self.domain, file.path(percentEncoded: false))
@@ -72,13 +73,17 @@ public struct ServiceAgent: Sendable {
         try await waitUntilReady()
     }
 
+    /// Found out first, so that a service never ends for nothing.
+    private func checkAccess() throws {
+        let path = agents.path(percentEncoded: false)
+        guard access(path, F_OK) != 0 || access(path, W_OK) == 0 else {
+            throw Failure(description: "This program isn't allowed to change \(path)")
+        }
+    }
+
     /// Ends the service and takes it off this Mac. The queue, its history and all frames stay.
     public func remove() async throws {
-        // Found out first, so that the service doesn't end for nothing.
-        guard !isInstalled || access(agents.path(percentEncoded: false), W_OK) == 0 else {
-            throw Failure(
-                description: "This program isn't allowed to change \(agents.path(percentEncoded: false))")
-        }
+        try checkAccess()
         try await unload()
         do { if isInstalled { try FileManager.default.removeItem(at: file) } } catch {
             throw Failure(description: "The service couldn't be removed: \(error.localizedDescription)")

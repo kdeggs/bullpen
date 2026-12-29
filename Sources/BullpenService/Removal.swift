@@ -14,8 +14,12 @@ public enum Removal {
         queuePatience: Duration = .seconds(5)
     ) async throws -> RemovalReport {
         var report = RemovalReport()
+        do { report.hasQueue = try isThere(home.folder.appending(path: "bullpen.sqlite")) } catch {
+            // What nobody may look into can't be deleted either.
+            report.problem = Problem(.notPossibleNow, "\(error). Nothing was removed")
+            return report
+        }
         do {
-            report.hasQueue = try isThere(home.folder.appending(path: "bullpen.sqlite"))
             if !report.hasQueue, ask.expectsQueue {
                 throw Database.Failure(message: "The queue isn't in \(home.path)")
             }

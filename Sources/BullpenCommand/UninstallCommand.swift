@@ -62,8 +62,8 @@ struct UninstallCommand: AsyncParsableCommand {
             report = try Self.remove(ask, with: service)
             if let problem = report.problem { throw problem }
         } catch {
-            // The queue goes last. As long as it is there, the service can go on with it.
-            if let installed, (try? Self.remove(ask.looking, with: service).hasQueue) != false {
+            // The queue goes last. Unless it is gone, the service can go on with it.
+            if let installed, !(agent.isInstalled && agent.isLoaded), !Self.isGone(ask, with: service) {
                 try await agent.install(program: installed)
             }
             throw error
@@ -138,6 +138,13 @@ struct UninstallCommand: AsyncParsableCommand {
         return report
     }
 
+    private static func isGone(_ ask: RemovalAsk, with service: String) -> Bool {
+        var ask = ask
+        (ask.onlyLooks, ask.expectsQueue) = (true, false)
+        guard let report = try? remove(ask, with: service) else { return false }
+        return !report.hasQueue && report.problem == nil
+    }
+
     static func words(for report: RemovalReport, home: BullpenHome) -> [String] {
         var lines = ["Bullpen is uninstalled. Rendered frames are where they were."]
         func list(_ title: String, _ items: [String]) {
@@ -161,13 +168,5 @@ struct UninstallCommand: AsyncParsableCommand {
         }
         list("Files that aren't from Bullpen are still in:", report.hasOtherFiles ? [home.path] : [])
         return lines
-    }
-}
-
-extension RemovalAsk {
-    fileprivate var looking: RemovalAsk {
-        var ask = self
-        ask.onlyLooks = true
-        return ask
     }
 }

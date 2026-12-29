@@ -185,8 +185,10 @@ struct RemovalTests {
         }
         _ = try leaveQueue(state: .waiting)
         chmod(home.path, 0)
-        #expect(try await remove(looking: true).problem?.code == .notPossibleNow)
-        #expect(try await remove(givingUp: true, looking: true).problem?.code == .needsApproval)
+        for owner in [Sender(name: "Test", project: "/one"), Sender(name: "You", isPerson: true)] {
+            let problem = try #require(try await remove(givingUp: true, as: owner, looking: true).problem)
+            #expect(problem.message == "The queue can't be opened: Permission denied. Nothing was removed")
+        }
         chmod(home.path, 0o700)
         try FileManager.default.removeItem(at: home.folder)
         #expect(try await remove().problem == nil)

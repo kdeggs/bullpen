@@ -57,7 +57,12 @@ struct ServiceAgentTests {
         let one = agent("/tmp/one")
         try Data().write(to: one.file)
         chmod(folder.path, 0o555)
-        await #expect(throws: ServiceAgent.Failure.self) { try await one.remove() }
+        let refusal = ServiceAgent.Failure(
+            description: "This program isn't allowed to change \(folder.path)")
+        await #expect(throws: refusal) { try await one.remove() }
+        await #expect(throws: refusal, "installing ends the old one first") {
+            try await one.install(program: "/bin/sleep")
+        }
         #expect(one.isInstalled)
     }
 

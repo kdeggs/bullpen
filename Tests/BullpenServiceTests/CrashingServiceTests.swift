@@ -23,10 +23,15 @@ private final class Night: Sendable {
     }
     let state = Shared(State())
     private let settings: Settings
+    /// Goes slowly, because a service only waits a few seconds to hear how a script ended. On a busy Mac, the test takes
+    /// longer than that to say it.
+    private let clock: @Sendable () -> Date = { [start = Date()] in
+        start.addingTimeInterval(Date().timeIntervalSince(start) / 50)
+    }
 
     init(_ settings: Settings, isInUse: Bool) throws {
         self.settings = settings
-        let first = try ServiceLife(settings)
+        let first = try ServiceLife(settings, clock: clock)
         if isInUse { first.mac.state.withLock { $0.idle = 0 } }
         state.withLock {
             $0.life = first
@@ -41,7 +46,7 @@ private final class Night: Sendable {
             return state.life!
         }
         try await Task.sleep(for: time)
-        let new = try ServiceLife(after: old, settings)
+        let new = try ServiceLife(after: old, settings, clock: clock)
         // What scripts did meanwhile is only known now.
         state.withLock {
             $0.life = new
