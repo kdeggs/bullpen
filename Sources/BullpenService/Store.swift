@@ -167,10 +167,16 @@ public final class Store: @unchecked Sendable {
     }
 
     /// Changes a job in one step, so two changes at the same moment can't undo each other.
+    ///
+    /// - Parameter frames: Records of its frames that belong to the change. After a crash, both are there or neither.
     @discardableResult
-    public func change(_ id: JobID, _ change: (inout JobRecord) throws -> Void) throws -> JobRecord? {
+    public func change(
+        _ id: JobID, with frames: [FrameRecord] = [], _ change: (inout JobRecord) throws -> Void
+    ) throws -> JobRecord? {
         try locked { database in
-            try database.together {
+            if !frames.isEmpty { frameChanges[id, default: 0] += 1 }
+            return try database.together {
+                for frame in frames { try Self.write(frame, to: database) }
                 let rows = try database.run("SELECT * FROM job WHERE id = ?", [Self.value(id)])
                 guard var record = try rows.first.map(Self.job) else { return nil }
                 let old = record
@@ -270,23 +276,27 @@ public final class Store: @unchecked Sendable {
     public func record(_ frame: FrameRecord) throws {
         try locked { database in
             frameChanges[frame.job, default: 0] += 1
-            _ = try database.run(
-                """
-                INSERT OR REPLACE INTO frame
-                    (job, frame, state, files, seconds, attempts, scene, digest, isChecked, isAgain, bytes, reason,
-                    at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                [
-                    Self.value(frame.job), .integer(Int64(frame.frame)), .text(frame.state.rawValue),
-                    .text(try Self.json(frame.files)), frame.seconds.map { .real($0) } ?? .null,
-                    .integer(Int64(frame.attempts)), frame.scene.map { .text($0) } ?? .null,
-                    frame.digest.map { .text($0) } ?? .null, .integer(frame.isChecked ? 1 : 0),
-                    .integer(frame.isAgain ? 1 : 0),
-                    frame.bytes.map { .integer($0) } ?? .null, frame.reason.map { .text($0) } ?? .null,
-                    Self.value(frame.at),
-                ])
+            try Self.write(frame, to: database)
         }
+    }
+
+    private static func write(_ frame: FrameRecord, to database: Database) throws {
+        _ = try database.run(
+            """
+            INSERT OR REPLACE INTO frame
+                (job, frame, state, files, seconds, attempts, scene, digest, isChecked, isAgain, bytes, reason,
+                at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                Self.value(frame.job), .integer(Int64(frame.frame)), .text(frame.state.rawValue),
+                .text(try Self.json(frame.files)), frame.seconds.map { .real($0) } ?? .null,
+                .integer(Int64(frame.attempts)), frame.scene.map { .text($0) } ?? .null,
+                frame.digest.map { .text($0) } ?? .null, .integer(frame.isChecked ? 1 : 0),
+                .integer(frame.isAgain ? 1 : 0),
+                frame.bytes.map { .integer($0) } ?? .null, frame.reason.map { .text($0) } ?? .null,
+                Self.value(frame.at),
+            ])
     }
 
     /// Forgets frames, because their files are gone or they should render again.

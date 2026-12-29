@@ -482,11 +482,17 @@ public actor JobRun {
         } catch let problem as CocoaError {
             throw Stop(outcome: .blocked(problem.localizedDescription))
         }
-        for var new in arrived {
-            (new.state, new.isAgain) = (.done, true)
-            try store.record(new)
+        if !arrived.isEmpty {
+            let records = arrived.map { one in
+                var new = one
+                (new.state, new.isAgain) = (.done, true)
+                return new
+            }
+            // The others may still be on their way, such as past a file that is locked.
+            try store.change(id, with: records) { job in
+                for new in records { job.findings.unfinished?[new.frame] = nil }
+            }
         }
-        if !unfinished.isEmpty { try store.change(id) { $0.findings.unfinished = nil } }
         guard let job = try store.job(id) else { throw Stop(outcome: .failed("The job is gone")) }
         for (record, place) in found {
             switch place {
@@ -730,6 +736,9 @@ public actor JobRun {
         // In this order, a crash in between leaves a frame that is there and only has to be written down.
         try isOver(record.frame)
         try store.record(record)
+        if job.findings.unfinished?[record.frame] != nil {
+            try store.change(id) { $0.findings.unfinished?[record.frame] = nil }
+        }
     }
 
     /// Whatever became of it, the frame doesn't have to render again any more.
@@ -765,8 +774,7 @@ public actor JobRun {
         guard let earlier = try store.job(id)?.findings.again?.earlier?[frame] else {
             return try store.forget([frame], of: id)
         }
-        try store.record(earlier)
-        try store.change(id) { $0.findings.again?.earlier?[frame] = nil }
+        try store.change(id, with: [earlier]) { $0.findings.again?.earlier?[frame] = nil }
     }
 
     private nonisolated func report(_ frame: Int, _ done: Int, _ total: Int) {

@@ -251,6 +251,37 @@ struct RerenderTests {
         }
     }
 
+    @Test("A move that a locked file stops is remembered until the file is free")
+    func lockedFile() async throws {
+        let file = output.appending(path: "3.png").path
+        defer {
+            chflags(file, 0)
+            remove()
+        }
+        let engine = try engine()
+        let job = try await job(engine, done: 1...6, .finished)
+        chflags(file, UInt32(UF_IMMUTABLE))
+        let worker = PretendWorker(frames: "1-6")
+        next.withLock { $0 = worker }
+        try await engine.rerender(job, FrameSet([3]))
+        try await waitUntil("the move doesn't work") {
+            try await !worker.rendered.isEmpty && [.waiting, .paused].contains(store.job(job)?.state)
+        }
+        try await engine.cancel(job)
+        try await engine.rerender(job, FrameSet([1]))
+        try await waitUntil("frame 1 is there") {
+            try [.finished, .waiting, .paused].contains(store.job(job)?.state) && text(1) == nil
+        }
+        chflags(file, 0)
+        try await engine.cancel(job)
+        try await engine.rerender(job, FrameSet([2]))
+        _ = try await ended(job, .finished)
+        for frame in try store.frames(of: job) {
+            #expect(try FrameDigest.of(frame.files, in: output) == frame.digest, "frame \(frame.frame)")
+        }
+        #expect(try done(job) == [1, 2, 3, 4, 5, 6])
+    }
+
     @Test("Cancelled while a new version waits for its place, the job still has every frame")
     func cancelledInBetween() async throws {
         defer { remove() }

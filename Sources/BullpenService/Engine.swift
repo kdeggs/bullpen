@@ -1259,13 +1259,12 @@ public actor Engine {
         let placing = ((try? store.frames(of: id)) ?? []).filter {
             $0.state == .placing && earlier[$0.frame] != nil
         }
-        _ = try? store.change(id) {
+        _ = try? store.change(id, with: placing.map { earlier[$0.frame]! }) {
             $0.findings.again?.earlier = nil
             for new in placing where new.digest != nil {
                 $0.findings.unfinished = ($0.findings.unfinished ?? [:]).merging([new.frame: new]) { $1 }
             }
         }
-        for frame in placing { try? store.record(earlier[frame.frame]!) }
     }
 
     /// - Parameter why: For whoever submitted the job.
