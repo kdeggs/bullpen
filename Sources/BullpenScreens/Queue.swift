@@ -20,8 +20,12 @@ public final class Queue {
     /// What somebody looks for. While there is something, the results stand in the place of the queue.
     var search = ""
     private(set) var found: FindAsk.Answer?
-    /// A frame that somebody searched for, shown instead of the newest one.
-    var pickedOlderFrame: JobReport.LatestFrame?
+    /// What `found` answers. Somebody may have typed on since.
+    private var foundFor = ""
+    /// A frame that somebody searched for, shown instead of the newest one of its job.
+    private var pickedFound: FindAsk.Frame?
+    var pickedOlderFrame: JobReport.LatestFrame? { pickedFound?.job == current ? pickedFound?.frame : nil }
+    func showNewestFrame() { pickedFound = nil }
     /// The job whose log is open.
     var logOf: OpenLog?
     struct OpenLog: Identifiable {
@@ -114,18 +118,26 @@ public final class Queue {
 
     var isSearching: Bool { !search.allSatisfy(\.isWhitespace) }
 
+    /// Whether what is typed now was looked for.
+    var hasSearched: Bool { foundFor == search }
+
     func find() async {
         guard isSearching else {
-            found = nil
+            (found, foundFor) = (nil, "")
             return
         }
-        screen = .live
         let text = search
-        guard let answer = try? await service.ask(FindAsk(text: text)), text == search else { return }
-        found = answer
+        if foundFor != text { screen = .live }
+        let answer = try? await service.ask(FindAsk(text: text))
+        guard text == search else { return }
+        // Results of something else would look like the answer.
+        if answer != nil || foundFor != text { found = answer }
+        foundFor = text
     }
 
-    func openFirstFound() {
+    func openFirstFound() async {
+        if !hasSearched { await find() }
+        guard hasSearched else { return }
         if let job = found?.jobs.first {
             open(job.job)
         } else if let frame = found?.frames.first {
@@ -135,16 +147,23 @@ public final class Queue {
 
     func open(_ found: FindAsk.Frame) {
         open(found.job)
-        // The render that runs shows its newest frame again once another job is picked.
-        pickedOlderFrame = found.frame
+        // The screen stays with this job, also if it renders now and ends.
+        (picked, pickedFound) = (found.job, found)
     }
 
     func openLog(of job: JobID) async {
         open(job)
         if let report = try? await service.ask(ShowAsk(job: job)) { logOf = OpenLog(job: report) }
     }
+
+    /// All lines after this one, however many there are.
     func log(of job: JobID, after: Int?) async throws -> [LogAsk.Line] {
-        try await service.ask(LogAsk(job: job, after: after)).lines
+        var lines: [LogAsk.Line] = []
+        while true {
+            let answer = try await service.ask(LogAsk(job: job, after: lines.last?.number ?? after))
+            lines += answer.lines
+            if answer.isCut != true || answer.lines.isEmpty { return lines }
+        }
     }
 
     /// Shows a request beside the job it is about.
@@ -155,7 +174,7 @@ public final class Queue {
     }
 
     func pick(_ job: JobID) {
-        (pickedRequest, pickedOlderFrame) = (nil, nil)
+        (pickedRequest, pickedFound) = (nil, nil)
         // Whoever picks the render that is running wants to go on with the next one afterwards.
         picked = job == rendering.first?.job ? nil : job
         if shown?.job != job {

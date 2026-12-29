@@ -508,29 +508,34 @@ public actor Engine {
     /// Something that comes and goes counts as one until it has been away for a while.
     private struct Trouble {
         private var last: Date?
-        /// Whether it begins now.
-        mutating func begins(_ isThere: Bool, _ now: Date) -> Bool {
-            guard isThere else { return false }
-            defer { last = now }
-            return last.map { now.timeIntervalSince($0) > 10 * 60 } ?? true
+        private var told: Set<JobID> = []
+        /// The jobs that render in it and haven't heard of it yet.
+        mutating func reaches(_ jobs: [JobID], _ isThere: Bool, _ now: Date) -> [JobID] {
+            guard isThere else { return [] }
+            if let last, now.timeIntervalSince(last) > Engine.sameTrouble { told = [] }
+            last = now
+            return jobs.filter { told.insert($0).inserted }
         }
     }
+    private static let sameTrouble: Double = 10 * 60
 
-    /// Writes down that the Mac got hot or ran out of memory, once each time, with every job that rendered then.
+    /// Writes down that the Mac got hot or ran out of memory, once for each job that rendered then.
     private func noteTrouble(_ reading: MacReading, _ now: Date) {
         let rendering = active.filter { $0.value.mustRender }.keys.sorted()
-        guard !rendering.isEmpty else { return }
-        if heat.begins(reading.isHot, now) {
-            for id in rendering {
-                store.note(.hot, "The Mac got hot, so macOS slowed it down", for: id, at: now)
-            }
+        func note(_ kind: JobEvent.Kind, _ text: String, _ id: JobID) {
+            // An earlier service may have written it down already.
+            let last = try? store.events(of: id).last { $0.kind == kind }
+            if let last, now.timeIntervalSince(last.at) <= Self.sameTrouble { return }
+            store.note(kind, text, for: id, at: now)
         }
-        if shortage.begins(reading.isShortOfMemory, now) {
-            for id in rendering {
-                let used = active[id]?.memory ?? 0
-                let mine = used > 0 ? ". This job used \(Words.memory(used))" : ""
-                store.note(.lowMemory, "macOS ran low on memory\(mine)", for: id, at: now)
-            }
+        for id in heat.reaches(rendering, reading.isHot, now) {
+            note(.hot, "The Mac is hot, so macOS slows it down", id)
+        }
+        for id in shortage.reaches(rendering, reading.isShortOfMemory, now) {
+            let used = active[id]?.memory ?? 0
+            note(
+                .lowMemory,
+                "macOS is low on memory" + (used > 0 ? ". This job uses \(Words.memory(used))" : ""), id)
         }
     }
 
@@ -1717,17 +1722,19 @@ public actor Engine {
         defer { progress[id] = nil }
         var answer = PreviewAsk.Answer(name: request.name, freeDiskBytes: freeSpace(request.folder))
         guard let ask = try planned(adding: job, evenOnHold: true) else { return answer }
-        let decision = Scheduler.decide(ask.snapshot)
+        // The plan is about later. This is about now, with whatever keeps jobs from starting.
+        var snapshot = ask.snapshot
+        snapshot.mac.hold = hold
+        let decision = Scheduler.decide(snapshot)
         let rendering = active.filter { $0.value.mustRender }.keys.sorted().filter {
             !decision.line.contains($0)
         }
         answer.line = (rendering + decision.line.filter { !rendering.contains($0) }).map {
             $0 == id ? nil : $0
         }
-        // The order is the same while nothing can start.
-        answer.startsNow = hold == nil && decision.start.contains(id)
-        answer.pauses = hold == nil ? decision.breaks.first { $0.value == id }?.key : nil
-        answer.reason = (hold.map { .mac($0) } ?? decision.waiting[id])?.sentence { other in
+        answer.startsNow = decision.start.contains(id)
+        answer.pauses = decision.breaks.first { $0.value == id }?.key
+        answer.reason = decision.waiting[id]?.sentence { other in
             (try? store.job(other))?.request.name ?? "job \(other)"
         }
         // How long most of these last, nobody knows.

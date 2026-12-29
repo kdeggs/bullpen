@@ -233,6 +233,10 @@ struct GPUResetWaitTests {
         #expect(preview.startsNow == false && preview.pauses == nil)
         #expect(preview.line == [nil, next.id])
         #expect(preview.reason?.contains("GPU reset") == true, "\(preview.reason ?? "")")
+        #expect(
+            try await engine.preview(request("new"), at: .byHand(.hold)).reason
+                == engine.state(of: next).reason,
+            "what the job itself waits for comes first")
         let added = try await engine.add(request("new"), placement: .first)
         #expect(await engine.state(of: added).reason == preview.reason)
         for id in [next.id, added.id] { try await engine.cancel(id) }

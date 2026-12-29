@@ -455,6 +455,12 @@ struct SharingTests {
         #expect(try issues(.lowMemory).count == memory + 2 && issues(.hot).count == before + 2)
         try await set(hot: true, short: false, after: 1200)
         #expect(try issues(.hot).count == before + 4)
+        // One that starts while it is still hot is hit too, and once.
+        let late = try await engine.add(request("late") { $0.workload = .cpu })
+        _ = try await running("late")
+        for _ in 0..<3 { try await set(hot: true, short: false, after: 60) }
+        #expect(try issues(.hot).filter { $0 == late.id }.count == 1 && issues(.hot).count == before + 5)
+        try await engine.cancel(late.id)
         #expect(try !issues(.hot).contains(waiting.id) && !issues(.lowMemory).contains(waiting.id))
         for id in [shot.id, export.id, waiting.id] { try await engine.cancel(id) }
     }

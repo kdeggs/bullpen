@@ -615,7 +615,6 @@ public actor Desk {
             })
     }
 
-    /// Resets that hit no job stand in no log, so they are added here.
     private static let mostFound = 30
 
     private func find(_ text: String) async throws -> FindAsk.Answer {
@@ -635,15 +634,21 @@ public actor Desk {
         let all = Array(try store.everyJob().reversed())
         let jobs = all.filter { has($0, words) }
         var frames: [FindAsk.Frame] = []
+        var hasMore = jobs.count > Self.mostFound
         if let number = words.last.flatMap({ Int($0) }) {
             let names = Array(words.dropLast())
-            for job in all.filter({ names.isEmpty || has($0, names) }).prefix(Self.mostFound) {
-                for frame in try store.finished(FrameSet([number]), of: job.id, limit: 1) {
-                    frames.append(
-                        .init(
-                            job: job.id, name: job.request.name,
-                            frame: Engine.shown(frame, in: job.findings.folder ?? job.request.folder)))
+            for job in all where names.isEmpty || has(job, names) {
+                guard let frame = try store.finished(FrameSet([number]), of: job.id, limit: 1).first else {
+                    continue
                 }
+                guard frames.count < Self.mostFound else {
+                    hasMore = true
+                    break
+                }
+                frames.append(
+                    .init(
+                        job: job.id, name: job.request.name,
+                        frame: Engine.shown(frame, in: job.findings.folder ?? job.request.folder)))
             }
         }
         let plan = try await engine.finishPlan()
@@ -651,9 +656,10 @@ public actor Desk {
         for job in jobs.prefix(Self.mostFound) {
             reports.append(try await engine.report(job, plan: plan, log: workshop.log))
         }
-        return .init(jobs: reports, frames: frames, isCut: jobs.count > Self.mostFound ? true : nil)
+        return .init(jobs: reports, frames: frames, isCut: hasMore ? true : nil)
     }
 
+    /// Resets that hit no job stand in no log, so they are added here.
     private func issues() throws -> IssuesAsk.Answer {
         let days = 7
         let since = Date().addingTimeInterval(-Double(days) * 86400)

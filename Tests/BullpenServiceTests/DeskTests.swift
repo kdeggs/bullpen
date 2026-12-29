@@ -490,6 +490,13 @@ struct DeskTests {
         }
         _ = try await client.ask(ControlAsk(job: opening, action: .cancel, sender: person))
         #expect(try await find("opening") == ([opening], []))
+        // Many newer ones without that frame don't hide it.
+        let request = try #require(try store.job(opening)).request
+        for _ in 0..<35 { _ = try store.add(request, at: Date()) }
+        let one = try await find("opening 1").1
+        let any = try await find("1").1
+        #expect(one == [1] && any == [1])
+        #expect(try await client.ask(FindAsk(text: "opening")).isCut == true)
         try await close()
     }
 

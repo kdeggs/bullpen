@@ -51,8 +51,12 @@ struct FrameView: View {
         .accessibilityLabel(known.map { "Frame \($0.frame) of \(job.name)" } ?? placeholder)
         .task(id: key) {
             guard let key, let frame = shownFrame?.frame else { return }
-            // While the next one loads, the frame before stays.
-            if let new = await Pictures.shared.picture(key) { picture = (job.job, frame, new) }
+            // While the next one loads, the frame before stays. A frame that somebody chose is that one or none.
+            if let new = await Pictures.shared.picture(key) {
+                picture = (job.job, frame, new)
+            } else if chosen != nil {
+                picture = nil
+            }
         }
     }
 
@@ -64,6 +68,7 @@ struct FrameView: View {
     }
 
     private var placeholder: String {
+        if let chosen { return "The picture of frame \(chosen.frame) can't be opened" }
         if shownFrame?.file != nil { return "The last frame can't be shown" }
         return job.framesTotal == nil ? "This job has no frames to show" : "No frame is finished yet"
     }

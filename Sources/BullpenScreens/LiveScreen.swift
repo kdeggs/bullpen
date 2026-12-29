@@ -68,7 +68,7 @@ private struct JobScreen: View {
                     HStack {
                         Text("Frame \(older.frame)").font(.strong)
                         Spacer()
-                        Button("Show the newest frame") { queue.pickedOlderFrame = nil }.buttonStyle(
+                        Button("Show the newest frame") { queue.showNewestFrame() }.buttonStyle(
                             PlainButton())
                     }
                 }

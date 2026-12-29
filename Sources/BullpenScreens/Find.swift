@@ -16,7 +16,7 @@ struct SearchField: View {
             )
             .labelsHidden().textFieldStyle(.plain).autocorrectionDisabled()
             .focused($isFocused)
-            .onSubmit { queue.openFirstFound() }
+            .onSubmit { Task { await queue.openFirstFound() } }
             .onExitCommand {
                 queue.search = ""
                 isFocused = false
@@ -42,7 +42,12 @@ struct SearchField: View {
         // Waits for a pause while somebody types.
         .task(id: queue.search) {
             try? await Task.sleep(for: .milliseconds(200))
-            if !Task.isCancelled { await queue.find() }
+            // The queue goes on while somebody reads the results.
+            while !Task.isCancelled {
+                await queue.find()
+                guard queue.isSearching else { return }
+                try? await Task.sleep(for: .seconds(3))
+            }
         }
     }
 }
@@ -55,6 +60,9 @@ struct FoundList: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
+                if queue.found == nil, queue.hasSearched {
+                    Text("The service didn't answer the search").foregroundStyle(palette.quiet).padding(16)
+                }
                 if let found = queue.found {
                     if found.jobs.isEmpty, found.frames.isEmpty {
                         Text("Nothing matches").foregroundStyle(palette.quiet).padding(16)
@@ -62,15 +70,15 @@ struct FoundList: View {
                     if !found.jobs.isEmpty {
                         title("Jobs")
                         ForEach(found.jobs, id: \.job) { JobRow(job: $0, queue: queue) }
-                        if found.isCut == true {
-                            Text("There are more. Add another word to narrow it down.")
-                                .font(.small).foregroundStyle(palette.quiet)
-                                .padding(.horizontal, 16).padding(.vertical, 8)
-                        }
                     }
                     if !found.frames.isEmpty {
                         title("Frames")
                         ForEach(found.frames, id: \.self) { frame in row(frame) }
+                    }
+                    if found.isCut == true {
+                        Text("There are more. Add another word to narrow it down.")
+                            .font(.small).foregroundStyle(palette.quiet)
+                            .padding(.horizontal, 16).padding(.vertical, 8)
                     }
                 }
             }
@@ -116,23 +124,22 @@ struct LogSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Log of \(job.name)").font(.title).lineLimit(1).accessibilityAddTraits(.isHeader)
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 4) {
-                    ForEach(lines, id: \.number) { line in
-                        HStack(alignment: .firstTextBaseline, spacing: 12) {
-                            Text(Wording.when(line.at)).foregroundStyle(palette.quiet).frame(
-                                width: 130, alignment: .leading)
-                            Text(line.text).frame(maxWidth: .infinity, alignment: .leading)
-                                .textSelection(.enabled)
+            Group {
+                if lines.isEmpty {
+                    Text(problem ?? "").foregroundStyle(palette.amber).padding(12)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                } else {
+                    // Only once there are lines, so that it opens at the newest one, which is what somebody looks for.
+                    // Whoever reads further up stays there.
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 4) {
+                            ForEach(lines, id: \.number) { line in row(line) }
                         }
-                        .accessibilityElement(children: .combine)
+                        .padding(12)
                     }
-                    if let problem { Text(problem).foregroundStyle(palette.amber) }
+                    .defaultScrollAnchor(.bottom).defaultScrollAnchor(.top, for: .alignment)
                 }
-                .padding(12)
             }
-            // The newest lines first in view, and a short log at the top.
-            .defaultScrollAnchor(.bottom).defaultScrollAnchor(.top, for: .alignment)
             .frame(height: 420)
             .background(palette.box)
             HStack(spacing: 8) {
@@ -159,5 +166,12 @@ struct LogSheet: View {
                 try? await Task.sleep(for: .seconds(2))
             }
         }
+    }
+    private func row(_ line: LogAsk.Line) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(Wording.when(line.at)).foregroundStyle(palette.quiet).frame(width: 130, alignment: .leading)
+            Text(line.text).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
