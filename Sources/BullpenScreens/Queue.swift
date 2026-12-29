@@ -17,6 +17,7 @@ public final class Queue {
     private(set) var status: StatusAsk.Answer?
     private(set) var mac: MacReport?
     private(set) var issues: IssuesAsk.Answer?
+    private(set) var space: SpaceAsk.Answer?
     /// What somebody looks for. While there is something, the results stand in the place of the queue.
     var search = ""
     /// How often somebody left the search field with Escape. The keys then belong to the screen again.
@@ -260,6 +261,7 @@ public final class Queue {
             if screen == .settings, isDue || settings.isEmpty { keep(try await service.ask(SettingsAsk())) }
             if screen == .mac, issuesReadAt.map({ ContinuousClock.now - $0 > .seconds(20) }) ?? true {
                 issues = try await service.ask(IssuesAsk())
+                space = try await service.ask(SpaceAsk())
                 issuesReadAt = .now
             }
         } catch let why as Client.Unreachable {
@@ -285,6 +287,19 @@ public final class Queue {
         let answer = try await service.ask(FramesAsk(job: job, since: since))
         guard current == job else { return }
         frames.take(answer, of: job)
+    }
+
+    func trash(_ job: JobID) async {
+        await tell {
+            let done = try await $0.ask(TrashAsk(job: job, sender: Self.person))
+            space = try await $0.ask(SpaceAsk())
+            if done.framesKept > 0 {
+                throw Problem(
+                    .notPossibleNow,
+                    "\(Words.count(done.framesKept, "frame")) stayed, because they have changed or couldn't be moved"
+                )
+            }
+        }
     }
 
     func mark(_ frame: Int, _ isMarked: Bool) async {

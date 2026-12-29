@@ -32,6 +32,8 @@ Check `code` in programs and show `message` to people. If the service couldn't r
 | `show` | One job, with all its `details`. `frame_times` has the last 200 frames, or all of them with `every_frame` |
 | `log` | What happened to a job, line by line. `after` leaves out the lines you have. With `"is_cut": true` there are more, so ask again |
 | `add` | Put a job in the queue |
+| `space` | How much room the frames of each job take |
+| `trash` | Move the frames of a job that has ended to the Trash |
 | `rerender` | Render chosen or marked frames of a job again. Every other frame stays |
 | `mark` | Mark frames to render again later |
 | `frames` | Every finished frame of a job, with what the automatic checks found |

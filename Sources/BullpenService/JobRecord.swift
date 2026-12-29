@@ -78,6 +78,9 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         var sendsBack: Bool?
         /// Frames that the checks have sent back once already.
         public var sentBack: FrameSet?
+        /// What the GPU used while this was the only render, and for how long that was measured.
+        public var energyJoules: Double?
+        public var energySeconds: Double?
         /// What the owner should know about the output folder.
         public var warnings: [String]?
         /// The drive the frames go to. Another one with the same name isn't used.

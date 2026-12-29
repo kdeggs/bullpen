@@ -75,6 +75,9 @@ struct ScreenshotTests {
             "log-\(look)", LogSheet(job: try #require(queue.rendering.first), queue: queue).modifier(Looks()),
             isDark: isDark, size: CGSize(width: 720, height: 560))
         queue.pick(JobID(12))
+        try await draw(
+            "old-frames-\(look)", OldFrames(queue: queue) {}.modifier(Looks()), isDark: isDark,
+            size: CGSize(width: 720, height: 540))
         queue.screen = .frames
         await queue.look()
         queue.frames.pick(91)

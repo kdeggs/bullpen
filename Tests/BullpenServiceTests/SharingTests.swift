@@ -524,6 +524,56 @@ struct SharingTests {
         for job in [shot, other, held] { try await engine.cancel(job.id) }
     }
 
+    @Test(
+        "The energy of a render counts only while it has the GPU for itself, and shows only if most of it was measured"
+    )
+    func energy() async throws {
+        defer { remove() }
+        let time = Shared(Date(timeIntervalSince1970: 1_800_000_000))
+        let engine = try engine(clock: { time.withLock { $0 } })
+        let shot = try await engine.add(request("shot") { $0.frames = FrameSet(1...100) })
+        _ = try await running("shot")
+        func pass(_ seconds: Double, watts: Double?, times: Int = 1) async {
+            for _ in 0..<times {
+                time.withLock { $0 += seconds }
+                await engine.note(gpuWatts: watts, at: time.withLock { $0 })
+            }
+        }
+        func shown() async throws -> Double? {
+            let job = try #require(try store.job(shot.id))
+            return try await engine.report(job, isDetailed: true) { _ in "" }.details?.gpuWattHours
+        }
+        await pass(10, watts: 60)
+        await pass(10, watts: 60, times: 36)
+        #expect(try store.job(shot.id)?.findings.energyJoules == 360 * 60)
+        for frame in 1...6 {
+            try store.record(
+                FrameRecord(
+                    job: shot.id, frame: frame, state: .done, files: [], seconds: 60, attempts: 1,
+                    at: time.withLock { $0 }))
+        }
+        #expect(try await shown() == 6)
+        // Another render on the GPU, no reading, or a long gap: nobody knows whose or how much.
+        mac.state.withLock { $0.outside = ["Blender"] }
+        await engine.decide()
+        try await settle()
+        await pass(10, watts: 60, times: 5)
+        mac.state.withLock { $0.outside = [] }
+        await engine.decide()
+        try await settle()
+        await pass(10, watts: nil, times: 5)
+        await pass(300, watts: 60)
+        #expect(try store.job(shot.id)?.findings.energyJoules == 360 * 60)
+        for frame in 7...9 {
+            try store.record(
+                FrameRecord(
+                    job: shot.id, frame: frame, state: .done, files: [], seconds: 60, attempts: 1,
+                    at: time.withLock { $0 }))
+        }
+        #expect(try await shown() == nil)
+        try await engine.cancel(shot.id)
+    }
+
     @Test("The finish times of others count on the rest moving out of the way")
     func restInThePlan() async throws {
         defer { remove() }

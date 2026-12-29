@@ -399,6 +399,34 @@ public final class Store: @unchecked Sendable {
         }
     }
 
+    // MARK: Space
+
+    /// Finished frames and their sizes, by job.
+    func space() throws -> [(job: JobID, frames: Int, bytes: Int64)] {
+        try locked {
+            try $0.run(
+                """
+                SELECT job, count(*) AS frames, sum(ifnull(bytes, 0)) AS bytes FROM frame
+                WHERE state = 'done' AND files != '[]' GROUP BY job
+                """
+            ).map { (JobID(try $0.integer("job")), try $0.integer("frames"), Int64(try $0.integer("bytes"))) }
+        }
+    }
+
+    /// The files are gone, and what is known about the frames stays for the history.
+    func forgetFiles(of frames: [Int], job: JobID) throws {
+        try locked { database in
+            frameChanges[job, default: 0] += 1
+            try database.together {
+                for frame in frames {
+                    try database.run(
+                        "UPDATE frame SET files = '[]', bytes = 0 WHERE job = ? AND frame = ?",
+                        [Self.value(job), .integer(Int64(frame))])
+                }
+            }
+        }
+    }
+
     // MARK: Marks
 
     func marked(of job: JobID) throws -> FrameSet {

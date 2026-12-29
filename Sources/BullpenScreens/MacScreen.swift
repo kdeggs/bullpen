@@ -21,6 +21,10 @@ struct MacScreen: View {
                     HStack(alignment: .top, spacing: 12) {
                         History(jobs: queue.ended)
                         if let issues = queue.issues { Issues(answer: issues, queue: queue) }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    HStack(alignment: .top, spacing: 12) {
+                        if let space = queue.space { DiskBox(answer: space, queue: queue) }
                         Readings(mac: mac)
                     }
                     .fixedSize(horizontal: false, vertical: true)

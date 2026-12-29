@@ -175,6 +175,22 @@ public actor Desk {
         case LogAsk.name: return try await reply(LogAsk.self) { try log($0) }
         case AddAsk.name: return try await reply(AddAsk.self) { try await add($0) }
         case PresetsAsk.name: return try await reply(PresetsAsk.self) { try presets($0) }
+        case SpaceAsk.name:
+            return try await reply(SpaceAsk.self) { _ in
+                let (free, keep) = await engine.room()
+                return try await Space(store: store).list(free: free, keep: keep)
+            }
+        case TrashAsk.name:
+            return try await reply(TrashAsk.self) { ask in
+                let job = try find(ask.job)
+                guard ask.sender.owns(job.request.sender) else {
+                    throw Problem(
+                        .needsApproval,
+                        "Job \(job.id) belongs to \(job.request.sender.name). Only they or the owner of this Mac can move its frames to the Trash"
+                    )
+                }
+                return try await Space(store: store).trash(job, onlyReplaced: ask.onlyReplaced == true)
+            }
         case RerenderAsk.name: return try await reply(RerenderAsk.self) { try await rerender($0) }
         case MarkAsk.name: return try await reply(MarkAsk.self) { try mark($0) }
         case FramesAsk.name:

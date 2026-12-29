@@ -23,7 +23,10 @@ public actor MacStation {
     public init(macmon: String?) { self.macmon = macmon }
 
     /// Takes a reading for the history.
-    public func look() async { _ = await reading() }
+    ///
+    /// - Returns: The power of the GPU in watts, if this Mac says it.
+    @discardableResult
+    public func look() async -> Double? { await reading()?.gpuPower }
 
     public func recent(now: Date = Date()) -> [MacReport.Sample] {
         history.filter { now.timeIntervalSince($0.at) <= Self.historyLength }

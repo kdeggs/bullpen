@@ -108,7 +108,7 @@ do {
     Task {
         // Often enough for a chart. Each look takes half a second of a small program.
         while true {
-            if await engine.isRendering { await station.look() }
+            if await engine.isRendering { await engine.note(gpuWatts: await station.look()) }
             try? await Task.sleep(for: .seconds(10))
         }
     }

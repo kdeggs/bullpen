@@ -284,6 +284,7 @@ struct JobNumbers: View {
                 })
             Row("Folder", job.folder.map(Wording.path))
             Row("Size", Wording.size(of: job.details))
+            Row("GPU energy", job.details?.gpuWattHours.map { "about \(Reading.energy($0))" })
             Row(
                 "Copies",
                 job.details?.copies.map {

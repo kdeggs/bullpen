@@ -520,6 +520,7 @@ final class EndToEndTests: Sendable {
         for command in [
             ["status"], ["settings"], ["settings", "retries"], ["mac"], ["feedback"],
             ["watch", ".", "--once"], ["service"], ["agents"], ["presets"], ["find", "x"], ["requests"],
+            ["space"],
         ] {
             let result = try await bullpen(all: command + ["--json"])
             #expect(try result.json(Version.self).v == .current, "\(command)")

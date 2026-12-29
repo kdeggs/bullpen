@@ -26,6 +26,7 @@ final class PretendService: Answering {
         var frameLines: [Int] = []
         var presets: [Preset] = []
         var frames: [FramesAsk.Frame] = []
+        var space = SpaceAsk.Answer(jobs: [])
         var unreachable: Client.Unreachable?
         /// What the next change is answered with, instead of being done.
         var refusal: Problem?
@@ -83,6 +84,12 @@ final class PretendService: Answering {
                     ]
                 }
                 answer = found
+            case is SpaceAsk: answer = state.space
+            case let ask as TrashAsk:
+                if let refusal = state.refusal { throw refusal }
+                state.space.jobs.removeAll { $0.job == ask.job }
+                state.changes.append("trash \(ask.job)")
+                answer = TrashAsk.Answer(frames: 8, bytes: 1, framesKept: 0)
             case let ask as FramesAsk:
                 let version = "\(state.frames.hashValue)"
                 answer = FramesAsk.Answer(
@@ -180,6 +187,15 @@ func busyQueue(frames folder: URL? = nil, now: Date = Date()) throws -> PretendS
         return left
     }
     var state = PretendService.State()
+    state.space = .init(
+        jobs: [
+            .init(
+                job: JobID(12), name: "Opening shot", folder: "/Volumes/Renders/opening", frames: 96,
+                bytes: 3_000_000_000),
+            .init(
+                job: JobID(11), name: "Opening test", folder: "/Volumes/Renders/test", frames: 8,
+                bytes: 212_000_000, replacedBytes: 53_000_000, endedAt: now.addingTimeInterval(-9000)),
+        ], freeBytes: 1_200_000_000_000, totalBytes: 2_000_000_000_000, framesThatFit: 36_700)
     state.frames = try (1...96).map { frame in
         var one = FramesAsk.Frame(
             frame: frame,

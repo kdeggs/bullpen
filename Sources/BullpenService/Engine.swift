@@ -133,6 +133,7 @@ public actor Engine {
     /// Requests whose answer is being carried out.
     private var answering: Set<Int> = []
     private var copies: Copies?
+    private var powerReadAt: Date?
     /// How many changes the frames of a job had when flagged ones were looked for last.
     private var sentBackAt: [JobID: Int] = [:]
     private var looks: Looks?
@@ -1686,6 +1687,39 @@ public actor Engine {
         ].compactMap(\.self)
     }
 
+    /// How to ask for free space, and how much of it has to stay.
+    func room() -> (free: @Sendable (String) -> Int64?, keep: Int64) {
+        ({ [mac] in mac.freeSpace(at: $0) }, limits.lowestDiskSpace)
+    }
+
+    /// Adds up what the GPU uses while one render has it for itself. With another one beside it, nobody could say whose it
+    /// is.
+    public func note(gpuWatts: Double?, at now: Date = Date()) {
+        defer { powerReadAt = now }
+        let using = active.filter {
+            $0.value.mustRender && (try? store.job($0.key))?.request.workload == .gpu
+        }.keys
+        guard let gpuWatts, let last = powerReadAt, using.count == 1, let id = using.first, outside.isEmpty,
+            leftOver.isEmpty, active[id]?.renderingSince.map({ $0 <= last }) == true
+        else { return }
+        let seconds = now.timeIntervalSince(last)
+        // After a sleep or a pause, nobody knows what happened in between.
+        guard seconds > 0, seconds < 30 else { return }
+        _ = try? store.change(id) {
+            $0.findings.energyJoules = ($0.findings.energyJoules ?? 0) + gpuWatts * seconds
+            $0.findings.energySeconds = ($0.findings.energySeconds ?? 0) + seconds
+        }
+    }
+
+    /// Only if nearly all of the render was measured.
+    private func energy(of job: JobRecord) -> Double? {
+        guard let joules = job.findings.energyJoules, let measured = job.findings.energySeconds,
+            let progress = try? progress(of: job)
+        else { return nil }
+        let whole = progress.done.reduce(0) { $0 + $1.seconds }
+        return whole > 60 && measured > 0.9 * whole ? joules / 3600 : nil
+    }
+
     /// Who copies finished frames and looks at them, if anybody does.
     public func setHelpers(copies: Copies, looks: Looks) { (self.copies, self.looks) = (copies, looks) }
 
@@ -1746,6 +1780,7 @@ public actor Engine {
             details.framesDuringReset = try store.frames(of: job.id, .duringReset)
         }
         details.framesAgain = job.framesAgain
+        details.gpuWattHours = energy(of: job)
         details.testFrames = job.request.testFrames
         if job.state == .needsApproval, let tests = job.request.testFrames {
             // More than anybody looks at one by one.

@@ -125,6 +125,35 @@ struct WordingTests {
             RequestsCommand.text(.init(open: [], answered: []), plain) == "Nothing waits for approval.")
     }
 
+    @Test("Space by job, and what went to the Trash")
+    func space() {
+        let answer = SpaceAsk.Answer(
+            jobs: [
+                .init(job: JobID(12), name: "Opening shot", folder: "/x", frames: 96, bytes: 3_000_000_000),
+                .init(
+                    job: JobID(3), name: "Test", folder: "/x", frames: 1, bytes: 2_000_000,
+                    replacedBytes: 1_000_000,
+                    endedAt: added),
+            ], freeBytes: 200_000_000_000, totalBytes: 900_000_000_000, framesThatFit: 6951)
+        let text = SpaceCommand.text(answer, plain, now: added)
+        #expect(text.contains("12   3 GB      Opening shot  96 frames, still going on"), "\(text)")
+        #expect(text.contains("1 frame, today at") && text.contains("and 1 MB of replaced versions"))
+        #expect(text.contains("about 6,900 more frames"))
+        #expect(SpaceCommand.text(.init(jobs: []), plain) == "No frames yet.")
+        #expect(
+            TrashCommand.text(.init(frames: 3, bytes: 21_000_000, framesKept: 1), onlyReplaced: false)
+                == "3 frames moved to the Trash, 21 MB.\n1 frame stayed, because they have changed or couldn't be moved."
+        )
+        #expect(
+            TrashCommand.text(.init(frames: 0, bytes: 0, framesKept: 0), onlyReplaced: true)
+                == "There was nothing to move.")
+        #expect(Reading.about(1_484_291) == "about 1,400,000" && Reading.about(99) == "about 99")
+        #expect(Reading.about(0) == "about 0")
+        #expect(
+            Reading.energy(430.4) == "430 Wh" && Reading.energy(1240) == "1.2 kWh"
+                && Reading.energy(0.2) == "1 Wh")
+    }
+
     @Test("The question names the whole place that the owner would allow")
     func places() {
         func question(_ placement: Placement, ahead: String?) -> String {
