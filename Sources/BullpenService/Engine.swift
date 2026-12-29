@@ -79,7 +79,7 @@ public actor Engine {
     private var hold: MacHold?
     private var outsideSince: Date?
     private var lastReading: MacReading?
-    /// Goes up with every decision.
+    /// Goes up with every decision, and with whatever leads to one.
     private var decisions = 0
     private var plan: (decision: Int, task: Task<FinishPlan, Never>)?
     private var isHot = false
@@ -187,6 +187,8 @@ public actor Engine {
     /// Looks at the queue and the Mac, and does what the scheduler says. Call it whenever something changed, and now and
     /// then while there is anything in the queue.
     public func decide() async {
+        // Something has changed, so a plan from before is out of date, also if this one has to wait.
+        decisions += 1
         // Only one decision at a time. Anything that changes meanwhile leads to another one right after.
         mustDecideAgain = true
         guard !isDeciding else { return }
