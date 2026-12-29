@@ -72,9 +72,16 @@ package final class DriveWork: Sendable {
     package func run<Value: Sendable>(
         in folder: URL, patience: Duration, wait: Wait, _ work: @escaping @Sendable () throws -> Value
     ) async -> Result<Value, any Error>? {
+        await run(in: folder, patience: patience, wait: wait, committing: { _ in try work() })
+    }
+
+    package func run<Value: Sendable>(
+        in folder: URL, patience: Duration, wait: Wait,
+        committing work: @escaping @Sendable (_ commit: @escaping @Sendable () throws -> Void) throws -> Value
+    ) async -> Result<Value, any Error>? {
         // The same folder, whether or not it was written with a slash at the end.
         let place = "Files in /\(folder.standardized.pathComponents.dropFirst().joined(separator: "/"))"
-        return await run(in: place, patience: patience, wait: wait) { _ in try work() }
+        return await run(in: place, patience: patience, wait: wait, committing: work)
     }
 }
 

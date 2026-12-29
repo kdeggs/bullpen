@@ -707,11 +707,21 @@ public actor JobRun {
         do {
             let (expected, now) = (size, clock())
             // Only its own version makes room. After a failed frame, a file of that name is from somebody else.
-            let isAgain = try store.job(id)?.findings.again?.earlier?[record.frame] != nil
-            let replaces = job.request.replaces || isAgain
-            record.isAgain = isAgain
-            let checks = try await onDrive(placer.output) {
-                try placer.place(name, replacing: replaces, size: expected, now: now).checks
+            let earlier = try store.job(id)?.findings.again?.earlier?[record.frame]
+            record.isAgain = earlier != nil
+            let replaces = job.request.replaces || record.isAgain
+            let (checks, isOwn) = try await onDrive(placer.output) {
+                // Somebody may have painted over it, and then it isn't a version of this frame any more.
+                let isOwn = earlier.map {
+                    $0.digest != nil && (try? FrameDigest.of($0.files, in: placer.output)) == $0.digest
+                }
+                return (
+                    try placer.place(name, replacing: replaces, size: expected, now: now).checks,
+                    isOwn == true
+                )
+            }
+            if isOwn, let digest = earlier?.digest {
+                try store.record(.init(job: id, frame: record.frame, at: now, digest: digest))
             }
             let bytes = checks.values.reduce(0) { $0 + $1.byteCount }
             let time = record.seconds.map { " in \(Words.clock($0))" } ?? ""

@@ -83,15 +83,18 @@ struct OldFrames: View {
             Button("Move to Trash", role: .destructive) {
                 isMoving = true
                 Task {
-                    await queue.trash(one.job)
+                    AccessibilityNotification.Announcement("Moving to the Trash").post()
+                    let words = await queue.trash(one.job)
                     isMoving = false
+                    AccessibilityNotification.Announcement(queue.problem ?? words ?? "").post()
                 }
             }
             Button("Cancel", role: .cancel) {}
         } message: { one in
             Text(
-                "\(Words.count(one.frames, "frame")), \(Words.disk(one.bytes + (one.replacedBytes ?? 0))). Frames that have changed since they were rendered stay."
-            )
+                "\(Words.count(one.frames, "frame")), \(Words.disk(one.bytes))"
+                    + (one.replacedBytes.map { ", and \(Words.disk($0)) of replaced versions" } ?? "")
+                    + ". Files that have changed since they were rendered stay.")
         }
     }
 

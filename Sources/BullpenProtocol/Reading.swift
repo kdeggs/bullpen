@@ -57,7 +57,6 @@ public enum Reading {
 
     public static func time(_ date: Date) -> String { date.formatted(date: .omitted, time: .shortened) }
 
-    /// Such as "today at 2:05 PM".
     /// A large estimate with two digits that mean something, such as "about 6,900".
     public static func about(_ number: Int) -> String {
         guard number >= 100 else { return "about \(number)" }
@@ -71,6 +70,7 @@ public enum Reading {
             : "\((wattHours / 1000).formatted(.number.precision(.fractionLength(1)))) kWh"
     }
 
+    /// Such as "today at 2:05 PM".
     public static func day(_ date: Date, now: Date = Date()) -> String {
         let calendar = Calendar.current
         let time = time(date)

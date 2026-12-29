@@ -22,56 +22,90 @@ final class SpaceTests {
     }
     deinit { try? FileManager.default.removeItem(at: root) }
 
-    private func space() -> Space {
+    /// - Parameter refuses: The names of files that the Trash doesn't take.
+    private func space(refuses: String...) -> Space {
         var space = Space(store: store)
         space.moveToTrash = { [trash] in
-            try FileManager.default.moveItem(
-                at: $0, to: trash.appending(path: "\(UUID().uuidString)-\($0.lastPathComponent)"))
+            guard !refuses.contains($0.lastPathComponent) else { throw CocoaError(.fileWriteNoPermission) }
+            let place = trash.appending(path: "\(UUID().uuidString)-\($0.lastPathComponent)")
+            try FileManager.default.moveItem(at: $0, to: place)
+            return place
         }
         return space
     }
-    private func job(_ count: Int, state: JobRecord.State = .finished) throws -> JobRecord {
+    private func job(state: JobRecord.State = .finished) throws -> JobRecord {
         let request = JobRecord.Request(
             name: "shot", command: ["x"], directory: "/", environment: [:], sender: Sender(name: "You"),
             folder: frames.path, frames: FrameSet(1...30), workload: .gpu, waitsFor: [], allowPauses: true)
         let job = try store.add(request, at: Date())
-        for frame in 1...count {
-            try Data("frame \(frame)".utf8).write(to: frames.appending(path: "\(frame).png"))
-            try store.record(
-                FrameRecord(
-                    job: job.id, frame: frame, state: .done, files: ["\(frame).png"], seconds: 5, attempts: 1,
-                    bytes: 7, at: Date()))
-        }
         try store.change(job.id) { ($0.state, $0.endedAt) = (state, state.hasEnded ? Date() : nil) }
         return try #require(try store.job(job.id))
     }
-    private func names() throws -> [String] {
-        try FileManager.default.contentsOfDirectory(atPath: frames.path).filter { !$0.hasPrefix(".") }
-            .sorted()
+    private func finish(_ frame: Int, of job: JobRecord, _ text: String? = nil, files: [String]? = nil) throws
+    {
+        let files = files ?? ["\(frame).png"]
+        for file in files {
+            try Data((text ?? "frame \(frame)").utf8).write(to: frames.appending(path: file))
+        }
+        try store.record(
+            FrameRecord(
+                job: job.id, frame: frame, state: .done, files: files, seconds: 5, attempts: 1,
+                digest: try FrameDigest.of(files, in: frames), bytes: 7, at: Date()))
+    }
+    private func job(_ count: Int, state: JobRecord.State = .finished) throws -> JobRecord {
+        let job = try job(state: state)
+        for frame in 1...count { try finish(frame, of: job) }
+        return job
+    }
+    private func names(_ folder: URL? = nil) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: (folder ?? frames).path)
+            .filter { !$0.hasPrefix(".") }.sorted()
+    }
+    private func inTrash() throws -> [String] {
+        try names(trash).map { try String(contentsOf: trash.appending(path: $0), encoding: .utf8) }.sorted()
+    }
+    /// The way a chosen frame renders again.
+    private func render(_ frame: Int, of job: JobRecord, replacing: Bool = false) async throws {
+        try store.change(job.id) {
+            if !replacing {
+                $0.findings.again = .init(frames: FrameSet([frame]), before: .init(state: .finished))
+            }
+            ($0.state, $0.request.replaces) = (.waiting, replacing)
+            if replacing { $0.request.frames = FrameSet([frame]) }
+        }
+        let outcome = await JobRun(job.id, store: store, worker: PretendWorker(frames: "\(frame)")).run {
+            false
+        }
+        #expect(outcome == (replacing ? .finished : .asBefore))
+        try store.change(job.id) { ($0.state, $0.findings.again, $0.endedAt) = (.finished, nil, Date()) }
     }
 
     @Test("Only this job's own, unchanged frames go to the Trash, and the job stays in the history")
     func trashing() async throws {
         let job = try job(5)
         try Data("not a frame".utf8).write(to: frames.appending(path: "notes.txt"))
+        // As large as it was, and older: only the contents say that it is another one.
         try Data("painted".utf8).write(to: frames.appending(path: "2.png"))
         try FileManager.default.setAttributes(
-            [.modificationDate: Date().addingTimeInterval(60)],
+            [.modificationDate: Date(timeIntervalSince1970: 0)],
             ofItemAtPath: frames.appending(path: "2.png").path)
-        try Data("frame 3, and more".utf8).write(to: frames.appending(path: "3.png"))
+        var unknown = try #require(try store.frames(of: job.id).last)
+        unknown.digest = nil
+        try store.record(unknown)
         let done = try await space().trash(job, onlyReplaced: false)
         #expect(done == .init(frames: 3, bytes: 21, framesKept: 2))
-        #expect(try names() == ["2.png", "3.png", "notes.txt"])
-        #expect(try FileManager.default.contentsOfDirectory(atPath: trash.path).count == 3)
+        #expect(try names() == ["2.png", "5.png", "notes.txt"])
+        #expect(try inTrash() == ["frame 1", "frame 3", "frame 4"])
         #expect(try store.job(job.id)?.state == .finished && store.frames(of: job.id).count == 5)
         let left = try await space().list(free: { _ in nil }, keep: 0)
         #expect(left.jobs.map(\.frames) == [2])
         #expect(try store.events(of: job.id).last?.text == "3 frames moved to the Trash, 21 bytes")
-        // Once more finds nothing new.
+        // Once more finds nothing new, and what past frames took still says what new ones will.
         #expect(try await space().trash(job, onlyReplaced: false).frames == 0)
+        #expect(try store.frameSummary(of: job.id).averageBytes == 7)
     }
 
-    @Test("A job that goes on keeps its frames, and so does one with copies to come")
+    @Test("A job that goes on keeps its frames, and so do one with copies to come and one on another drive")
     func refused() async throws {
         let going = try job(2, state: .rendering)
         await #expect(throws: Problem.self) { try await self.space().trash(going, onlyReplaced: false) }
@@ -80,25 +114,100 @@ final class SpaceTests {
         await #expect(throws: Problem.self) {
             try await self.space().trash(try #require(self.store.job(copying.id)), onlyReplaced: false)
         }
+        var another = try OutputFolder.check(frames).volume
+        another.id = "another"
+        try store.change(copying.id) { [another] in
+            $0.request.copyTo = nil
+            ($0.findings.folder, $0.findings.volume) = (self.frames.path, another)
+        }
+        await #expect(throws: Problem.self) {
+            try await self.space().trash(try #require(self.store.job(copying.id)), onlyReplaced: false)
+        }
         #expect(try names() == ["1.png", "2.png"])
     }
 
-    @Test("Replaced versions count, and go alone if somebody wants that")
+    @Test(
+        "A frame goes to the Trash in whole or not at all, and what is there is on record whatever comes next"
+    )
+    func halfway() async throws {
+        let job = try job()
+        try finish(1, of: job)
+        try finish(2, of: job, files: ["2.png", "2_depth.exr"])
+        try finish(3, of: job)
+        let done = try await space(refuses: "2_depth.exr").trash(job, onlyReplaced: false)
+        #expect(done.frames == 2 && done.framesKept == 1 && done.reason != nil)
+        #expect(try names() == ["2.png", "2_depth.exr"])
+        #expect(try store.frames(of: job.id).map(\.files.isEmpty) == [true, false, true])
+        #expect(try await space().list(free: { _ in nil }, keep: 0).jobs.map(\.frames) == [1])
+        #expect(try await space().trash(job, onlyReplaced: false).frames == 1)
+    }
+
+    @Test("Of two jobs with the same folder, each file counts once, and the older one can't take it")
+    func shared() async throws {
+        let (first, second) = (try job(3), try job())
+        // The very same picture again.
+        try finish(3, of: second)
+        try finish(4, of: second)
+        let answer = try await space().list(free: { _ in 1000 }, keep: 300)
+        #expect(
+            Dictionary(uniqueKeysWithValues: answer.jobs.map { ($0.job, $0.frames) }) == [
+                first.id: 2, second.id: 2,
+            ])
+        #expect(answer.jobs.reduce(0) { $0 + $1.bytes } == 28 && answer.framesThatFit == 100)
+        #expect(answer.totalBytes ?? 0 > 1_000_000_000)
+        let done = try await space().trash(first, onlyReplaced: false)
+        #expect(done.frames == 2 && done.framesKept == 1)
+        #expect(try names() == ["3.png", "4.png"])
+    }
+
+    @Test("Replaced versions go alone if somebody wants that, and only the ones that this job rendered")
     func replaced() async throws {
-        let job = try job(2)
-        // The way a frame that renders again gets into its place.
-        let placer = FramePlacer(output: frames)
-        let name = JobRun.stagingName(store, job.id, 1)
-        let staging = try placer.makeStagingFolder(for: name)
-        try Data("a new version".utf8).write(to: staging.appending(path: "1.png.txt"))
-        try Data("old".utf8).write(to: frames.appending(path: "1.png.txt"))
-        _ = try placer.place(name, replacing: true, now: Date())
-        let before = try await space().list(free: { _ in 1000 }, keep: 300)
-        #expect(before.jobs.first?.replacedBytes == 3 && before.jobs.first?.bytes == 14)
-        #expect(before.framesThatFit == 100 && before.freeBytes == 1000)
-        let done = try await space().trash(job, onlyReplaced: true)
-        #expect(done == .init(frames: 0, bytes: 3, framesKept: 0))
-        #expect(try names() == ["1.png", "1.png.txt", "2.png"])
-        #expect(try await space().list(free: { _ in nil }, keep: 0).jobs.first?.replacedBytes == nil)
+        let first = try job(3)
+        try await render(1, of: first)
+        // Somebody painted over frame 2, and it renders again.
+        try Data("painted".utf8).write(to: frames.appending(path: "2.png"))
+        try await render(2, of: first)
+        let list = try await space().list(free: { _ in nil }, keep: 0)
+        #expect(list.jobs.first?.replacedBytes == 7)
+        // Another job renders over all of it.
+        let second = try job()
+        try await render(3, of: second, replacing: true)
+        #expect(try await space().trash(second, onlyReplaced: true).bytes == 0)
+        #expect(try inTrash().isEmpty)
+        let done = try await space().trash(first, onlyReplaced: true)
+        #expect(done == .init(frames: 0, bytes: 7, framesKept: 0))
+        #expect(try inTrash() == ["frame 1"])
+        #expect(
+            try ReplacedFrames.all(in: frames).count == 2, "the painted one and the one from the other job")
+        #expect(try names() == ["1.png", "2.png", "3.png"])
+        #expect(
+            try await space().list(free: { _ in nil }, keep: 0).jobs.allSatisfy { $0.replacedBytes == nil })
+    }
+
+    @Test("A cancelled job that goes on renders what went to the Trash, and nothing starts in the middle")
+    func afterwards() async throws {
+        let workers = Shared([PretendWorker]())
+        let engine = try Engine(store: store, mac: PretendMac()) { [store, workers] job in
+            let worker = PretendWorker(frames: "1-3")
+            workers.withLock { $0.append(worker) }
+            return JobRun(job.id, store: store, worker: worker)
+        }
+        let job = try job(2, state: .cancelled)
+        try store.change(job.id) { $0.request.frames = FrameSet(1...3) }
+        try await engine.beginTrash(job.id)
+        await #expect(throws: Problem.self) { try await engine.resume(job.id) }
+        await #expect(throws: Problem.self) { try await engine.rerender(job.id, FrameSet([1])) }
+        await #expect(throws: Problem.self) { try await engine.beginTrash(job.id) }
+        _ = try await space().trash(job, onlyReplaced: false)
+        await engine.endTrash(job.id)
+        // One that somebody wants again, and then the rest.
+        try await engine.rerender(job.id, FrameSet([2]))
+        try await waitUntil("it is cancelled again") {
+            try store.job(job.id)?.state == .cancelled && names() == ["2.png"]
+        }
+        try await engine.resume(job.id)
+        try await waitUntil("it is finished") { try store.job(job.id)?.state == .finished }
+        #expect(try names() == ["1.png", "2.png", "3.png"])
+        #expect(await workers.withLock { $0.last }?.rendered == [1, 3])
     }
 }

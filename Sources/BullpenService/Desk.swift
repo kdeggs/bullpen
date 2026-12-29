@@ -8,6 +8,7 @@ import Foundation
 public actor Desk {
     private let engine: Engine
     private let store: Store
+    private var space: Space { Space(store: store) }
     private let requests: Requests
     private let workshop: Workshop
     private let station: MacStation
@@ -178,7 +179,7 @@ public actor Desk {
         case SpaceAsk.name:
             return try await reply(SpaceAsk.self) { _ in
                 let (free, keep) = await engine.room()
-                return try await Space(store: store).list(free: free, keep: keep)
+                return try await space.list(free: free, keep: keep)
             }
         case TrashAsk.name:
             return try await reply(TrashAsk.self) { ask in
@@ -189,7 +190,15 @@ public actor Desk {
                         "Job \(job.id) belongs to \(job.request.sender.name). Only they or the owner of this Mac can move its frames to the Trash"
                     )
                 }
-                return try await Space(store: store).trash(job, onlyReplaced: ask.onlyReplaced == true)
+                try await engine.beginTrash(job.id)
+                do {
+                    let answer = try await space.trash(job, onlyReplaced: ask.onlyReplaced == true)
+                    await engine.endTrash(job.id)
+                    return answer
+                } catch {
+                    await engine.endTrash(job.id)
+                    throw error
+                }
             }
         case RerenderAsk.name: return try await reply(RerenderAsk.self) { try await rerender($0) }
         case MarkAsk.name: return try await reply(MarkAsk.self) { try mark($0) }

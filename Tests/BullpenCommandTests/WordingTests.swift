@@ -142,7 +142,7 @@ struct WordingTests {
         #expect(SpaceCommand.text(.init(jobs: []), plain) == "No frames yet.")
         #expect(
             TrashCommand.text(.init(frames: 3, bytes: 21_000_000, framesKept: 1), onlyReplaced: false)
-                == "3 frames moved to the Trash, 21 MB.\n1 frame stayed, because they have changed or couldn't be moved."
+                == "3 frames moved to the Trash, 21 MB.\n1 frame stayed, because the files have changed or couldn't be moved."
         )
         #expect(
             TrashCommand.text(.init(frames: 0, bytes: 0, framesKept: 0), onlyReplaced: true)

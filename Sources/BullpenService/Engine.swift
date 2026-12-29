@@ -136,6 +136,7 @@ public actor Engine {
     private var powerReadAt: Date?
     /// How many changes the frames of a job had when flagged ones were looked for last.
     private var sentBackAt: [JobID: Int] = [:]
+    private var trashing: Set<JobID> = []
     private var looks: Looks?
     /// The frames that somebody looks at now. Its versions tell this service from the one before.
     private var frameList: FramesAsk.Answer?
@@ -1139,10 +1140,15 @@ public actor Engine {
     ///
     /// - Parameter replacing: Whether files that are in the way make room. They are kept apart, not deleted.
     public func resume(_ id: JobID, replacing: Bool = false) async throws {
+        guard !trashing.contains(id) else { throw Self.isTrashing(id) }
         // While it renders only chosen frames, nobody asked for the others.
-        if try store.job(id)?.rendersOnlyAgain != true {
-            let failed = try store.frames(of: id).filter { $0.state == .failed }.map(\.frame)
-            try store.forget(failed, of: id)
+        if let job = try store.job(id), !job.rendersOnlyAgain {
+            // Frames that went to the Trash are missing again, unless the job is complete anyway.
+            let isMissing = job.state.hasEnded && job.state != .finished
+            let again = try store.frames(of: id).filter {
+                $0.state == .failed || (isMissing && $0.state == .done && $0.files.isEmpty)
+            }
+            try store.forget(again.map(\.frame), of: id)
         }
         // Between frames it can go straight on. If its program is closing already, it gets back in line.
         let goesOn = active[id].map { !$0.isLeaving } ?? isRunningFromBefore(id)
@@ -1177,6 +1183,7 @@ public actor Engine {
             throw Problem(
                 .notPossibleNow, "\(job.request.name) stops after this frame. Ask again once it has stopped")
         }
+        guard !trashing.contains(id) else { throw Self.isTrashing(id) }
         let known = try store.frames(of: id)
         let others = frames.subtracting(FrameSet(known.map(\.frame)))
         let failed = FrameSet(known.filter { $0.state == .failed }.map(\.frame))
@@ -1185,6 +1192,10 @@ public actor Engine {
                 .badRequest,
                 "\(job.request.name) has no finished \(others.count == 1 ? "frame" : "frames") \(others)")
         }
+        // Of a frame in the Trash there is no earlier version to go back to.
+        try store.forget(
+            known.filter { $0.state == .done && $0.files.isEmpty && frames.contains($0.frame) }.map(\.frame),
+            of: id)
         let now = clock()
         try store.change(id) {
             var again = $0.findings.again ?? JobRecord.Again()
@@ -1692,22 +1703,41 @@ public actor Engine {
         ({ [mac] in mac.freeSpace(at: $0) }, limits.lowestDiskSpace)
     }
 
+    /// While the frames of a job go to the Trash, it must not start again.
+    func beginTrash(_ id: JobID) throws {
+        guard try store.job(id)?.state.hasEnded == true, active[id] == nil, leftOver[id] == nil else {
+            throw Problem(.notPossibleNow, "Job \(id) hasn't ended, so its frames stay")
+        }
+        guard trashing.insert(id).inserted else { throw Self.isTrashing(id) }
+    }
+    func endTrash(_ id: JobID) { trashing.remove(id) }
+    private static func isTrashing(_ id: JobID) -> Problem {
+        Problem(
+            .notPossibleNow, "The frames of job \(id) are on their way to the Trash. Ask again in a moment")
+    }
+
     /// Adds up what the GPU uses while one render has it for itself. With another one beside it, nobody could say whose it
     /// is.
     public func note(gpuWatts: Double?, at now: Date = Date()) {
         defer { powerReadAt = now }
+        guard let last = powerReadAt, now > last else { return }
         let using = active.filter {
             $0.value.mustRender && (try? store.job($0.key))?.request.workload == .gpu
         }.keys
-        guard let gpuWatts, let last = powerReadAt, using.count == 1, let id = using.first, outside.isEmpty,
-            leftOver.isEmpty, active[id]?.renderingSince.map({ $0 <= last }) == true
-        else { return }
+        let isAlone = using.count == 1 && outside.isEmpty && leftOver.isEmpty && steps.running.isEmpty
         let seconds = now.timeIntervalSince(last)
-        // After a sleep or a pause, nobody knows what happened in between.
-        guard seconds > 0, seconds < 30 else { return }
-        _ = try? store.change(id) {
-            $0.findings.energyJoules = ($0.findings.energyJoules ?? 0) + gpuWatts * seconds
-            $0.findings.energySeconds = ($0.findings.energySeconds ?? 0) + seconds
+        // Loading the scene isn't part of any frame.
+        for id in using where active[id]?.performance?.current != nil {
+            // After a sleep, nobody knows what happened in between.
+            let watts = isAlone && seconds < 30 ? gpuWatts : nil
+            _ = try? store.change(id) {
+                if let watts {
+                    $0.findings.energyJoules = ($0.findings.energyJoules ?? 0) + watts * seconds
+                    $0.findings.energySeconds = ($0.findings.energySeconds ?? 0) + seconds
+                } else {
+                    $0.findings.unmeasuredSeconds = ($0.findings.unmeasuredSeconds ?? 0) + min(30, seconds)
+                }
+            }
         }
     }
 
@@ -1716,8 +1746,10 @@ public actor Engine {
         guard let joules = job.findings.energyJoules, let measured = job.findings.energySeconds,
             let progress = try? progress(of: job)
         else { return nil }
-        let whole = progress.done.reduce(0) { $0 + $1.seconds }
-        return whole > 60 && measured > 0.9 * whole ? joules / 3600 : nil
+        let missed = job.findings.unmeasuredSeconds ?? 0
+        // While no service ran, nobody counted what was missed either, but the frames say how long they took.
+        let whole = max(measured + missed, progress.done.reduce(0) { $0 + $1.seconds })
+        return measured > 60 && measured > 0.9 * whole ? joules / 3600 : nil
     }
 
     /// Who copies finished frames and looks at them, if anybody does.

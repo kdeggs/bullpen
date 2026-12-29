@@ -66,7 +66,10 @@ public struct TrashAsk: Ask {
         public var bytes: Int64
         /// Frames that have changed since they were rendered, or that couldn't be moved.
         public var framesKept: Int
-        public init(frames: Int, bytes: Int64, framesKept: Int) {
+        /// Why something couldn't be moved.
+        public var reason: String?
+        public init(frames: Int, bytes: Int64, framesKept: Int, reason: String? = nil) {
+            self.reason = reason
             self.frames = frames
             self.bytes = bytes
             self.framesKept = framesKept

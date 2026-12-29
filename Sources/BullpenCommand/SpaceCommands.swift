@@ -57,10 +57,11 @@ struct TrashCommand: AsyncParsableCommand {
     }
 
     static func text(_ answer: TrashAsk.Answer, onlyReplaced: Bool) -> String {
+        let why = answer.reason.map { "\nNot everything could be moved. \($0)" } ?? ""
         let kept =
             answer.framesKept > 0
-            ? "\n\(Words.count(answer.framesKept, "frame")) stayed, because they have changed or couldn't be moved."
-            : ""
+            ? "\n\(Words.count(answer.framesKept, "frame")) stayed, because the files have changed or couldn't be moved.\(why)"
+            : why
         guard answer.bytes > 0 || answer.frames > 0 else { return "There was nothing to move." + kept }
         let what = onlyReplaced ? "Replaced versions" : Words.count(answer.frames, "frame")
         return "\(what) moved to the Trash, \(Words.disk(answer.bytes))." + kept

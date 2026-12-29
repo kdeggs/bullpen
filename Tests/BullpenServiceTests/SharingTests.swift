@@ -532,45 +532,37 @@ struct SharingTests {
         let time = Shared(Date(timeIntervalSince1970: 1_800_000_000))
         let engine = try engine(clock: { time.withLock { $0 } })
         let shot = try await engine.add(request("shot") { $0.frames = FrameSet(1...100) })
-        _ = try await running("shot")
+        let render = try await running("shot")
         func pass(_ seconds: Double, watts: Double?, times: Int = 1) async {
             for _ in 0..<times {
                 time.withLock { $0 += seconds }
                 await engine.note(gpuWatts: watts, at: time.withLock { $0 })
             }
         }
+        func joules() throws -> Double? { try store.job(shot.id)?.findings.energyJoules }
         func shown() async throws -> Double? {
             let job = try #require(try store.job(shot.id))
             return try await engine.report(job, isDetailed: true) { _ in "" }.details?.gpuWattHours
         }
-        await pass(10, watts: 60)
+        // The scene loads, and no frame has begun.
+        await pass(10, watts: 60, times: 30)
+        #expect(try joules() == nil)
+        render.frame.withLock { $0 = .init(frame: 1, began: time.withLock { $0 }) }
         await pass(10, watts: 60, times: 36)
-        #expect(try store.job(shot.id)?.findings.energyJoules == 360 * 60)
-        for frame in 1...6 {
-            try store.record(
-                FrameRecord(
-                    job: shot.id, frame: frame, state: .done, files: [], seconds: 60, attempts: 1,
-                    at: time.withLock { $0 }))
-        }
+        #expect(try joules() == 360 * 60)
         #expect(try await shown() == 6)
         // Another render on the GPU, no reading, or a long gap: nobody knows whose or how much.
         mac.state.withLock { $0.outside = ["Blender"] }
         await engine.decide()
         try await settle()
-        await pass(10, watts: 60, times: 5)
+        await pass(10, watts: 60, times: 2)
         mac.state.withLock { $0.outside = [] }
         await engine.decide()
         try await settle()
-        await pass(10, watts: nil, times: 5)
-        await pass(300, watts: 60)
-        #expect(try store.job(shot.id)?.findings.energyJoules == 360 * 60)
-        for frame in 7...9 {
-            try store.record(
-                FrameRecord(
-                    job: shot.id, frame: frame, state: .done, files: [], seconds: 60, attempts: 1,
-                    at: time.withLock { $0 }))
-        }
-        #expect(try await shown() == nil)
+        await pass(10, watts: nil, times: 2)
+        await pass(3000, watts: 60)
+        #expect(try joules() == 360 * 60)
+        #expect(try await shown() == nil, "too much of it is unknown")
         try await engine.cancel(shot.id)
     }
 
