@@ -14,10 +14,7 @@ struct ServiceLife: Sendable {
     let engine: Engine
     let mac = PretendMac()
 
-    init(
-        after old: ServiceLife? = nil, _ settings: Settings = Settings(),
-        clock: @escaping @Sendable () -> Date = { Date() }
-    ) throws {
+    init(after old: ServiceLife? = nil, _ settings: Settings = Settings()) throws {
         folder = FileManager.default.temporaryDirectory.appending(path: "bullpen-\(UUID().uuidString)")
         if let old {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -26,7 +23,7 @@ struct ServiceLife: Sendable {
             mac.state.withLock { $0 = old.mac.state.withLock { $0 } }
         }
         store = try Store(folder: folder)
-        engine = try Engine(store: store, mac: mac, settings: settings, clock: clock) { _ in
+        engine = try Engine(store: store, mac: mac, settings: settings) { _ in
             throw NeverHappened(what: "only turns here")
         }
     }

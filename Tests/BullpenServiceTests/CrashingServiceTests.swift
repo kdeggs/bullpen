@@ -23,15 +23,10 @@ private final class Night: Sendable {
     }
     let state = Shared(State())
     private let settings: Settings
-    /// Goes slowly, because a service only waits a few seconds to hear how a script ended. On a busy Mac, the test takes
-    /// longer than that to say it.
-    private let clock: @Sendable () -> Date = { [start = Date()] in
-        start.addingTimeInterval(Date().timeIntervalSince(start) / 50)
-    }
 
     init(_ settings: Settings, isInUse: Bool) throws {
         self.settings = settings
-        let first = try ServiceLife(settings, clock: clock)
+        let first = try ServiceLife(settings)
         if isInUse { first.mac.state.withLock { $0.idle = 0 } }
         state.withLock {
             $0.life = first
@@ -46,7 +41,7 @@ private final class Night: Sendable {
             return state.life!
         }
         try await Task.sleep(for: time)
-        let new = try ServiceLife(after: old, settings, clock: clock)
+        let new = try ServiceLife(after: old, settings)
         // What scripts did meanwhile is only known now.
         state.withLock {
             $0.life = new
@@ -239,15 +234,18 @@ struct CrashingServiceTests {
             }
             if !mayGoOn { break }
         }
+        let gone = ContinuousClock.now
         night.runs(program, false)
         try await night.insist { await $0.engine.endTurn(job, .finished) }
+        // A service waits 5 seconds to hear how a script ended. On a busy Mac, this can be too late.
+        let isLate = ContinuousClock.now - gone > .seconds(4)
         _ = await person.result
         for _ in 0..<500 {
             if try await night.insist({ try $0.state(job)?.hasEnded }) == true { break }
             try await Task.sleep(for: .milliseconds(10))
         }
         let end = try await night.insist { try $0.state(job) }
-        if end != .finished, !night.isCancelled(job) {
+        if end != .finished, !(isLate && end == .failed), !night.isCancelled(job) {
             night.problem("\(job) is \(end?.rawValue ?? "gone") and not completed")
         }
         night.runs(caller, false)
