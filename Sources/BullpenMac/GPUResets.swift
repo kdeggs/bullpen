@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Times the GPU was reset, from the reports macOS writes.
 ///
@@ -36,7 +37,7 @@ public enum GPUResets {
         return seconds.sorted().map { Date(timeIntervalSince1970: Double($0)) }
     }
 
-    private static func reports(in folder: URL) throws -> [String] {
+    fileprivate static func reports(in folder: URL) throws -> [String] {
         let names = try unlessMissing {
             try FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false))
         }
@@ -58,5 +59,36 @@ public enum GPUResets {
 
     private static func object(_ json: Data) -> [String: Any]? {
         try? JSONSerialization.jsonObject(with: json) as? [String: Any]
+    }
+}
+
+/// Finds new GPU resets as they happen. macOS writes a report within a few seconds.
+///
+/// Each report is read once, so looking often costs little. A folder that can't be read is left out, because the other one
+/// may still say something.
+public final class GPUResetWatch: Sendable {
+    private let folders: [URL]
+    private let known = Mutex<[String: Date]>([:])
+
+    public init(in folders: [URL] = GPUResets.folders) { self.folders = folders }
+
+    /// Whether resets go unnoticed, because this account can't read the reports. Only administrators can.
+    public var isBlind: Bool { folders.contains { (try? GPUResets.reports(in: $0)) == nil } }
+
+    /// Every reset with a report that is still there, oldest first.
+    public func resets() -> [Date] {
+        var found: [String: Date] = [:]
+        let before = known.withLock { $0 }
+        for folder in folders {
+            for name in (try? GPUResets.reports(in: folder)) ?? [] {
+                let file = folder.appending(path: name)
+                // One that isn't complete yet is read again the next time.
+                found[file.path(percentEncoded: false)] =
+                    before[file.path(percentEncoded: false)]
+                    ?? (try? Data(contentsOf: file)).flatMap(GPUResets.time)
+            }
+        }
+        known.withLock { $0 = found }
+        return found.values.sorted()
     }
 }

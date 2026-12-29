@@ -128,6 +128,8 @@ extension JobReport {
         public var framesFailed: FrameSet?
         /// Finished frames in a format that Bullpen can't check.
         public var framesUnchecked: FrameSet?
+        /// Frames that were rendering when the GPU was reset. They may be damaged.
+        public var framesDuringReset: FrameSet?
         public var testFrames: FrameSet?
         /// In the order they were finished, the last 200 at most.
         public var frameTimes: [FrameTime]?

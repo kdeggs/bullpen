@@ -513,6 +513,7 @@ public actor Desk {
         let (rendering, hold) = await engine.usingTheGPU()
         report.rendering = rendering
         report.hold = hold
+        report.gpuResetAt = await engine.gpuResetAt
         return report
     }
 }

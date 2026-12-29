@@ -19,6 +19,7 @@ public actor MacStation {
         if version.patchVersion > 0 { system += ".\(version.patchVersion)" }
         var report = MacReport(
             system: system, memoryTotalBytes: memory.total, memoryAvailableBytes: memory.free)
+        if GPUResetWatch().isBlind { report.areGPUResetsHidden = true }
         report.model = Machine.name
         report.chip = Machine.chip
         let disk = try? URL(filePath: "/System/Volumes/Data")

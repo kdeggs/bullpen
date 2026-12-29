@@ -15,6 +15,8 @@ public struct MacReading: Sendable {
     public var power: PowerState?
     /// How long nobody has touched the Mac, if macOS says.
     public var idleSeconds: Double?
+    /// When the GPU was reset, as far as macOS still has reports.
+    public var gpuResets: [Date]
     /// The memory of each program that was asked about, with everything it started.
     public var memory: [ProcessIdentity: Int64]
     /// Programs from before a restart that are still running.
@@ -23,7 +25,7 @@ public struct MacReading: Sendable {
     public init(
         totalMemory: Int64, freeMemory: Int64, outsideGPUJobs: [String] = [], hold: MacHold? = nil,
         memory: [ProcessIdentity: Int64] = [:], stillRunning: Set<ProcessIdentity> = [],
-        power: PowerState? = nil, idleSeconds: Double? = nil
+        power: PowerState? = nil, idleSeconds: Double? = nil, gpuResets: [Date] = []
     ) {
         self.totalMemory = totalMemory
         self.freeMemory = freeMemory
@@ -33,6 +35,7 @@ public struct MacReading: Sendable {
         self.stillRunning = stillRunning
         self.power = power
         self.idleSeconds = idleSeconds
+        self.gpuResets = gpuResets
     }
 }
 
@@ -51,6 +54,7 @@ public protocol MacReader: Sendable {
 public struct ThisMac: MacReader {
     private let drives = FreeSpace()
     private let gpu = GPUHistory()
+    private let resets = GPUResetWatch()
 
     public init() {}
 
@@ -61,6 +65,7 @@ public struct ThisMac: MacReader {
             heavyOnGPU: gpu.heavy())
         reading.power = PowerState.now()
         reading.idleSeconds = IdleTime.now()
+        reading.gpuResets = resets.resets()
         return reading
     }
 

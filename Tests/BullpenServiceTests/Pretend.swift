@@ -20,6 +20,7 @@ final class PretendMac: MacReader {
         var freeDisk: Int64?
         var power: PowerState?
         var idle: Double?
+        var resets: [Date] = []
         /// Holds back what was read until a test opens it.
         var slow: Gate?
     }
@@ -33,7 +34,7 @@ final class PretendMac: MacReader {
                 hold: state.hold,
                 memory: Dictionary(uniqueKeysWithValues: ours.map { ($0, state.memory) }),
                 stillRunning: state.stillRunning.intersection(leftOver),
-                power: state.power, idleSeconds: state.idle)
+                power: state.power, idleSeconds: state.idle, gpuResets: state.resets)
         }
         await slow?.wait()
         return reading
