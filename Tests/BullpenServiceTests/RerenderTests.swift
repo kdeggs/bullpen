@@ -222,6 +222,35 @@ struct RerenderTests {
         #expect(await rendered() == [1] && text(3) == "from somebody else")
     }
 
+    @Test("A move that was stopped halfway is finished later, and the record says what is there then")
+    func halfMoved() async throws {
+        defer {
+            chmod(output.path, 0o755)
+            remove()
+        }
+        let engine = try engine()
+        let job = try await job(engine, done: 1...6, .finished)
+        // Bullpen's own folder is there already, and then nothing can be changed beside it any more.
+        try FileManager.default.createDirectory(
+            at: output.appending(path: ".bullpen"), withIntermediateDirectories: true)
+        let worker = PretendWorker(frames: "1-6")
+        await worker.afterEachFrame { [output] _ in chmod(output.path, 0o555) }
+        next.withLock { $0 = worker }
+        try await engine.rerender(job, FrameSet([3]))
+        try await waitUntil("the move doesn't work") {
+            try await !worker.rendered.isEmpty && store.job(job)?.state == .waiting
+        }
+        try await engine.cancel(job)
+        #expect(try done(job) == [1, 2, 3, 4, 5, 6])
+        chmod(output.path, 0o755)
+        try await engine.rerender(job, FrameSet([1]))
+        _ = try await ended(job, .finished)
+        #expect(await rendered() == [1])
+        for frame in try store.frames(of: job) {
+            #expect(try FrameDigest.of(frame.files, in: output) == frame.digest, "frame \(frame.frame)")
+        }
+    }
+
     @Test("Cancelled while a new version waits for its place, the job still has every frame")
     func cancelledInBetween() async throws {
         defer { remove() }

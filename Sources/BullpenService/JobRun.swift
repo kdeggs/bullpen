@@ -430,12 +430,14 @@ public actor JobRun {
         let known = Set(try store.frames(of: id).map(\.frame))
         let settled = Set(try store.frames(of: id).filter { $0.state != .placing }.map(\.frame))
         let again = try store.job(id)?.findings.again
+        let unfinished = try store.job(id)?.findings.unfinished ?? [:]
         let names = Dictionary(uniqueKeysWithValues: records.map { ($0.frame, stagingName($0.frame)) })
         let alone: [Int]
         let found: [(FrameRecord, Found)]
         let stays: Set<Int>
+        let arrived: [FrameRecord]
         do {
-            (alone, found, stays) = try await onDrive(placer.output) {
+            (alone, found, stays, arrived) = try await onDrive(placer.output) {
                 // The check cleans up after itself, so the folder may not exist yet.
                 try FileManager.default.createDirectory(at: placer.output, withIntermediateDirectories: true)
                 let folder = try placer.folderNumber()
@@ -468,7 +470,10 @@ public actor JobRun {
                     throw PlacementProblem.system(file: placer.output.lastPathComponent, code: ENODEV)
                 }
                 let stays = (again?.earlier ?? [:]).filter { (try? placer.arePlaced($0.value.files)) == true }
-                return (alone, found, Set(stays.keys))
+                let arrived = unfinished.values.filter { new in
+                    (try? FrameDigest.of(new.files, in: placer.output)) == new.digest
+                }
+                return (alone, found, Set(stays.keys), arrived)
             }
         } catch let stop as Stop {
             throw stop
@@ -477,6 +482,11 @@ public actor JobRun {
         } catch let problem as CocoaError {
             throw Stop(outcome: .blocked(problem.localizedDescription))
         }
+        for var new in arrived {
+            (new.state, new.isAgain) = (.done, true)
+            try store.record(new)
+        }
+        if !unfinished.isEmpty { try store.change(id) { $0.findings.unfinished = nil } }
         guard let job = try store.job(id) else { throw Stop(outcome: .failed("The job is gone")) }
         for (record, place) in found {
             switch place {

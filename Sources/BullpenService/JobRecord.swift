@@ -70,6 +70,8 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         public var copyDrive: String?
         /// Frames that somebody chose to render again.
         public var again: Again?
+        /// New versions of a cancelled job whose move had begun. If it is finished later, they are what is there.
+        var unfinished: [Int: FrameRecord]?
         /// Whether it started once more after it had ended.
         var wentOn: Bool?
         /// Whether the owner wanted flagged frames sent back when the job ended.

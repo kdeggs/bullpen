@@ -1206,6 +1206,8 @@ public actor Engine {
             }
         }
         try store.unmark(frames, of: id)
+        // What kept it from starting before may be over.
+        blocked[id] = nil
         let words = "\(frames.count == 1 ? "Frame" : "Frames") \(frames)"
         store.note(.changed, "\(words) will render again", for: id, at: clock())
         if job.state.hasEnded || job.state == .needsApproval {
@@ -1225,7 +1227,8 @@ public actor Engine {
     /// Sends frames back once that the checks found something wrong with, if the owner wanted that when the job ended.
     public func sendBackFlagged() async {
         guard settings.rerendersFlagged, let ended = try? store.history(limit: 20) else { return }
-        let wrong: Set<FrameFlag.Kind> = [.transparent, .oneColor, .wrongSize, .jump, .gpuReset]
+        // Not the wrong size. A finished frame has the size of its scene, so then somebody has changed the scene.
+        let wrong: Set<FrameFlag.Kind> = [.transparent, .oneColor, .jump, .gpuReset]
         for job in ended
         where job.state == .finished && job.findings.sendsBack == true && !job.request.isTurn && !job.isWhole
         {
@@ -1253,9 +1256,16 @@ public actor Engine {
     /// New versions that a cancelled job didn't get into their place, such as on a full drive, aren't coming any more.
     private func stayAsBefore(_ id: JobID) {
         guard let earlier = try? store.job(id)?.findings.again?.earlier else { return }
-        let placing = (try? store.frames(of: id).filter { $0.state == .placing }.map(\.frame)) ?? []
-        for frame in placing { if let record = earlier[frame] { try? store.record(record) } }
-        _ = try? store.change(id) { $0.findings.again?.earlier = nil }
+        let placing = ((try? store.frames(of: id)) ?? []).filter {
+            $0.state == .placing && earlier[$0.frame] != nil
+        }
+        _ = try? store.change(id) {
+            $0.findings.again?.earlier = nil
+            for new in placing where new.digest != nil {
+                $0.findings.unfinished = ($0.findings.unfinished ?? [:]).merging([new.frame: new]) { $1 }
+            }
+        }
+        for frame in placing { try? store.record(earlier[frame.frame]!) }
     }
 
     /// - Parameter why: For whoever submitted the job.

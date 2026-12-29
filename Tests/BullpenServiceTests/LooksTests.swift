@@ -140,6 +140,13 @@ final class LooksTests {
             }.map(\.frame)
         }
         #expect(try await wrong() == [1, 2, 3, 4, 5])
+        // Somebody has changed the scene, and nobody asked to render everything again.
+        try await engine.set("rerender-flagged", to: "on")
+        try store.change(job) {
+            ($0.state, $0.endedAt, $0.findings.sendsBack) = (.finished, self.time.withLock { $0 }, true)
+        }
+        await engine.sendBackFlagged()
+        #expect(try store.job(job)?.framesAgain == nil && store.job(job)?.state == .finished)
         for var frame in try store.frames(of: job) {
             frame.isAgain = true
             try store.record(frame)
