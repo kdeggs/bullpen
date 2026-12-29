@@ -65,6 +65,11 @@ struct MacCommand: AsyncParsableCommand {
                     "\(style.bold("\($0)%"))\(style.dim(mac.isOnBattery == true ? " on battery" : " on power"))"
                 }
             ])
+        if mac.areGPUResetsHidden == true {
+            field("GPU reset", ["Unknown. Only an administrator's account can read the reports of macOS"])
+        } else {
+            field("GPU reset", [mac.gpuResetAt.map { "Last one \(Clock.day($0))" }])
+        }
         if !more.isEmpty { lines += [""] + more }
         if !mac.rendering.isEmpty {
             lines += ["", style.bold("Using the GPU")]

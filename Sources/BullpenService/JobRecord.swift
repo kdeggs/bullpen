@@ -72,6 +72,10 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         public var isScriptNamed: Bool?
         /// Graphics steps inside its program that may still run.
         var steps: [Steps.Running]?
+        /// How often a frame failed that isn't finished or set aside yet.
+        public var failedTries: [Int: Int]?
+        /// How often the program didn't start, since it did last.
+        public var failedStarts: Int?
         /// One frame was given this many seconds and didn't finish.
         public var frameTakesMoreThan: Double?
 
@@ -143,6 +147,11 @@ public struct FrameRecord: Hashable, Sendable {
     /// Why the last try failed.
     public var reason: String?
     public var at: Date
+
+    /// Whether the frame was rendering at that moment. Its image may be damaged after a GPU reset.
+    public func wasRendering(at moment: Date) -> Bool {
+        seconds.map { at.addingTimeInterval(-$0)...at ~= moment } ?? false
+    }
 }
 
 /// One line in the log of a job: something that happened, in one plain sentence.
@@ -154,6 +163,7 @@ public struct JobEvent: Hashable, Sendable {
         case needsApproval = "needs_approval"
         case approved
         case finished, failed, cancelled, changed
+        case gpuReset = "gpu_reset"
     }
 
     /// Counts up over all jobs.

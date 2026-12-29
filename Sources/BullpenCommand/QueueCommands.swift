@@ -105,6 +105,12 @@ struct ShowCommand: AsyncParsableCommand {
         }
         field("Test frames", details?.testFrames.map { "\($0)" })
         field("Not checked", details?.framesUnchecked.map { "\($0), because Bullpen can't read this format" })
+        field(
+            "GPU reset",
+            details?.framesDuringReset.map {
+                style.warn("Look at \($0.count == 1 ? "frame" : "frames") \($0)")
+                    + ". The GPU was reset while \($0.count == 1 ? "it was" : "they were") rendering"
+            })
         if let scene = details?.scene {
             let size = scene.width.flatMap { width in scene.height.map { "\(width) × \($0)" } }
             let about = [

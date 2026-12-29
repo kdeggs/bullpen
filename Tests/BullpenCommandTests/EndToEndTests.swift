@@ -130,7 +130,7 @@ final class EndToEndTests: Sendable {
         #expect(
             try await bullpen("log", "\(job.job)", "--json").json(LogAsk.Answer.self).lines.last?.kind
                 == "finished")
-        #expect(try await bullpen("settings", "--json").json(SettingsAsk.Answer.self).settings.count == 10)
+        #expect(try await bullpen("settings", "--json").json(SettingsAsk.Answer.self).settings.count == 11)
         #expect(try await bullpen("mac", "--json").json(MacReport.self).memoryTotalBytes > 0)
         let watched = try await bullpen("watch", "out", "--frames", "1-4", "--once")
         #expect(watched.output.contains("3 of 4") && watched.output.contains("Missing       4"))

@@ -28,6 +28,8 @@ public struct Settings: Hashable, Sendable {
     /// On battery at or below this percentage, nothing renders.
     public var battery: Int? = 20
     public var hours: Hours?
+    /// After a GPU reset, nothing starts for this many seconds.
+    public var resetWait: Double = 2 * 60
 
     public init() {}
 
@@ -151,6 +153,17 @@ extension Settings {
             set: { settings, text in
                 guard let number = Int(text), 0...20 ~= number else { return false }
                 settings.retries = number
+                return true
+            }),
+        Key(
+            name: "reset-wait", title: "Wait after a GPU reset", hint: "off, or a time up to 1h, such as 2m",
+            typed: { $0.resetWait == 0 ? "off" : Amount.text(seconds: $0.resetWait) },
+            shown: { $0.resetWait == 0 ? "Never" : Words.length($0.resetWait) },
+            set: { settings, text in
+                guard let seconds = text == "off" ? 0 : TypedAmount.seconds(text), 0...3600 ~= seconds else {
+                    return false
+                }
+                settings.resetWait = seconds
                 return true
             }),
         Key(
