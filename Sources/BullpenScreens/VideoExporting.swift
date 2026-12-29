@@ -30,13 +30,17 @@ final class VideoExporting {
     var target: String { didSet { if target != oldValue { Task { await lookAtDrive() } } } }
     var name: String
     var replaces = false
-    private let look: String?
+    /// Of the scene as it is now, not as it was when somebody opened the form.
+    private(set) var look: String?
     /// The name of one frame of the job. A folder can hold the frames of several shots.
-    private let known: String?
+    private var known: String?
     /// The name of the one that somebody chose.
     var sequence: String? { didSet { if sequence != oldValue { Task { await lookAtFrames() } } } }
 
     private(set) var sequences: [FrameSequence]?
+    private var hasLooked = false
+    /// Whose range stands in `frames`, so that somebody can empty the field.
+    private var filledFor: String?
     private(set) var frameSize: (width: Int, height: Int)?
     private(set) var audioFacts: AudioFacts?
     private(set) var levels: [Float] = []
@@ -53,14 +57,20 @@ final class VideoExporting {
         let path = job.folder ?? ""
         folder = Wording.path(path)
         fps = job.details?.scene?.fps.map { Wording.threshold($0) } ?? "24"
-        look = job.look
-        known = job.latestFrame?.file.map { ($0 as NSString).lastPathComponent }
         name = (path as NSString).lastPathComponent
         target = Wording.path((path as NSString).deletingLastPathComponent)
         audio = Self.audio(for: path)
         if let wanted = job.details?.frames, let first = wanted.first, let last = wanted.last {
             frames = "\(FrameSet(ranges: [first...last]))"
         }
+        refresh(job)
+    }
+
+    /// Takes over what has changed since: the scene, and with it how its light looks.
+    func refresh(_ job: JobReport) {
+        if look != job.look { look = job.look }
+        let file = job.latestFrame?.file.map { ($0 as NSString).lastPathComponent }
+        if let file, known != file { known = file }
     }
 
     private static func key(_ folder: String) -> String { "audio " + NewRender.whole(folder) }
@@ -84,10 +94,14 @@ final class VideoExporting {
             return (found, first.flatMap { PictureFile.size((path as NSString).appendingPathComponent($0)) })
         }.value
         guard path == NewRender.whole(folder), sequence == self.sequence else { return }
-        (sequences, frameSize) = (found, size)
+        (sequences, frameSize, hasLooked) = (found, size, true)
         let sizes = ExportScreen.sizes(frameSize)
         for index in lines.indices where !sizes.contains(lines[index].size) { lines[index].size = .original }
-        if frames.isEmpty, let all = chosen?.frames, let first = all.first, let last = all.last {
+        let place = "\(path) \(chosen?.name ?? "")"
+        defer { filledFor = place }
+        if frames.isEmpty, filledFor != place, let all = chosen?.frames, let first = all.first,
+            let last = all.last
+        {
             frames = "\(FrameSet(ranges: [first...last]))"
         }
     }
@@ -146,6 +160,7 @@ final class VideoExporting {
     struct Incomplete: Error { var sentence: String }
 
     func plan() throws -> ExportPlan {
+        guard hasLooked else { throw Incomplete(sentence: "Reading the frames") }
         guard let sequence = chosen else {
             throw Incomplete(
                 sentence: sequences?.isEmpty == false
@@ -209,18 +224,16 @@ final class VideoExporting {
 
     func start() {
         guard !isRunning else { return }
-        let (plan, export): (ExportPlan, VideoExport)
-        do {
-            plan = try self.plan()
-            export = try plan.export()
-        } catch {
-            problem = Self.words(error)
-            return
-        }
-        (problem, made, repeated, done) = (nil, [], plan.missing, 0)
+        (problem, made, repeated, done) = (nil, [], [], 0)
         Self.keep(audio, for: folder)
         task = Task {
             do {
+                // More frames may be there by now.
+                await lookAtFrames()
+                let plan = try self.plan()
+                let export = try plan.export()
+                try Task.checkCancellation()
+                repeated = plan.missing
                 made = try await export.run { [weak self] number in
                     Task { @MainActor in if let done = self?.done { self?.done = max(done, number) } }
                 }
@@ -267,6 +280,7 @@ final class Playback {
     /// The one whose picture that is: for a missing frame, the one before stands in.
     var shown: Int { frames.last { $0 <= frame } ?? frame }
     var perSecond: Double { rate.perSecond }
+    func has(_ frame: Int) -> Bool { frames.contains(frame) }
     var isReady: Bool { file != nil && prepared == nil }
     var isOpen: Bool { file != nil || prepared != nil }
 
@@ -294,8 +308,10 @@ final class Playback {
         let target = URL.temporaryDirectory.appending(path: "bullpen-playback-\(UUID().uuidString).mp4")
         task = Task {
             do {
-                guard let size = await Task.detached(operation: { PictureFile.size(places[0]) }).value else {
-                    throw VideoExport.Failure("The first frame can't be opened")
+                let known = await Task.detached { places.lazy.compactMap { PictureFile.size($0) }.first }
+                    .value
+                guard let size = known else {
+                    throw VideoExport.Failure("None of these frames can be opened")
                 }
                 let sound = audio.allSatisfy(\.isWhitespace) ? nil : NewRender.whole(audio)
                 let isLarge = max(size.width, size.height) > 1280
@@ -346,9 +362,9 @@ final class Playback {
         let step = CMTime(value: Int64(rate.seconds), timescale: Int32(rate.frames))
         watch = player.addPeriodicTimeObserver(forInterval: step, queue: .main) { [weak self] time in
             MainActor.assumeIsolated {
-                guard let self else { return }
-                self.place = min(
-                    self.count - 1, max(0, Int((time.seconds * self.rate.perSecond + 0.01).rounded(.down))))
+                // It also comes once more after a pause, with the time from before.
+                guard let self, self.isPlaying else { return }
+                self.place = self.place(at: time)
             }
         }
     }
@@ -364,7 +380,17 @@ final class Playback {
     }
     func pause() {
         player.pause()
+        if isPlaying { place = place(at: player.currentTime()) }
         isPlaying = false
+    }
+    private func place(at time: CMTime) -> Int {
+        min(count - 1, max(0, Int((time.seconds * rate.perSecond + 0.01).rounded(.down))))
+    }
+    /// Goes there without waiting until the picture has come.
+    func show(_ frame: Int) {
+        place = min(count - 1, max(0, frame - first))
+        let time = CMTime(value: Int64(place * rate.seconds), timescale: Int32(rate.frames))
+        player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
     }
     func go(toFrame frame: Int) async { await go(to: frame - first) }
     func go(to place: Int) async {

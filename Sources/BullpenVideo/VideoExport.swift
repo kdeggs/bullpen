@@ -3,6 +3,7 @@ import BullpenFrames
 import BullpenPictures
 import CoreGraphics
 import Foundation
+import Synchronization
 
 /// Makes videos from finished frames, all of them in one go, so that each frame is read only once.
 ///
@@ -62,7 +63,14 @@ public struct VideoExport: Sendable {
         for output in outputs where !replaces && FileManager.default.fileExists(atPath: output.file.path) {
             throw Failure("\(output.file.lastPathComponent) is there already")
         }
-        if checksFrames { try await aside { try checkSizes() } }
+        if checksFrames {
+            let stop = Stop()
+            try await withTaskCancellationHandler {
+                try await aside { try checkSizes(stop) }
+            } onCancel: {
+                stop.isAsked = true
+            }
+        }
         var writers: [Writer] = []
         do {
             for output in outputs {
@@ -83,9 +91,10 @@ public struct VideoExport: Sendable {
     }
 
     /// Before anything is encoded, because it only reads the beginning of each file.
-    private func checkSizes() throws {
+    private func checkSizes(_ stop: Stop) throws {
         var first: (width: Int, height: Int)?
         for path in Set(frames).sorted(by: { $0.localizedStandardCompare($1) == .orderedAscending }) {
+            guard !stop.isAsked else { throw CancellationError() }
             // One that can't be opened is found later, with the reason.
             guard let size = PictureFile.size(path) else { continue }
             if let first, first != size {
@@ -108,7 +117,9 @@ public struct VideoExport: Sendable {
                 // Reading takes longest, so a few are read ahead. A 4K frame takes 66 MB while it waits.
                 // Larger ones wait in smaller numbers.
                 let size = frames.first.flatMap(PictureFile.size) ?? (width: 3840, height: 2160)
-                let memory = size.width * size.height * 8 * (1 + writers.count)
+                // Light takes four times as much as a picture while it gets its colors.
+                let isLight = frames.first?.lowercased().hasSuffix(".exr") == true
+                let memory = size.width * size.height * 8 * ((isLight ? 4 : 1) + writers.count)
                 let ahead = max(
                     1, min(6, ProcessInfo.processInfo.activeProcessorCount / 2, 800_000_000 / max(1, memory)))
                 var reading: [(path: String, task: Task<Ready, any Error>)] = []
@@ -120,8 +131,7 @@ public struct VideoExport: Sendable {
                         if let last = reading.last, last.path == path {
                             reading.append(last)
                         } else {
-                            reading.append(
-                                (path, Task.detached(priority: .utility) { try read(path, for: writers) }))
+                            reading.append((path, Task { try await aside { try read(path, for: writers) } }))
                         }
                         next += 1
                     }
@@ -131,10 +141,12 @@ public struct VideoExport: Sendable {
                     }
                     progress(number + 1)
                 }
-                for writer in writers { writer.endFrames(at: rate.time(frames.count)) }
+                for writer in writers { writer.endFrames() }
             }
             try await group.waitForAll()
         }
+        // Only now, because nothing can be added after the end.
+        for writer in writers { writer.end(at: rate.time(frames.count)) }
     }
 
     private func read(_ path: String, for writers: [Writer]) throws -> Ready {
@@ -151,7 +163,10 @@ public struct VideoExport: Sendable {
                     throw Failure("\(error.description). Render it again, or leave it out")
                 }
             }
-            guard let image = PictureFile.open(path, look: look, bits: bits) else {
+            guard
+                let image = PictureFile.open(path, look: look, bits: bits)
+                    ?? (checksFrames ? nil : Self.black)
+            else {
                 throw Failure("\((path as NSString).lastPathComponent) can't be opened")
             }
             let ready = Ready(buffers: try writers.map { try $0.buffer(of: image) })
@@ -162,6 +177,12 @@ public struct VideoExport: Sendable {
             return ready
         }
     }
+
+    /// Stands in for a frame that can't be opened, where that is better than no video.
+    private static let black = CGContext(
+        data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?
+        .makeImage()
 
     // MARK: Files
 
@@ -177,6 +198,25 @@ public struct VideoExport: Sendable {
         }
         guard let first = places.compactMap(\.self).first else { return ([], missing) }
         return (places.map { $0 ?? first }, missing)
+    }
+}
+
+/// Work that waits, on a thread of its own. The few threads that asynchronous code shares are the same ones that macOS
+/// needs to read and encode, so if they all wait, nothing ever goes on.
+private func aside<Value>(_ work: @escaping @Sendable () throws -> Value) async throws -> Value {
+    let answer = await withCheckedContinuation { (continuation: CheckedContinuation<Handed<Value>, Never>) in
+        Thread.detachNewThread { continuation.resume(returning: Handed(value: Result { try work() })) }
+    }
+    return try answer.value.get()
+}
+/// Goes from one thread to one other, and nobody uses it on both.
+private struct Handed<Value>: @unchecked Sendable { var value: Result<Value, any Error> }
+
+private final class Stop: Sendable {
+    private let state = Mutex(false)
+    var isAsked: Bool {
+        get { state.withLock { $0 } }
+        set { state.withLock { $0 = newValue } }
     }
 }
 
@@ -213,6 +253,9 @@ private final class Writer: @unchecked Sendable {
             throw VideoExport.Failure(
                 "Nothing can be saved in \(target.lastPathComponent): \(error.localizedDescription)")
         }
+        let made = folder
+        var isReady = false
+        defer { if !isReady { try? FileManager.default.removeItem(at: made) } }
         part = folder.appending(path: output.file.lastPathComponent)
         writer = try AVAssetWriter(outputURL: part, fileType: output.format.fileType)
         writer.shouldOptimizeForNetworkUse = true
@@ -238,6 +281,7 @@ private final class Writer: @unchecked Sendable {
         if let path { try await prepareAudio(path, seconds) }
         guard writer.startWriting() else { throw problem() }
         writer.startSession(atSourceTime: .zero)
+        isReady = true
     }
 
     private func problem() -> VideoExport.Failure {
@@ -300,11 +344,9 @@ private final class Writer: @unchecked Sendable {
         guard adaptor.append(buffer, withPresentationTime: time) else { throw problem() }
     }
 
-    func endFrames(at time: CMTime) {
-        // Without this, the last frame would have no length.
-        writer.endSession(atSourceTime: time)
-        video.markAsFinished()
-    }
+    func endFrames() { video.markAsFinished() }
+    /// Without this, the last frame would have no length.
+    func end(at time: CMTime) { writer.endSession(atSourceTime: time) }
 
     // MARK: Audio
 
@@ -317,8 +359,10 @@ private final class Writer: @unchecked Sendable {
         else { throw VideoExport.Failure("\(name) has no audio that macOS can read") }
         let channels = max(1, min(2, Int(format.mChannelsPerFrame)))
         let isMovie = output.format == .prores
-        // Movies for editing keep the audio as it is. The others have what every player understands.
-        let rate = isMovie ? format.mSampleRate : min(48_000, max(8_000, format.mSampleRate))
+        // Movies for editing keep the audio as it is. The others have one of the two rates that every player and every
+        // encoder knows, whichever divides evenly.
+        let divides = format.mSampleRate.truncatingRemainder(dividingBy: 11_025) == 0
+        let rate = isMovie ? format.mSampleRate : divides ? 44_100 : 48_000
         let source = AVAssetReaderTrackOutput(
             track: track,
             outputSettings: [
@@ -358,7 +402,7 @@ private final class Writer: @unchecked Sendable {
     func writeAudio() async throws {
         guard let audio else { return }
         defer { audio.input.markAsFinished() }
-        while let sample = audio.source.copyNextSampleBuffer() {
+        while let sample = try await aside({ [self] in self.audio?.source.copyNextSampleBuffer() }) {
             try await waitUntilReady(audio.input)
             guard audio.input.append(sample) else { throw problem() }
         }
@@ -413,9 +457,26 @@ private final class Writer: @unchecked Sendable {
         let samples = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
         samples.alwaysCopiesSampleData = false
         reader.add(samples)
-        reader.startReading()
-        var frames = 0
-        while let sample = samples.copyNextSampleBuffer() { frames += sample.numSamples }
+        struct Parts: @unchecked Sendable {
+            var reader: AVAssetReader
+            var samples: AVAssetReaderTrackOutput
+        }
+        let parts = Parts(reader: reader, samples: samples)
+        let stop = Stop()
+        let frames = try await withTaskCancellationHandler {
+            try await aside {
+                parts.reader.startReading()
+                var frames = 0
+                while !stop.isAsked, let sample = parts.samples.copyNextSampleBuffer() {
+                    frames += sample.numSamples
+                }
+                return frames
+            }
+        } onCancel: {
+            // Only a flag, because a reader must not be cancelled from outside before it has started.
+            stop.isAsked = true
+        }
+        try Task.checkCancellation()
         guard reader.status == .completed else {
             throw VideoExport.Failure("\(output.file.lastPathComponent) can't be read to its end")
         }

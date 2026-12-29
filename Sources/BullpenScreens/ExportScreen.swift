@@ -39,6 +39,10 @@ struct ExportScreen: View {
             await export.lookAtFrames()
             await export.lookAtDrive()
             await export.lookAtAudio()
+            // Frames may still be on their way.
+            while (try? await Task.sleep(for: .seconds(5))) != nil {
+                if !export.isRunning { await export.lookAtFrames() }
+            }
         }
         .task(id: export.pictureKey) {
             if let key = export.pictureKey { picture = await Pictures.shared.picture(key) }

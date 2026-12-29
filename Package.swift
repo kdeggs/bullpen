@@ -36,12 +36,15 @@ let package = Package(
             resources: [.embedInCode("Resources/SKILL.md")]),
         .target(
             name: "BullpenScreens",
-            dependencies: ["BullpenCore", "BullpenPictures", "BullpenProtocol", "BullpenSetup", "BullpenVideo"],
+            dependencies: [
+                "BullpenCore", "BullpenPictures", "BullpenProtocol", "BullpenSetup", "BullpenVideo",
+            ],
             resources: [.copy("Fonts")]),
         .target(
             name: "BullpenCommand",
             dependencies: [
-                "BullpenCore", "BullpenFrames", "BullpenMac", "BullpenPictures", "BullpenProtocol", "BullpenSetup",
+                "BullpenCore", "BullpenFrames", "BullpenMac", "BullpenPictures", "BullpenProtocol",
+                "BullpenSetup",
                 "BullpenVideo",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ]),

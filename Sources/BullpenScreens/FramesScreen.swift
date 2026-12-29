@@ -10,7 +10,8 @@ struct FramesScreen: View {
     @AppStorage("grid") private var hasGrid = false
     @State private var isFull = false
     @AppStorage("contactSheet") private var isSheet = false
-    @State private var isExporting = false
+    /// The job whose videos somebody makes. It stays the same if another one starts meanwhile.
+    @State private var exporting: VideoExporting?
     /// For the frames of this job, as it was chosen last.
     @State private var audio = ""
     /// What the frame on screen can be compared with, and what somebody chose of that.
@@ -29,8 +30,8 @@ struct FramesScreen: View {
     private var list: FrameList { queue.frames }
 
     var body: some View {
-        if isExporting, let export = queue.exporting {
-            ExportScreen(export: export) { isExporting = false }
+        if let exporting {
+            ExportScreen(export: exporting) { self.exporting = nil }
         } else if let job = queue.shown, list.job != job.job, job.framesTotal != nil || job.latestFrame != nil
         {
             // Nothing of another job may stand under this name.
@@ -139,8 +140,8 @@ struct FramesScreen: View {
         .focusable().focusEffectDisabled().focused($isFocused)
         .onMoveCommand { direction in
             switch direction {
-            case .left: queue.frames.move(by: -1)
-            case .right: queue.frames.move(by: 1)
+            case .left: queue.step(by: -1)
+            case .right: queue.step(by: 1)
             default: break
             }
         }
@@ -167,6 +168,8 @@ struct FramesScreen: View {
         }
         .onChange(of: queue.playback.isPlaying ? nil : queue.playback.place) { queue.followPlayback() }
         .onChange(of: list.picked) { Task { await queue.followPick() } }
+        // The contact sheet has no picture that could play.
+        .onDisappear { queue.playback.close() }
         // Rendered again, it has one version more.
         .task(id: list.current.map { "\($0.frame) \($0.at)" }) {
             versions = nil
@@ -285,8 +288,8 @@ struct FramesScreen: View {
             Button("Play") { play(job) }.buttonStyle(PlainButton()).disabled(list.all.count < 2)
                 .help("Plays the finished frames. Space does the same")
             Button("Export video") {
-                if queue.exporting == nil { queue.exporting = VideoExporting(job) }
-                isExporting = true
+                queue.playback.close()
+                exporting = queue.export(of: job)
             }
             .buttonStyle(PlainButton()).disabled(list.all.isEmpty)
             marked(job)

@@ -43,7 +43,7 @@ public final class Queue {
     /// The frames of the job that is shown, on the Frames screen.
     var frames = FrameList()
     /// The videos that somebody makes from the frames of a job, on the Frames screen.
-    var exporting: VideoExporting?
+    private var exports: [JobID: VideoExporting] = [:]
     let playback = Playback()
     /// What somebody has filled in for a new job. It stays while they look at another screen.
     var draft = NewRender()
@@ -202,7 +202,6 @@ public final class Queue {
         if frames.job != job {
             frames = FrameList(order: frames.order)
             playback.close()
-            if exporting?.isRunning != true { exporting = nil }
         }
         if shown?.job != job {
             shown = everyJob.first { $0.job == job } ?? found?.jobs.first { $0.job == job }
@@ -299,6 +298,8 @@ public final class Queue {
         let since = frames.job == job ? frames.version : nil
         let answer = try await service.ask(FramesAsk(job: job, since: since))
         guard current == job else { return }
+        // The next render has started, and its name stands above the picture now.
+        if frames.job != job { playback.close() }
         frames.take(answer, of: job)
     }
 
@@ -344,6 +345,26 @@ public final class Queue {
     }
 
     /// Other versions of a frame of the job on the Frames screen.
+    /// The form for the videos of a job, as somebody left it.
+    func export(of job: JobReport) -> VideoExporting {
+        if let known = exports[job.job] {
+            known.refresh(job)
+            return known
+        }
+        let new = VideoExporting(job)
+        exports[job.job] = new
+        return new
+    }
+
+    /// Goes to the next frame, also from the one that is playing.
+    func step(by step: Int) {
+        guard playback.isPlaying else { return frames.move(by: step) }
+        playback.pause()
+        followPlayback()
+        frames.move(by: step)
+        if let picked = frames.picked, playback.has(picked) { playback.show(picked) }
+    }
+
     /// The facts beside a paused playback are those of the frame that it shows.
     func followPlayback() {
         guard playback.isReady, !playback.isPlaying, frames.picked != playback.shown else { return }
@@ -352,6 +373,8 @@ public final class Queue {
     /// Goes to the frame that somebody picks, for example in the strip.
     func followPick() async {
         guard playback.isReady, let picked = frames.picked, picked != playback.shown else { return }
+        // One that has come since then isn't in the video.
+        guard playback.has(picked) else { return playback.close() }
         playback.pause()
         await playback.go(toFrame: picked)
     }
@@ -389,6 +412,7 @@ public final class Queue {
             // Somebody may have picked another one meanwhile.
             guard current == job else { return }
             if shown != report { shown = report }
+            exports[report.job]?.refresh(report)
             if isNew {
                 frameTimes = (report.details?.frameTimes ?? []).sorted { $0.frame < $1.frame }
                 timesFor = Times(report)

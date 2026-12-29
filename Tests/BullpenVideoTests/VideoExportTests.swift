@@ -40,16 +40,18 @@ final class VideoExportTests {
         return file.path
     }
     /// A tone of 440 Hz that starts at a moment and goes on to the end.
-    private func audio(seconds: Double, toneAt: Double, rate: Double = 48_000) throws -> String {
-        let file = folder.appending(path: "audio-\(seconds).wav")
-        let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)!
+    private func audio(seconds: Double, toneAt: Double, rate: Double = 48_000, channels: UInt32 = 2) throws
+        -> String
+    {
+        let file = folder.appending(path: "audio-\(seconds)-\(rate).wav")
+        let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: channels)!
         let count = AVAudioFrameCount(seconds * rate)
         let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count)!
         buffer.frameLength = count
         for place in 0..<Int(count) {
             let time = Double(place) / rate
             let value = time < toneAt ? 0 : Float(0.5 * sin(2 * .pi * 440 * time))
-            for channel in 0..<2 { buffer.floatChannelData![channel][place] = value }
+            for channel in 0..<Int(channels) { buffer.floatChannelData![channel][place] = value }
         }
         try AVAudioFile(forWriting: file, settings: format.settings).write(from: buffer)
         return file.path
@@ -206,6 +208,48 @@ final class VideoExportTests {
         #expect(levels.count == 10 && levels.allSatisfy { abs($0 - 0.5) < 0.02 })
     }
 
+    @Test(
+        "Audio of every usual rate goes into every format",
+        arguments: [(8_000.0, 1), (22_050, 1), (32_000, 2), (44_100, 2), (88_200, 1), (96_000, 2)])
+    func audioRates(_ rate: Double, _ channels: UInt32) async throws {
+        var plan = try plan(Array(1...24), wanted: 1...24, "h264,hevc,prores")
+        plan.audio = try audio(seconds: 1, toneAt: 0.5, rate: rate, channels: channels)
+        plan.audioFacts = await AudioFacts.read(plan.audio!)
+        for made in try await plan.export().run() {
+            #expect(abs(made.audioSeconds! - 1) < 0.03, "\(made.format)")
+            let start = try #require(try await toneStart(made.file))
+            #expect(abs(start - 0.5) < 0.03, "\(made.format): \(start)")
+        }
+    }
+
+    @Test("Many exports with audio at once don't wait for each other", .timeLimit(.minutes(1)))
+    func manyAtOnce() async throws {
+        var plan = try plan(Array(1...24), wanted: 1...24, "h264,hevc,prores")
+        plan.audio = try audio(seconds: 1, toneAt: 0)
+        plan.audioFacts = await AudioFacts.read(plan.audio!)
+        try await withThrowingTaskGroup(of: Int.self) { [plan] group in
+            for number in 0..<16 {
+                group.addTask {
+                    var one = plan
+                    one.name = "shot \(number)"
+                    return try await one.export().run().count
+                }
+            }
+            for try await count in group { #expect(count == 3) }
+        }
+    }
+
+    @Test("A single frame with audio works every time")
+    func shortest() async throws {
+        var plan = try plan([1], wanted: 1...1, "h264")
+        plan.audio = try audio(seconds: 1, toneAt: 0)
+        (plan.audioFacts, plan.audioEnd) = (await AudioFacts.read(plan.audio!), .trim)
+        for number in 0..<30 {
+            plan.name = "one \(number)"
+            #expect(try await plan.export().run().map(\.frames) == [1])
+        }
+    }
+
     @Test("Nothing is left behind and nothing is overwritten when it can't be finished")
     func failures() async throws {
         let plan = try plan(Array(1...30), wanted: 1...30, "h264,hevc,prores")
@@ -293,6 +337,33 @@ final class VideoExportTests {
         #expect(abs(made[0].seconds - 25.0 * 1001 / 24000) < 0.0001)
         let whole = try await AVURLAsset(url: URL(filePath: made[0].file)).load(.duration).seconds
         #expect(abs(whole - 25.0 * 1001 / 24000) < 0.0001, "\(whole)")
+    }
+
+    @Test("Cancelled at any moment, also while the files are read back, it leaves what was there before")
+    func cancelAnywhere() async throws {
+        var plan = try plan(Array(1...12), wanted: 1...12, "h264,hevc")
+        plan.replaces = true
+        let files = [plan.file(.init(.h264, .original)), plan.file(.init(.hevc, .original))]
+        let folder = files[0].deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for wait in stride(from: 0, through: 60, by: 2) {
+            for file in files {
+                try? FileManager.default.removeItem(at: file)
+                try Data("mine".utf8).write(to: file)
+            }
+            let export = try plan.export()
+            // Counted from the last frame, because what comes after it is short.
+            let (ended, end) = AsyncStream<Void>.makeStream()
+            let task = Task { try await export.run { if $0 == 12 { end.finish() } } }
+            for await _ in ended {}
+            try await Task.sleep(for: .milliseconds(wait))
+            task.cancel()
+            let isDone = (try? await task.value) != nil
+            for file in files {
+                #expect((try Data(contentsOf: file) == Data("mine".utf8)) == !isDone, "\(wait) ms")
+            }
+            #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == 2)
+        }
     }
 
     @Test("Light from OpenEXR files goes through the look of the scene, and HEVC keeps more than 8 bits")

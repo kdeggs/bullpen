@@ -53,6 +53,7 @@ final class VideoTests {
         #expect(try export.plan().missing == [7])
         export.repeatsMissing = false
         export.start()
+        await export.wait()
         #expect(export.problem?.contains("Frame 7 is missing") == true && !export.isRunning)
         export.repeatsMissing = true
         #expect(export.lines[0].size == .original, "1080p would be larger than the frames")
@@ -107,6 +108,43 @@ final class VideoTests {
         #expect(export.typed()?.contains("--fps 23.976") == true)
     }
 
+    @Test(
+        "Frames that came after somebody opened the form are in the video, and every job has a form of its own"
+    )
+    func laterFrames() async throws {
+        _ = try save(Array(1...6))
+        let queue = Queue(PretendService())
+        let export = queue.export(of: job())
+        await export.lookAtFrames()
+        #expect(try export.plan().missing == Array(7...12))
+        _ = try save(Array(7...12))
+        export.start()
+        await export.wait()
+        #expect(export.made.map(\.frames) == [12] && export.repeated.isEmpty)
+        var second = job()
+        second.job = JobID(2)
+        #expect(queue.export(of: second) !== export && queue.export(of: job()) === export)
+        // The scene has another exposure now, and somebody empties the field for the frames.
+        var changed = job()
+        changed.look = "/looks/new.png"
+        #expect(queue.export(of: changed).look == "/looks/new.png")
+        #expect(try export.plan().look == "/looks/new.png")
+        export.frames = ""
+        await export.lookAtFrames()
+        #expect(export.frames.isEmpty)
+    }
+
+    @Test("One damaged frame doesn't keep the others from playing")
+    func damaged() async throws {
+        let frames = try save(Array(1...4))
+        try Data().write(to: URL(filePath: frames[0].file!))
+        let playback = Playback()
+        playback.play(frames, fps: 24, look: nil, audio: "", version: "1", from: 2)
+        await playback.wait()
+        #expect(playback.isReady && playback.problem == nil && playback.count == 4)
+        playback.close()
+    }
+
     @Test("The free space is that of the drive that the videos go to")
     func freeSpace() async throws {
         let export = VideoExporting(job())
@@ -142,6 +180,24 @@ final class VideoTests {
         queue.frames.pick(10)
         await queue.followPick()
         #expect(playback.frame == 10)
+        // The keys go on from the frame that plays, and one that came later isn't in the video.
+        playback.play(frames, fps: 24, look: nil, audio: "", version: "1", from: nil)
+        await playback.go(toFrame: 7)
+        queue.step(by: 1)
+        #expect(queue.frames.picked == 9 && !playback.isPlaying)
+        for _ in 0..<5 {
+            try await Task.sleep(for: .milliseconds(40))
+            queue.followPlayback()
+        }
+        #expect(queue.frames.picked == 9 && playback.frame == 9, "the pause doesn't take it back")
+        let more = try save([5, 6, 7, 9, 10, 11])
+        queue.frames.take(.init(version: "2", frames: more, framesLeft: 0), of: JobID(1))
+        queue.frames.pick(11)
+        await queue.followPick()
+        #expect(!playback.isOpen)
+        playback.play(frames, fps: 24, look: nil, audio: "", version: "1", from: 9)
+        await playback.wait()
+        playback.pause()
         await playback.go(toFrame: 9)
         playback.play(frames, fps: 24, look: nil, audio: "", version: "1", from: nil)
         for _ in 0..<100 where playback.isPlaying { try await Task.sleep(for: .milliseconds(50)) }
@@ -152,7 +208,8 @@ final class VideoTests {
     }
 
     @Test(
-        "Closed at the last moment, playback doesn't open under another job", arguments: [5, 15, 25, 35, 60])
+        "Closed at the last moment, playback doesn't open under another job",
+        arguments: [5, 15, 25, 30, 35, 40, 45, 50, 60, 80])
     func closedLate(_ milliseconds: Int) async throws {
         let frames = try save(Array(1...4))
         let playback = Playback()
