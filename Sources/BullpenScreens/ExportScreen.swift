@@ -86,8 +86,7 @@ struct ExportScreen: View {
                                     ($0.name, "\($0.name), \(Words.count($0.files.count, "frame"))")
                                 }
                             ) {
-                                export.sequence = $0
-                                export.frames = ""
+                                export.choose($0)
                             }
                         }
                     }

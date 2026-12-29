@@ -95,7 +95,7 @@ final class VideoTests {
         #expect(
             export.typed()?.contains("--sequence f_####.png") == true
                 || export.typed()?.contains("--sequence 'f_####.png'") == true)
-        (export.sequence, export.frames) = ("other_####.png", "")
+        export.choose("other_####.png")
         await export.lookAtFrames()
         #expect(try export.frames == "1-8" && export.plan().sequence.name == "other_####.png")
         // Without a known frame, nobody guesses.
@@ -132,6 +132,11 @@ final class VideoTests {
         export.frames = ""
         await export.lookAtFrames()
         #expect(export.frames.isEmpty)
+        #expect(try export.plan().wanted == Array(1...12), "an empty field means all of them")
+        #expect(export.typed()?.contains("--frames") == false && export.typed()?.contains("--fps 24") == true)
+        export.frames = "3-5"
+        export.choose("f_####.png")
+        #expect(export.frames == "3-5", "it is the shot that stands there already")
     }
 
     @Test("One damaged frame doesn't keep the others from playing")

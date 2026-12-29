@@ -117,6 +117,12 @@ final class VideoExporting {
         return all.count == 1 ? all[0] : nil
     }
 
+    /// Another shot has other frames. The one that stands there already keeps what somebody has typed.
+    func choose(_ name: String) {
+        guard name != chosen?.name else { return }
+        (sequence, frames) = (name, "")
+    }
+
     /// The drive that the videos go to, which can be another one than that of the frames.
     func lookAtDrive() async {
         let path = NewRender.whole(target)
@@ -170,8 +176,16 @@ final class VideoExporting {
         guard let perSecond = Double(fps.replacing(",", with: ".")), let rate = FrameRate(perSecond) else {
             throw Incomplete(sentence: "Frame rate takes a number such as 24 or 23.976")
         }
-        guard let wanted = try? FrameSet(parsing: frames), !wanted.isEmpty else {
-            throw Incomplete(sentence: "Frames takes numbers such as 1-240")
+        let wanted: FrameSet
+        if frames.allSatisfy(\.isWhitespace), let first = sequence.frames.first,
+            let last = sequence.frames.last
+        {
+            wanted = FrameSet(first...last)
+        } else {
+            guard let typed = try? FrameSet(parsing: frames), !typed.isEmpty else {
+                throw Incomplete(sentence: "Frames takes numbers such as 1-240")
+            }
+            wanted = typed
         }
         var plan = ExportPlan(
             folder: NewRender.whole(folder), sequence: sequence, wanted: Array(wanted.frames), rate: rate,
@@ -199,7 +213,8 @@ final class VideoExporting {
         }
         var lines = [
             "bullpen export \(path(plan.folder))",
-            "--frames \(frames.filter { !$0.isWhitespace }) --fps \(fps.filter { !$0.isWhitespace }.replacing(",", with: "."))",
+            (frames.allSatisfy(\.isWhitespace) ? "" : "--frames \(frames.filter { !$0.isWhitespace }) ")
+                + "--fps \(fps.filter { !$0.isWhitespace }.replacing(",", with: "."))",
         ]
         if !plan.missing.isEmpty, repeatsMissing { lines.append("--missing repeat") }
         if let audio = plan.audio {
