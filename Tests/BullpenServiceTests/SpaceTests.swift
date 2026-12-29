@@ -362,7 +362,8 @@ final class SpaceTests {
     @Test("Replaced versions go to the Trash after the days that the owner chose, and never without that")
     func keepDays() async throws {
         let time = Shared(Date())
-        let engine = try Engine(store: store, mac: PretendMac(), clock: { time.withLock { $0 } }) { _ in
+        let clock: @Sendable () -> Date = { time.withLock { $0 } }
+        let engine = try Engine(store: store, mac: PretendMac(), clock: clock) { _ in
             throw NeverHappened(what: "a job started")
         }
         let job = try job(2)

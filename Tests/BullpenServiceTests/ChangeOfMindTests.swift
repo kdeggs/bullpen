@@ -593,7 +593,10 @@ struct ChangeOfMindTests {
         try await waitUntil("it failed") { try state(job.id) == .failed }
         for (frame, state) in [(1, FrameRecord.State.done), (2, .failed)] {
             try store.record(
-                FrameRecord(job: job.id, frame: frame, state: state, files: [], attempts: 1, at: Date()))
+                FrameRecord(
+                    job: job.id, frame: frame, state: state, files: state == .done ? ["1.png"] : [],
+                    attempts: 1,
+                    at: Date()))
         }
         try await engine.resume(job.id)
         try await waitUntil("it ran again") { await shot.runs == 2 }
