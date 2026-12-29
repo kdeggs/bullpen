@@ -774,7 +774,16 @@ public actor JobRun {
         guard let earlier = try store.job(id)?.findings.again?.earlier?[frame] else {
             return try store.forget([frame], of: id)
         }
-        try store.change(id, with: [earlier]) { $0.findings.again?.earlier?[frame] = nil }
+        // If its move had begun already, that may still be finished, and then the new version is the one in place.
+        let new = try store.frames(of: id).first {
+            $0.frame == frame && $0.state == .placing && $0.digest != nil
+        }
+        try store.change(id, with: [earlier]) {
+            $0.findings.again?.earlier?[frame] = nil
+            if let new {
+                $0.findings.unfinished = ($0.findings.unfinished ?? [:]).merging([frame: new]) { $1 }
+            }
+        }
     }
 
     private nonisolated func report(_ frame: Int, _ done: Int, _ total: Int) {

@@ -251,8 +251,10 @@ struct RerenderTests {
         }
     }
 
-    @Test("A move that a locked file stops is remembered until the file is free")
-    func lockedFile() async throws {
+    @Test(
+        "A move that a locked file stops is remembered until the file is free, also after it was tried again",
+        arguments: [false, true])
+    func lockedFile(_ isTriedAgain: Bool) async throws {
         let file = output.appending(path: "3.png").path
         defer {
             chflags(file, 0)
@@ -266,6 +268,14 @@ struct RerenderTests {
         try await engine.rerender(job, FrameSet([3]))
         try await waitUntil("the move doesn't work") {
             try await !worker.rendered.isEmpty && [.waiting, .paused].contains(store.job(job)?.state)
+        }
+        if isTriedAgain {
+            let before = workers.withLock { $0.count }
+            try await engine.resume(job)
+            try await waitUntil("it was tried again") {
+                try workers.withLock { $0.count } > before
+                    && [.waiting, .paused].contains(store.job(job)?.state)
+            }
         }
         try await engine.cancel(job)
         try await engine.rerender(job, FrameSet([1]))
