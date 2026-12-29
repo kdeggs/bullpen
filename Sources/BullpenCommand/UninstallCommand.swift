@@ -53,6 +53,7 @@ struct UninstallCommand: AsyncParsableCommand {
         guard isInstalled || found.hasQueue || home.isUsual else {
             return Out.line("Bullpen isn't installed for \(home.path.tilde).")
         }
+        try agent.checkAccess()
         await Self.end(found.scripts, ask, with: service)
 
         let report: RemovalReport

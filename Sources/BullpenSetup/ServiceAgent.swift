@@ -74,7 +74,7 @@ public struct ServiceAgent: Sendable {
     }
 
     /// Found out first, so that a service never ends for nothing.
-    private func checkAccess() throws {
+    public func checkAccess() throws {
         let path = agents.path(percentEncoded: false)
         guard access(path, F_OK) != 0 || access(path, W_OK) == 0 else {
             throw Failure(description: "This program isn't allowed to change \(path)")
