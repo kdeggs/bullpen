@@ -200,6 +200,37 @@ final class SpaceTests {
         #expect(try store.frameSummary(of: second.id).bytes == 0)
     }
 
+    @Test(
+        "A drive that goes away in the middle costs no record, of frames and of replaced versions",
+        arguments: [true, false])
+    func away(_ onlyReplaced: Bool) async throws {
+        let job = try job(5)
+        for frame in 1...3 { try await render(frame, of: job) }
+        let (away, moved) = (root.appending(path: "away"), Shared(0))
+        var space = space()
+        let move = space.moveToTrash
+        space.moveToTrash = { [frames] in
+            let place = try move($0)
+            moved.withLock { $0 += 1 }
+            if moved.withLock({ $0 }) == 2 { try FileManager.default.moveItem(at: frames, to: away) }
+            return place
+        }
+        await #expect(throws: Problem.self) { try await space.trash(job, onlyReplaced: onlyReplaced) }
+        try FileManager.default.moveItem(at: away, to: frames)
+        _ = try await self.space().trash(job, onlyReplaced: onlyReplaced)
+        #expect(try ReplacedFrames.all(in: frames).isEmpty)
+        #expect(try names().count == (onlyReplaced ? 5 : 0))
+        #expect(try names(trash).count == (onlyReplaced ? 3 : 8))
+    }
+
+    @Test("One file that can't be moved holds up no other one")
+    func locked() async throws {
+        let job = try job(4)
+        let done = try await space(refuses: "1.png").trash(job, onlyReplaced: false)
+        #expect(done.frames == 3 && done.framesKept == 1 && done.reason != nil)
+        #expect(try names() == ["1.png"])
+    }
+
     @Test("Where nothing can go to the Trash, it says so at once, and every file is still there")
     func noTrash() async throws {
         let job = try job(3)
@@ -224,11 +255,11 @@ final class SpaceTests {
         try await render(3, of: second, replacing: true)
         #expect(try await space().trash(second, onlyReplaced: true).bytes == 0)
         #expect(try inTrash().isEmpty)
+        #expect(try await space().list(keep: 0).jobs.first { $0.job == first.id }?.replacedBytes == 14)
         let done = try await space().trash(first, onlyReplaced: true)
-        #expect(done == .init(frames: 0, bytes: 7, framesKept: 0))
-        #expect(try inTrash() == ["frame 1"])
-        #expect(
-            try ReplacedFrames.all(in: frames).count == 2, "the painted one and the one from the other job")
+        #expect(done == .init(frames: 0, bytes: 14, framesKept: 0))
+        #expect(try inTrash() == ["frame 1", "frame 3"])
+        #expect(try ReplacedFrames.all(in: frames).count == 1, "the painted one")
         #expect(try names() == ["1.png", "2.png", "3.png"])
         #expect(
             try await space().list(keep: 0).jobs.allSatisfy { $0.replacedBytes == nil })

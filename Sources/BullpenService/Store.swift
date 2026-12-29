@@ -142,7 +142,7 @@ public final class Store: @unchecked Sendable {
                     """
                     CREATE TABLE replaced (
                         job INTEGER NOT NULL REFERENCES job (id) ON DELETE CASCADE, frame INTEGER NOT NULL,
-                        at REAL NOT NULL, digest TEXT NOT NULL, bytes INTEGER NOT NULL,
+                        at REAL NOT NULL, digest TEXT NOT NULL, bytes INTEGER NOT NULL, name TEXT NOT NULL,
                         PRIMARY KEY (job, frame, at)) WITHOUT ROWID
                     """)
                 try database.run("ALTER TABLE frame ADD COLUMN stamp TEXT")
@@ -444,6 +444,19 @@ public final class Store: @unchecked Sendable {
         rtrim(ifnull(json_extract(findings, '$.folder'), json_extract(request, '$.folder')), '/')
         """
 
+    /// The finished frame of another job whose files a job is about to replace, the last one if there were several.
+    func owner(of files: [String], beside job: JobID) throws -> FrameRecord? {
+        try locked { database in
+            try database.run(
+                """
+                SELECT * FROM frame WHERE state = 'done' AND files = ? AND job IN (
+                    SELECT id FROM job WHERE id != ? AND \(Self.place) = (SELECT \(Self.place) FROM job WHERE id = ?))
+                ORDER BY at DESC LIMIT 1
+                """, [.text(try Self.json(files)), Self.value(job), Self.value(job)]
+            ).first.map(Self.frame)
+        }
+    }
+
     /// The files are gone, and what is known about the frame stays for the history. An earlier job that rendered the same
     /// files doesn't have them any more either.
     func forgetFiles(of frame: FrameRecord) throws {
@@ -474,18 +487,20 @@ public final class Store: @unchecked Sendable {
         var digest: String
         var bytes: Int64
 
-        func name(in store: Store) -> String { JobRun.stagingName(store, job, frame) }
-        func isAbout(_ kept: ReplacedFrames, in store: Store) -> Bool {
-            kept.id == name(in: store) && abs(kept.date.timeIntervalSince(at)) < 0.001
+        /// What the frame that replaced it was called. Another job may have done that.
+        var name: String
+
+        func isAbout(_ kept: ReplacedFrames) -> Bool {
+            kept.id == name && abs(kept.date.timeIntervalSince(at)) < 0.001
         }
     }
     func record(_ version: Replaced) throws {
         _ = try locked {
             try $0.run(
-                "INSERT OR REPLACE INTO replaced (job, frame, at, digest, bytes) VALUES (?, ?, ?, ?, ?)",
+                "INSERT OR REPLACE INTO replaced (job, frame, at, digest, bytes, name) VALUES (?, ?, ?, ?, ?, ?)",
                 [
                     Self.value(version.job), .integer(Int64(version.frame)), Self.value(version.at),
-                    .text(version.digest), .integer(version.bytes),
+                    .text(version.digest), .integer(version.bytes), .text(version.name),
                 ])
         }
     }
@@ -502,7 +517,7 @@ public final class Store: @unchecked Sendable {
                 Replaced(
                     job: JobID(try $0.integer("job")), frame: try $0.integer("frame"),
                     at: Self.date(try $0.real("at")), digest: try $0.text("digest"),
-                    bytes: Int64(try $0.integer("bytes")))
+                    bytes: Int64(try $0.integer("bytes")), name: try $0.text("name"))
             }
         }
     }

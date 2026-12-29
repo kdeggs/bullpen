@@ -710,19 +710,24 @@ public actor JobRun {
             let earlier = try store.job(id)?.findings.again?.earlier?[record.frame]
             record.isAgain = earlier != nil
             let replaces = job.request.replaces || record.isAgain
-            let (checks, isOwn) = try await onDrive(placer.output) {
+            // What this one replaces, so that somebody can let go of it later.
+            let before = try earlier ?? (replaces ? store.owner(of: record.files, beside: id) : nil)
+            let (checks, isKnown) = try await onDrive(placer.output) {
                 // Somebody may have painted over it, and then it isn't a version of this frame any more.
-                let isOwn = earlier.map {
+                let isKnown = before.map {
                     $0.stamp != nil && FrameStamp.of($0.files, in: placer.output) == $0.stamp
                 }
                 return (
                     try placer.place(name, replacing: replaces, size: expected, now: now).checks,
-                    isOwn == true
+                    isKnown == true
                 )
             }
-            if isOwn, let digest = earlier?.digest {
+            if isKnown, let before, let digest = before.digest {
                 try store.record(
-                    .init(job: id, frame: record.frame, at: now, digest: digest, bytes: earlier?.bytes ?? 0))
+                    .init(
+                        job: before.job, frame: before.frame, at: now, digest: digest,
+                        bytes: before.bytes ?? 0,
+                        name: name))
             }
             let bytes = checks.values.reduce(0) { $0 + $1.byteCount }
             let time = record.seconds.map { " in \(Words.clock($0))" } ?? ""

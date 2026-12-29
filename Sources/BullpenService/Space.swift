@@ -58,6 +58,8 @@ struct Space: Sendable {
         case moved(Int64)
         case kept, gone
     }
+    /// The folder isn't the one from before, so what is missing there says nothing.
+    private struct Away: Error {}
 
     /// - Parameter date: Only versions that were replaced before.
     func trash(
@@ -76,7 +78,14 @@ struct Space: Sendable {
         }
         let place = URL(filePath: folder, directoryHint: .isDirectory)
         let volume = job.findings.folder == folder ? job.findings.volume : nil
-        _ = try await work(in: place) { _ in try OutputFolder.look(place, on: volume).bytes }.get()
+        let folderNumber = try await work(in: place) { _ in
+            _ = try OutputFolder.look(place, on: volume)
+            return try FramePlacer(output: place).folderNumber()
+        }.get()
+        /// Before anything is forgotten. A drive that went away looks as if every file were gone.
+        @Sendable func checkFolder() throws {
+            guard (try? FramePlacer(output: place).folderNumber()) == folderNumber else { throw Away() }
+        }
 
         var answer = TrashAsk.Answer(frames: 0, bytes: 0, framesKept: 0)
         defer {
@@ -87,10 +96,17 @@ struct Space: Sendable {
                     at: Date())
             }
         }
-        /// If the first one can't be moved, such as on a drive without a Trash, the others can't be either.
+        var failures = 0
+        /// If none of the first few can be moved, such as on a drive without a Trash, the others can't be either.
         func why(_ error: any Error) throws -> String {
+            if error is Away {
+                throw Problem(
+                    .notPossibleNow, "\(place.lastPathComponent) isn't there any more. Nothing else was moved"
+                )
+            }
             let why = (error as? PlacementProblem)?.description ?? error.localizedDescription
-            guard answer.bytes > 0 else {
+            failures += 1
+            guard answer.bytes > 0 || failures < 3 else {
                 throw Problem(.notPossibleNow, "The frames couldn't be moved to the Trash. \(why)")
             }
             return why
@@ -103,6 +119,7 @@ struct Space: Sendable {
                         atPath: place.appending(path: $0).path(percentEncoded: false))) != nil
                 }
                 guard isThere else {
+                    try checkFolder()
                     try store.forgetFiles(of: frame)
                     return Step.gone
                 }
@@ -134,10 +151,11 @@ struct Space: Sendable {
         let known = try await work(in: place) { _ in try ReplacedFrames.all(in: place) }.get()
         let names = Dictionary(grouping: known, by: \.id)
         for version in versions {
-            let name = names[version.name(in: store)]?.first { version.isAbout($0, in: store) }?.name
+            let name = names[version.name]?.first { version.isAbout($0) }?.name
             let step = try await work(in: place) { commit in
                 guard let name, let old = try ReplacedFrames.read(name, in: place) else {
                     // Somebody took it away already.
+                    try checkFolder()
                     try store.forget(version)
                     return Step.gone
                 }
