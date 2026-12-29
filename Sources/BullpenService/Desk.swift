@@ -459,6 +459,7 @@ public actor Desk {
                 (ask.firstFrames, "first frames"),
                 (ask.everyNth.map { FrameSet([$0]) }, "an order of frames"),
                 (ask.restInBackground == true ? FrameSet() : nil, "a place for the rest"),
+                (ask.copyTo.map { _ in FrameSet() }, "a folder for copies"),
             ] where value != nil {
                 throw Problem(
                     .badRequest,
@@ -480,6 +481,15 @@ public actor Desk {
                 throw Problem(.badRequest, "Every nth frame takes a number from 2 to 10,000, such as 10")
             }
             request.everyNth = every
+        }
+        if let copies = ask.copyTo {
+            guard copies.hasPrefix("/") else {
+                throw Problem(.badRequest, "Folders have to be whole paths, starting with /")
+            }
+            guard copies != ask.folder else {
+                throw Problem(.badRequest, "Copies need another folder than the frames themselves")
+            }
+            request.copyTo = copies
         }
         if ask.restInBackground == true {
             guard ask.testFrames != nil || ask.firstFrames != nil || ask.everyNth != nil else {

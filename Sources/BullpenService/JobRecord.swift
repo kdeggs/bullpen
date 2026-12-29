@@ -25,6 +25,8 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         public var everyNth: Int?
         /// Whether the job moves to the background once the frames somebody wants to see early are there.
         public var restInBackground: Bool?
+        /// A second folder for every finished frame.
+        public var copyTo: String?
         public var workload: Workload
         public var memoryBytes: Int64?
         public var expectedSeconds: Double?
@@ -166,6 +168,8 @@ public struct FrameRecord: Hashable, Sendable {
     public var digest: String?
     /// False when Bullpen can't check files of this format, so only the render program says that they are whole.
     public var isChecked = true
+    /// How large its files are together.
+    public var bytes: Int64?
     /// Why the last try failed.
     public var reason: String?
     public var at: Date

@@ -126,6 +126,16 @@ struct ShowCommand: AsyncParsableCommand {
         field("Note", job.note)
         field("Command", quoted(job.command))
         field("Output", job.folder?.tilde)
+        if let details = job.details {
+            let left = details.bytesLeft.flatMap { $0 > 0 ? ", about \(Words.disk($0)) to come" : nil }
+            field("Size", details.bytes.map { Words.disk($0) + (left ?? "") })
+            field(
+                "Copies",
+                details.copies.map {
+                    "\($0.frames) checked in \($0.folder.tilde)"
+                        + ($0.framesLeft > 0 ? ", \($0.framesLeft) to come" : "")
+                })
+        }
         field("Program log", job.log?.tilde)
         lines.append("")
         if let frames = Reading.frames(job) {

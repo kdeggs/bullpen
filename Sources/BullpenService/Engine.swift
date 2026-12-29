@@ -132,6 +132,7 @@ public actor Engine {
     private var frontSince: [JobID: Date] = [:]
     /// Requests whose answer is being carried out.
     private var answering: Set<Int> = []
+    private var copies: Copies?
     private var effects: (decision: Int, known: [String: ChangeRequest.Effect]) = (0, [:])
     /// Counts programs that went away.
     private var changes = 0
@@ -1412,6 +1413,19 @@ public actor Engine {
         )
     }
 
+    /// How much the frames that are left will take, going by finished ones or by a past render of the same scene.
+    private func sizeLeft(_ job: JobRecord, _ summary: Store.FrameSummary) -> (left: Int64, each: Int64)? {
+        guard let frames = job.frames else { return nil }
+        let each =
+            summary.averageBytes
+            ?? (try? store.past(like: job)).flatMap { try? store.frameSummary(of: $0.id).averageBytes }
+        guard let each else { return nil }
+        return (Int64(each * Double(max(0, frames.count - summary.done))), Int64(each))
+    }
+
+    /// Who copies finished frames, if anybody does.
+    public func setCopies(_ copies: Copies) { self.copies = copies }
+
     /// A job as clients see it.
     public func report(
         _ job: JobRecord, isDetailed: Bool = false, everyFrame: Bool = false, plan: FinishPlan? = nil,
@@ -1482,7 +1496,24 @@ public actor Engine {
         }
         details.memoryBytes = job.findings.memoryBytes
         details.waitsFor = job.request.waitsFor.isEmpty ? nil : job.request.waitsFor
-        details.warnings = job.findings.warnings
+        details.bytes = summary.bytes
+        let size = sizeLeft(job, summary)
+        details.bytesLeft = size?.left
+        var warnings = job.findings.warnings ?? []
+        if let left = size?.left, let free = freeSpace(report.folder), left > free, !job.state.hasEnded {
+            warnings.append(
+                "The frames that are left need about \(Words.disk(left)), and their drive has \(Words.disk(free)) free"
+            )
+        }
+        if let to = job.request.copyTo {
+            let left = try store.copiesLeft(of: job.id)
+            details.copies = .init(folder: to, frames: summary.done - left, framesLeft: left)
+            if left > 0, let problem = await copies?.problem(of: job.id) {
+                details.copies?.problem = problem
+                warnings.append("\(Words.count(left, "frame")) not copied yet. \(problem)")
+            }
+        }
+        details.warnings = warnings.isEmpty ? nil : warnings
         details.pausesFor = active[job.id]?.mustRender == true ? active[job.id]?.breakFor : nil
         details.line = line.firstIndex(of: job.id).map { $0 + 1 }
         if let facts = job.findings.scene {
@@ -1752,6 +1783,9 @@ public actor Engine {
         try past(like: job)?(&job)
         defer { progress[id] = nil }
         var answer = PreviewAsk.Answer(name: request.name, freeDiskBytes: freeSpace(request.folder))
+        if let size = sizeLeft(job, .init(done: 0)) {
+            (answer.sizeBytes, answer.bytesPerFrame) = (size.left, size.each)
+        }
         guard let ask = try planned(adding: job, evenOnHold: true) else { return answer }
         // The plan is about later. This is about now, with whatever keeps jobs from starting.
         var snapshot = ask.snapshot

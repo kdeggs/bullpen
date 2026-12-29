@@ -52,6 +52,8 @@ struct NewRender: Equatable {
     /// Where a command of your own runs.
     var directory = ""
     var folder = ""
+    /// A second folder for finished frames.
+    var copyTo = ""
     var priority = Priority.automatic
     /// With Manual.
     var place = Placement.byHand(.next)
@@ -102,6 +104,7 @@ struct NewRender: Equatable {
         var options = try fields()
         guard hasFrames else { return options }
         options.to = folder.allSatisfy(\.isWhitespace) ? nil : Self.whole(folder, in: directory)
+        options.copyTo = copyTo.allSatisfy(\.isWhitespace) ? nil : Self.whole(copyTo, in: directory)
         if source == .command {
             guard options.frames != nil else { throw Incomplete(sentence: "Say which frames to render") }
             guard options.to != nil else { throw Incomplete(sentence: "Choose an output folder") }
@@ -150,6 +153,7 @@ struct NewRender: Equatable {
         (firstFrames, everyNth) = (options.firstFrames ?? "", options.every ?? 1)
         (restInBackground, allowsPauses) = (options.restInBackground == true, options.noPauses != true)
         if let to = options.to { folder = to }
+        if let to = options.copyTo { copyTo = to }
         switch options.priority.flatMap({ Placement($0) }) {
         case .first?: priority = .first
         case .background?: priority = .background
@@ -159,13 +163,14 @@ struct NewRender: Equatable {
         further = options
         (further.command, further.to, further.frames, further.testFrames) = (nil, nil, nil, nil)
         (further.firstFrames, further.every, further.restInBackground) = (nil, nil, nil)
-        (further.priority, further.noPauses) = (nil, nil)
+        (further.priority, further.noPauses, further.copyTo) = (nil, nil, nil)
     }
 
     /// Fills in the whole form from a job file, which starts everything from its own folder.
     mutating func open(_ options: JobOptions, in directory: String) throws {
         var options = options
         options.to = options.to.map { JobOptions.whole($0, in: directory) }
+        options.copyTo = options.copyTo.map { JobOptions.whole($0, in: directory) }
         if let line = options.command {
             let words: [String]
             do throws(CommandLineText.Problem) { words = try CommandLineText.words(line) } catch {
@@ -193,6 +198,7 @@ struct NewRender: Equatable {
         var options = try options(in: runsIn)
         options.command = CommandLineText.quoted(source == .command ? words : words.map(near))
         options.to = options.to.map(near)
+        options.copyTo = options.copyTo.map(near)
         return options
     }
 

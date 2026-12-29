@@ -136,15 +136,25 @@ struct NewRenderScreen: View {
                 title: "Output folder", text: $queue.draft.folder,
                 hint: draft.source == .blender ? "The one set in the scene" : "",
                 kind: .folder("Choose an output folder"))
-            if let free = preview?.freeDiskBytes {
-                HStack {
-                    Text("Free disk space").foregroundStyle(palette.quiet)
-                    Spacer()
-                    Text(Words.disk(free))
-                }
-                .accessibilityElement(children: .combine)
+            FileField(
+                title: "Copy finished frames to", text: $queue.draft.copyTo, hint: "Off",
+                kind: .folder("Choose a folder, for example on another drive"))
+            if let free = preview?.freeDiskBytes { fact("Free disk space", Words.disk(free)) }
+            if let size = preview?.sizeBytes, let each = preview?.bytesPerFrame {
+                fact(
+                    "Estimated size", "\(Words.disk(size)), based on \(Words.disk(each)) per frame last time",
+                    isWarning: preview?.freeDiskBytes.map { $0 < size } ?? false)
             }
         }
+    }
+
+    private func fact(_ name: String, _ value: String, isWarning: Bool = false) -> some View {
+        HStack {
+            Text(name).foregroundStyle(palette.quiet)
+            Spacer()
+            Text(value).foregroundStyle(isWarning ? palette.amber : palette.text)
+        }
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: When

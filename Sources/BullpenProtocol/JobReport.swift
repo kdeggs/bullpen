@@ -178,7 +178,28 @@ extension JobReport {
             }
         }
 
+        /// A second folder for finished frames.
+        public struct Copies: Codable, Hashable, Sendable {
+            public var folder: String
+            /// Copied, and read back.
+            public var frames: Int
+            public var framesLeft: Int
+            /// Why the others can't be copied right now. It is tried again by itself.
+            public var problem: String?
+            public init(folder: String, frames: Int, framesLeft: Int, problem: String? = nil) {
+                self.folder = folder
+                self.frames = frames
+                self.framesLeft = framesLeft
+                self.problem = problem
+            }
+        }
+
         public var current: Current?
+        /// What the finished frames take on the drive, as far as it is known.
+        public var bytes: Int64?
+        /// What the others should take. An estimate.
+        public var bytesLeft: Int64?
+        public var copies: Copies?
         public var timing: Timing?
         /// Finished frames that took more than one try.
         public var framesRerendered: FrameSet?

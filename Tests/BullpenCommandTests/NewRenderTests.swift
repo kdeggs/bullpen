@@ -31,6 +31,7 @@ struct NewRenderTests {
         blender.scene = "~/Movies/shot 7/it's \"here\".blend"
         var full = blender
         (full.frames, full.testFrames, full.firstFrames) = ("1-240", "1, 120, 240", "1-240x60")
+        full.copyTo = "~/Backup of shots/7"
         (full.folder, full.waitsFor, full.allowsPauses) = ("~/Movies/shot07/frames/", JobID(12), false)
         var early = blender
         (early.everyNth, early.restInBackground) = (10, true)
@@ -108,7 +109,7 @@ struct NewRenderTests {
             #expect(try !String(decoding: form.jobFile(in: place).file, as: UTF8.self).contains(place))
         }
         try check(
-            #"{"command": "blender -b 'shot 7.blend' -a", "to": "frames", "frames": "1-9", "memory": "18GB", "name": "Shot"}"#
+            #"{"command": "blender -b 'shot 7.blend' -a", "to": "frames", "copy-to": "copies", "frames": "1-9", "memory": "18GB", "name": "Shot"}"#
         ) {
             $0.command.contains(place + "/shot 7.blend") && $0.folder == place + "/frames"
                 && $0.memoryBytes == 18 << 30

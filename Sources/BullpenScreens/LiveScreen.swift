@@ -283,6 +283,12 @@ struct JobNumbers: View {
                     ].compactMap(\.self).joined(separator: ", ")
                 })
             Row("Folder", job.folder.map(Wording.path))
+            Row("Size", Wording.size(of: job.details))
+            Row(
+                "Copies",
+                job.details?.copies.map {
+                    "\($0.frames) checked" + ($0.framesLeft > 0 ? ", \($0.framesLeft) to come" : "")
+                })
         }
     }
 

@@ -594,6 +594,7 @@ public actor JobRun {
             }
             let bytes = checks.values.reduce(0) { $0 + $1.byteCount }
             let time = record.seconds.map { " in \(Words.clock($0))" } ?? ""
+            record.bytes = Int64(bytes)
             defer { note(.frame, "Frame \(record.frame) finished\(time), \(Words.disk(bytes))") }
             record.isChecked = !checks.values.contains { $0.proof == .none }
         } catch let problem as PlacementProblem {

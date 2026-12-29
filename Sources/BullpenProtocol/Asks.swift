@@ -96,6 +96,8 @@ public struct AddAsk: Ask {
     public var everyNth: Int?
     /// Moves the job to the background once the test frames, the first frames and every nth frame are there.
     public var restInBackground: Bool?
+    /// A second folder. Every finished frame is copied there, and each copy is read back.
+    public var copyTo: String?
     public var workload: Workload?
     public var memoryBytes: Int64?
     public var expectedSeconds: Double?

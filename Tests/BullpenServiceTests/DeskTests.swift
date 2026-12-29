@@ -584,6 +584,22 @@ struct DeskTests {
         #expect(first.line == [opening, nil, closing] && first.pauses == opening)
         #expect(first.finish!.latest < usual.finish!.latest)
         #expect(try await preview { $0.placement = .byHand(.next) }.line == [opening, nil, closing])
+        #expect(usual.sizeBytes == nil, "nobody has rendered it yet")
+        try store.change(opening) { $0.startedAt = Date() }
+        for frame in 1...2 {
+            try store.record(
+                FrameRecord(
+                    job: opening, frame: frame, state: .done, files: [], attempts: 1,
+                    bytes: Int64(frame) * 20_000_000, at: Date()))
+        }
+        let details = try #require(try await client.ask(ShowAsk(job: opening)).details)
+        #expect(details.bytes == 60_000_000 && details.bytesLeft == 238 * 30_000_000)
+        let again = try await client.ask(
+            PreviewAsk(job: add("opening", from: person) { $0.frames = FrameSet(1...10) }))
+        #expect(again.sizeBytes == 300_000_000 && again.bytesPerFrame == 30_000_000)
+        await #expect(throws: Problem.self) {
+            _ = try await preview { ($0.folder, $0.copyTo) = ("/films/one", "/films/one") }
+        }
         let small = try await preview { ($0.workload, $0.memoryBytes) = (.cpu, 1 << 20) }
         #expect(small.startsNow == true && small.reason == nil)
         await #expect(throws: Problem(.noSuchJob, "There is no job 99")) {

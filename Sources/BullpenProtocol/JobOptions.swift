@@ -16,6 +16,8 @@ public struct JobOptions: Codable, Hashable, Sendable {
     public var firstFrames: String?
     public var every: Int?
     public var restInBackground: Bool?
+    /// A second folder for finished frames.
+    public var copyTo: String?
     public var priority: String?
     public var estimate: String?
     public var memory: String?
@@ -32,6 +34,7 @@ public struct JobOptions: Codable, Hashable, Sendable {
         case testFrames = "test-frames"
         case firstFrames = "first-frames"
         case every
+        case copyTo = "copy-to"
         case restInBackground = "rest-in-background"
         case priority, estimate, memory, cpu, gpu
         case noPauses = "no-pauses"
@@ -52,6 +55,7 @@ public struct JobOptions: Codable, Hashable, Sendable {
         both.firstFrames = firstFrames ?? others.firstFrames
         both.every = every ?? others.every
         both.restInBackground = restInBackground ?? others.restInBackground
+        both.copyTo = copyTo ?? others.copyTo
         both.priority = priority ?? others.priority
         both.estimate = estimate ?? others.estimate
         both.memory = memory ?? others.memory
@@ -74,6 +78,7 @@ public struct JobOptions: Codable, Hashable, Sendable {
         add("every", every.map(String.init))
         add("rest-in-background", restInBackground)
         add("to", to)
+        add("copy-to", copyTo)
         add("priority", priority)
         add("estimate", estimate)
         add("memory", memory)
@@ -132,6 +137,7 @@ public struct JobOptions: Codable, Hashable, Sendable {
         }
         ask.name = name
         ask.folder = to.map { Self.whole($0, in: directory) }
+        ask.copyTo = copyTo.map { Self.whole($0, in: directory) }
         ask.frames = try set(frames, "--frames")
         ask.testFrames = try set(testFrames, "--test-frames")
         ask.firstFrames = try set(firstFrames, "--first-frames")

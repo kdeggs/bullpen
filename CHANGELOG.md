@@ -19,6 +19,7 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 - The `bullpen` command: `add`, `run`, `turn`, `checkpoint`, `watch`, `status`, `show`, `log`, `wait`, `priority`, `note`, `pause`, `resume`, `stop`, `cancel`, `approve`, `requests`, `presets`, `find`, `mac`, `settings`, `guide`, `agents`, `feedback`, `service` and `uninstall`.
 - Order of frames: every nth frame first for an early look at the whole shot, and the rest in the background if you like.
 - Presets and job files: options for jobs under a name, or in a small JSON file that stays with the project. `bullpen add --preset` and `--file` use them, and so does New render.
+- Copies: every finished frame goes to a second folder or drive too, if you like, and each copy is read back. A size forecast from finished frames or a past render, and a warning if the rest won't fit.
 - Time left: a range from how much the frames of a render differ, tested on recorded renders, with finish times for each job and the whole queue, and the reason when frames take longer.
 - GPU resets: waits 2 minutes, then runs one GPU job at a time, and lists the frames that were rendering.
 - Updates of the service: `bullpen service install` waits until nothing would be cut off, and goes back to the version before, with the same queue, if the new one doesn't start.

@@ -103,6 +103,7 @@ final class PretendService: Answering {
                 var preview = PreviewAsk.Answer(name: "Shot 7", freeDiskBytes: 216_000_000_000)
                 let queue = (state.status.rendering + state.status.line).map { JobID?.some($0.job) }
                 preview.line = ask.job.placement == .first ? [nil] + queue : queue + [nil]
+                (preview.sizeBytes, preview.bytesPerFrame) = (7_400_000_000, 31_000_000)
                 (preview.startsNow, preview.reason) = (false, "Waiting for Title card to finish")
                 preview.pauses = ask.job.placement == .first ? state.status.rendering.first?.job : nil
                 answer = preview

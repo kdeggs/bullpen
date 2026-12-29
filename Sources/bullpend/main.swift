@@ -86,6 +86,15 @@ do {
             try? await Task.sleep(for: .seconds(3))
         }
     }
+    let copies = Copies(store: store)
+    await engine.setCopies(copies)
+    Task(priority: .utility) {
+        while true {
+            // A version on trial may still be undone, and then nobody would know what it copied.
+            let isMore = isOnTrial && versions.isOnTrial ? false : await copies.copyDue()
+            if !isMore { try? await Task.sleep(for: .seconds(3)) }
+        }
+    }
     Task {
         // Often enough for a chart. Each look takes half a second of a small program.
         while true {

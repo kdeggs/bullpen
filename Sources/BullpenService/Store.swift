@@ -1,4 +1,5 @@
 import BullpenCore
+import BullpenFrames
 import BullpenProtocol
 import Foundation
 
@@ -25,7 +26,7 @@ public final class Store: @unchecked Sendable {
     }
 
     /// The version of the tables. A newer Bullpen adds steps to `prepare`, and never changes an old one.
-    private static let version = 4
+    private static let version = 5
 
     /// - Parameter patience: How long an earlier service may take to let go of the queue.
     public init(folder: URL, patience: Duration = .seconds(5)) throws {
@@ -106,6 +107,16 @@ public final class Store: @unchecked Sendable {
             if current < 4 {
                 try database.run(
                     "CREATE TABLE preset (name TEXT PRIMARY KEY COLLATE NOCASE, options TEXT NOT NULL)")
+            }
+            if current < 5 {
+                try database.run("ALTER TABLE frame ADD COLUMN bytes INTEGER")
+                // Apart from the frames, because a frame that renders again still has its earlier copy.
+                try database.run(
+                    """
+                    CREATE TABLE copy (
+                        job INTEGER NOT NULL REFERENCES job (id) ON DELETE CASCADE, frame INTEGER NOT NULL,
+                        digest TEXT NOT NULL, files TEXT NOT NULL, PRIMARY KEY (job, frame)) WITHOUT ROWID
+                    """)
             }
             // Only makes a question faster, so older versions don't have to know.
             try database.run("CREATE INDEX IF NOT EXISTS eventKind ON event (kind, number)")
@@ -229,15 +240,15 @@ public final class Store: @unchecked Sendable {
             _ = try database.run(
                 """
                 INSERT OR REPLACE INTO frame
-                    (job, frame, state, files, seconds, attempts, scene, digest, isChecked, reason, at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (job, frame, state, files, seconds, attempts, scene, digest, isChecked, bytes, reason, at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     Self.value(frame.job), .integer(Int64(frame.frame)), .text(frame.state.rawValue),
                     .text(try Self.json(frame.files)), frame.seconds.map { .real($0) } ?? .null,
                     .integer(Int64(frame.attempts)), frame.scene.map { .text($0) } ?? .null,
                     frame.digest.map { .text($0) } ?? .null, .integer(frame.isChecked ? 1 : 0),
-                    frame.reason.map { .text($0) } ?? .null,
+                    frame.bytes.map { .integer($0) } ?? .null, frame.reason.map { .text($0) } ?? .null,
                     Self.value(frame.at),
                 ])
         }
@@ -268,6 +279,9 @@ public final class Store: @unchecked Sendable {
     struct FrameSummary {
         var done: Int
         var averageSeconds: Double?
+        /// All of its files together, and each frame, as far as sizes are known.
+        var bytes: Int64?
+        var averageBytes: Double?
         /// The one that finished last.
         var latest: FrameRecord?
     }
@@ -276,8 +290,10 @@ public final class Store: @unchecked Sendable {
     func frameSummary(of job: JobID) throws -> FrameSummary {
         try locked { database in
             let numbers = try database.run(
-                "SELECT count(*) AS done, avg(seconds) AS average FROM frame WHERE job = ? AND state = 'done'",
-                [Self.value(job)])[0]
+                """
+                SELECT count(*) AS done, avg(seconds) AS average, sum(bytes) AS bytes, avg(bytes) AS each
+                FROM frame WHERE job = ? AND state = 'done'
+                """, [Self.value(job)])[0]
             let latest = try database.run(
                 """
                 SELECT * FROM frame WHERE job = ? AND state = 'done' ORDER BY at DESC, frame DESC LIMIT 1
@@ -285,7 +301,9 @@ public final class Store: @unchecked Sendable {
             ).first.map(Self.frame)
             return FrameSummary(
                 done: try numbers.integer("done"),
-                averageSeconds: numbers.isNull("average") ? nil : try numbers.real("average"), latest: latest)
+                averageSeconds: numbers.isNull("average") ? nil : try numbers.real("average"),
+                bytes: numbers.isNull("bytes") ? nil : Int64(try numbers.integer("bytes")),
+                averageBytes: numbers.isNull("each") ? nil : try numbers.real("each"), latest: latest)
         }
     }
 
@@ -330,6 +348,66 @@ public final class Store: @unchecked Sendable {
                 "SELECT * FROM frame WHERE job = ? AND state = 'done' AND frame IN (\(numbers)) ORDER BY frame",
                 [Self.value(job)]
             ).map(Self.frame)
+        }
+    }
+
+    // MARK: Copies
+
+    private static let isToCopy = """
+        frame.state = 'done' AND json_extract(job.request, '$.copyTo') IS NOT NULL
+        AND (copy.digest IS NULL OR (frame.digest IS NOT NULL AND copy.digest != frame.digest))
+        """
+    private static let withCopies = """
+        FROM frame JOIN job ON job.id = frame.job
+        LEFT JOIN copy ON copy.job = frame.job AND copy.frame = frame.frame
+        """
+
+    /// Jobs with finished frames that aren't copied yet, oldest first.
+    func jobsToCopy() throws -> [JobID] {
+        try locked { database in
+            // Asked every few seconds, and nearly always about no job at all.
+            let jobs = try database.run(
+                "SELECT id FROM job WHERE json_extract(request, '$.copyTo') IS NOT NULL")
+            return try jobs.map { JobID(try $0.integer("id")) }.filter { job in
+                try !database.run(
+                    "SELECT 1 \(Self.withCopies) WHERE frame.job = ? AND \(Self.isToCopy) LIMIT 1",
+                    [Self.value(job)]
+                ).isEmpty
+            }
+        }
+    }
+
+    /// Finished frames that aren't copied yet, with the contents of earlier copies.
+    func framesToCopy(of job: JobID, limit: Int) throws -> [(
+        frame: FrameRecord, earlier: [String: String]
+    )] {
+        try locked { database in
+            try database.run(
+                """
+                SELECT frame.*, copy.files AS earlier \(Self.withCopies)
+                WHERE frame.job = ? AND \(Self.isToCopy) ORDER BY frame.at, frame.frame LIMIT ?
+                """, [Self.value(job), .integer(Int64(limit))]
+            ).map {
+                (try Self.frame($0), $0.isNull("earlier") ? [:] : try Self.value(try $0.text("earlier")))
+            }
+        }
+    }
+    func copiesLeft(of job: JobID) throws -> Int {
+        try locked {
+            try $0.run(
+                "SELECT count(*) AS n \(Self.withCopies) WHERE frame.job = ? AND \(Self.isToCopy)",
+                [Self.value(job)]
+            )[0].integer("n")
+        }
+    }
+    func record(copy: FrameCopy.Copied, of frame: Int, job: JobID) throws {
+        _ = try locked {
+            try $0.run(
+                "INSERT OR REPLACE INTO copy (job, frame, digest, files) VALUES (?, ?, ?, ?)",
+                [
+                    Self.value(job), .integer(Int64(frame)), .text(copy.digest),
+                    .text(try Self.json(copy.files)),
+                ])
         }
     }
 
@@ -588,6 +666,7 @@ public final class Store: @unchecked Sendable {
             scene: row.isNull("scene") ? nil : try row.text("scene"),
             digest: row.isNull("digest") ? nil : try row.text("digest"),
             isChecked: try row.integer("isChecked") != 0,
+            bytes: row.isNull("bytes") ? nil : Int64(try row.integer("bytes")),
             reason: row.isNull("reason") ? nil : try row.text("reason"), at: date(try row.real("at")))
     }
 
