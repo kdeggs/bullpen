@@ -514,6 +514,13 @@ struct DeskTests {
         var options = JobOptions()
         options.frames = "1-240"
         #expect(try await client.ask(PresetsAsk()).presets.isEmpty)
+        _ = try await client.ask(PresetsAsk(preset: "Été", options: options))
+        #expect(try await client.ask(PresetsAsk(preset: "été")).presets.isEmpty)
+        options.every = 1
+        await #expect(throws: Problem.self) {
+            _ = try await client.ask(PresetsAsk(preset: "every one", options: options))
+        }
+        options.every = nil
         _ = try await client.ask(PresetsAsk(preset: " Final ", options: options))
         options.every = 10
         let saved = try await client.ask(PresetsAsk(preset: "final", options: options)).presets
@@ -594,6 +601,15 @@ struct DeskTests {
         }
         let details = try #require(try await client.ask(ShowAsk(job: opening)).details)
         #expect(details.bytes == 60_000_000 && details.bytesLeft == 238 * 30_000_000)
+        #expect(details.warnings == nil)
+        try store.change(opening) { $0.findings.folder = "/films/one" }
+        // Room for the frames, and not for what has to stay free beside them.
+        mac.state.withLock { $0.freeDisk = 52_000_000_000 }
+        let tight = try #require(try await client.ask(ShowAsk(job: opening)).details?.warnings?.first)
+        #expect(
+            tight.hasPrefix("The frames that are left need about 7.1 GB. Their drive has 52 GB free"),
+            "\(tight)")
+        mac.state.withLock { $0.freeDisk = nil }
         let again = try await client.ask(
             PreviewAsk(job: add("opening", from: person) { $0.frames = FrameSet(1...10) }))
         #expect(again.sizeBytes == 300_000_000 && again.bytesPerFrame == 30_000_000)

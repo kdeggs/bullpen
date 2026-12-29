@@ -15,6 +15,9 @@ public struct FrameCopy: Sendable {
         case changed(String)
         /// What was read back differs from what was written.
         case damaged(String)
+        /// The frame itself can't be read.
+        case unreadable(String)
+        /// Something about the folder or its drive, so other frames can't be copied either.
         case system(String)
 
         public var description: String {
@@ -23,6 +26,7 @@ public struct FrameCopy: Sendable {
             case .inTheWay(let file): "Another file named \(file) is in the folder for copies already"
             case .changed(let file): "\(file) has changed since it was rendered, so it wasn't copied"
             case .damaged(let file): "The copy of \(file) didn't match when it was read back"
+            case .unreadable(let words): words
             case .system(let words): words
             }
         }
@@ -92,10 +96,17 @@ public struct FrameCopy: Sendable {
                 let part = folder.appending(path: ".\(place.lastPathComponent).bullpen-copy")
                 parts.append((part, place, replaces))
                 try moves.remove(part)
-                // Contents and dates. Extra attributes would become files of their own on some drives.
-                let how = copyfile_flags_t(COPYFILE_DATA | COPYFILE_STAT | COPYFILE_EXCL | COPYFILE_NOFOLLOW)
+                // Not what else belongs to a file: a locked one couldn't be moved, and extra attributes would become files
+                // of their own on some drives.
+                let how = copyfile_flags_t(COPYFILE_DATA | COPYFILE_EXCL | COPYFILE_NOFOLLOW)
                 guard copyfile(source.appending(path: file).plainPath, part.plainPath, nil, how) == 0 else {
                     throw moves.failure(place)
+                }
+                let dates = try FileManager.default.attributesOfItem(
+                    atPath: source.appending(path: file).plainPath)
+                if let saved = dates[.modificationDate] {
+                    try? FileManager.default.setAttributes(
+                        [.modificationDate: saved], ofItemAtPath: part.plainPath)
                 }
                 try moves.flush(part)
                 guard try Self.contents(of: part) == contents[file] else { throw Problem.damaged(file) }
@@ -113,7 +124,7 @@ public struct FrameCopy: Sendable {
         } catch let problem as Problem {
             throw problem
         } catch let problem as FrameProblem {
-            throw .system("\(problem)")
+            throw .unreadable("\(problem)")
         } catch let problem as PlacementProblem {
             throw .system(problem.description)
         } catch { throw .system(error.localizedDescription) }

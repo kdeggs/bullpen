@@ -96,16 +96,21 @@ struct NewRenderTests {
                 preset: nil, environment: ["PATH": path], directory: "/usr")
             typed.sender = person
             // The command runs in the folder of the file, so there it can name the scene alone.
-            typed.command = typed.command.map { $0.hasSuffix(".blend") ? place + "/" + $0 : $0 }
+            func whole(_ words: [String]) -> [String] {
+                words.map { $0.hasSuffix(".blend") && !$0.hasPrefix("/") ? place + "/" + $0 : $0 }
+            }
+            typed.command = whole(typed.command)
             var form = NewRender()
             try form.open(JobOptions(file: Data(text.utf8)), in: place)
-            let ask = try form.ask(person, path: path)
+            var ask = try form.ask(person, path: path)
+            ask.command = whole(ask.command)
             #expect(try Wire.encode(typed) == Wire.encode(ask))
             #expect(look(ask), "\(ask)")
             // Saved again, it is still the same job.
             var again = NewRender()
             try again.open(try JobOptions(file: form.jobFile(in: place).file), in: place)
-            #expect(try Wire.encode(again.ask(person, path: path)) == Wire.encode(ask))
+            #expect(
+                try Wire.encode(again.ask(person, path: path)) == Wire.encode(form.ask(person, path: path)))
             #expect(try !String(decoding: form.jobFile(in: place).file, as: UTF8.self).contains(place))
         }
         try check(
@@ -114,6 +119,22 @@ struct NewRenderTests {
             $0.command.contains(place + "/shot 7.blend") && $0.folder == place + "/frames"
                 && $0.memoryBytes == 18 << 30
         }
+        // Blender with options of its own keeps everything, too.
+        try check(
+            #"{"command": "blender -b shot.blend -E CYCLES -a", "to": "out", "copy-to": "second", "frames": "1-9", "test-frames": "1", "no-pauses": true}"#
+        ) {
+            $0.command.contains("CYCLES") && $0.folder == place + "/out" && $0.copyTo == place + "/second"
+                && $0.testFrames?.count == 1 && $0.allowPauses == false && $0.frameCommand == nil
+        }
+        for wrong in [#"{"priority": "backgruond"}"#, #"{"every": 1}"#, #"{"rest-in-background": true}"#] {
+            var form = NewRender()
+            #expect(throws: NewRender.Incomplete.self) {
+                try form.open(JobOptions(file: Data(wrong.utf8)), in: place)
+            }
+        }
+        var waits = NewRender()
+        (waits.scene, waits.waitsFor) = (place + "/a.blend", JobID(3))
+        #expect(throws: NewRender.Incomplete.self) { _ = try waits.jobFile(in: place) }
         try check(#"{"command": "./r.sh {frame} {into}", "to": "out", "frames": "1,3", "priority": "hold"}"#)
         {
             $0.directory == place && $0.frameCommand?.count == 3 && $0.placement == .byHand(.hold)
@@ -136,7 +157,7 @@ struct NewRenderTests {
         let without = try NewJob.parse(["--", "blender", "-b", "/a.blend", "-a"])
             .ask(preset: preset, environment: [:], directory: "/work")
         #expect(without.folder == "/work/here" && without.frames?.count == 99)
-        #expect(throws: Problem.self) {
+        #expect(throws: (any Error).self) {
             _ = try NewJob.parse(["--file", "/none.json"]).ask(preset: nil, environment: [:], directory: "/")
         }
     }

@@ -1423,6 +1423,31 @@ public actor Engine {
         return (Int64(each * Double(max(0, frames.count - summary.done))), Int64(each))
     }
 
+    /// Says early that the drives will fill up. A job stops at the space that has to stay free.
+    private func spaceWarnings(_ job: JobRecord, left: Int64, each: Int64) -> [String] {
+        func drive(_ path: String) -> String {
+            let parts = path.split(separator: "/").prefix(2)
+            return parts.first == "Volumes" ? parts.joined(separator: "/") : ""
+        }
+        guard !job.state.hasEnded, let folder = job.request.folder ?? job.findings.folder else { return [] }
+        let copies = (try? store.copiesLeft(of: job.id)).map { left + Int64($0) * each } ?? left
+        let copyTo = job.request.copyTo
+        let isSame = copyTo.map { drive($0) == drive(folder) } ?? false
+        func warning(_ what: String, _ need: Int64, _ path: String) -> String? {
+            guard let free = freeSpace(path), need > 0 else { return nil }
+            let room = max(0, free - limits.lowestDiskSpace)
+            guard need > room else { return nil }
+            return "\(what) need about \(Words.disk(need)). Their drive has \(Words.disk(free)) free, and "
+                + "\(Words.disk(limits.lowestDiskSpace)) of it stay free"
+        }
+        return [
+            warning(
+                isSame ? "The frames that are left and their copies" : "The frames that are left",
+                isSame ? left + copies : left, folder),
+            isSame ? nil : copyTo.flatMap { warning("The copies that are left", copies, $0) },
+        ].compactMap(\.self)
+    }
+
     /// Who copies finished frames, if anybody does.
     public func setCopies(_ copies: Copies) { self.copies = copies }
 
@@ -1500,11 +1525,7 @@ public actor Engine {
         let size = sizeLeft(job, summary)
         details.bytesLeft = size?.left
         var warnings = job.findings.warnings ?? []
-        if let left = size?.left, let free = freeSpace(report.folder), left > free, !job.state.hasEnded {
-            warnings.append(
-                "The frames that are left need about \(Words.disk(left)), and their drive has \(Words.disk(free)) free"
-            )
-        }
+        if let size { warnings += spaceWarnings(job, left: size.left, each: size.each) }
         if let to = job.request.copyTo {
             let left = try store.copiesLeft(of: job.id)
             details.copies = .init(folder: to, frames: summary.done - left, framesLeft: left)

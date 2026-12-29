@@ -219,6 +219,20 @@ public final class Store: @unchecked Sendable {
     private var frameChanges: [JobID: Int] = [:]
     func frameChanges(of job: JobID) -> Int { locked { _ in frameChanges[job] ?? 0 } }
 
+    /// Jobs with nothing left to copy, by how many changes their frames had then. Asked every few seconds, and a job can
+    /// have 100,000 frames.
+    private var settled: [Settling: [JobID: Int]] = [:]
+    private enum Settling { case copies }
+
+    /// Only while the lock is held. Runs the question only if something has changed since nothing was due.
+    private func due<Row>(_ kind: Settling, _ job: JobID, _ find: () throws -> [Row]) rethrows -> [Row] {
+        let changes = frameChanges[job] ?? 0
+        if settled[kind]?[job] == changes { return [] }
+        let found = try find()
+        if found.isEmpty { settled[kind, default: [:]][job] = changes }
+        return found
+    }
+
     /// Only what a forecast needs, in the order the frames finished. A long job can have 100,000 of them.
     func frameTimes(of job: JobID) throws -> [(frame: Int, isDone: Bool, seconds: Double?, at: Date)] {
         try locked { database in
@@ -291,7 +305,8 @@ public final class Store: @unchecked Sendable {
         try locked { database in
             let numbers = try database.run(
                 """
-                SELECT count(*) AS done, avg(seconds) AS average, sum(bytes) AS bytes, avg(bytes) AS each
+                SELECT count(*) AS done, avg(seconds) AS average, avg(bytes) AS each,
+                CASE WHEN count(bytes) = count(*) THEN sum(bytes) END AS bytes
                 FROM frame WHERE job = ? AND state = 'done'
                 """, [Self.value(job)])[0]
             let latest = try database.run(
@@ -369,23 +384,33 @@ public final class Store: @unchecked Sendable {
             let jobs = try database.run(
                 "SELECT id FROM job WHERE json_extract(request, '$.copyTo') IS NOT NULL")
             return try jobs.map { JobID(try $0.integer("id")) }.filter { job in
-                try !database.run(
-                    "SELECT 1 \(Self.withCopies) WHERE frame.job = ? AND \(Self.isToCopy) LIMIT 1",
-                    [Self.value(job)]
-                ).isEmpty
+                try !due(.copies, job) {
+                    try database.run(
+                        "SELECT 1 \(Self.withCopies) WHERE frame.job = ? AND \(Self.isToCopy) LIMIT 1",
+                        [Self.value(job)])
+                }.isEmpty
             }
         }
     }
 
     /// Finished frames that aren't copied yet, with the contents of earlier copies.
-    func framesToCopy(of job: JobID, limit: Int) throws -> [(
+    func framesToCopy(of job: JobID, except: [Int] = [], limit: Int) throws -> [(
         frame: FrameRecord, earlier: [String: String]
     )] {
         try locked { database in
-            try database.run(
+            // A copy of the same frame by an earlier job for the same folder is one of ours as well.
+            let same = """
+                SELECT other.files FROM copy AS other JOIN job AS its ON its.id = other.job
+                WHERE other.frame = frame.frame
+                AND json_extract(its.request, '$.copyTo') = json_extract(job.request, '$.copyTo')
+                ORDER BY other.job DESC LIMIT 1
                 """
-                SELECT frame.*, copy.files AS earlier \(Self.withCopies)
-                WHERE frame.job = ? AND \(Self.isToCopy) ORDER BY frame.at, frame.frame LIMIT ?
+            return try database.run(
+                """
+                SELECT frame.*, ifnull(copy.files, (\(same))) AS earlier \(Self.withCopies)
+                WHERE frame.job = ? AND \(Self.isToCopy)
+                AND frame.frame NOT IN (\(except.map(String.init).joined(separator: ",")))
+                ORDER BY frame.at, frame.frame LIMIT ?
                 """, [Self.value(job), .integer(Int64(limit))]
             ).map {
                 (try Self.frame($0), $0.isNull("earlier") ? [:] : try Self.value(try $0.text("earlier")))

@@ -90,12 +90,58 @@ final class CopiesTests {
         let words = "Another file named 1.png is in the folder for copies already"
         #expect(await copies.problem(of: job) == words)
         #expect(there() == ["1.png": "mine"])
+        // Another service says it no second time.
+        let next = self.copies()
+        await next.copyDue()
         #expect(try store.events(of: job).map(\.text) == ["Frame 1 isn't copied yet. \(words)"])
         try FileManager.default.removeItem(at: target.appending(path: "1.png"))
+        time.withLock { $0 += 301 }
         await copies.copyDue()
         #expect(there() == ["1.png": "frame"])
         #expect(await copies.problem(of: job) == nil)
         #expect(try store.events(of: job).last?.text == "Frames are copied again")
+    }
+
+    @Test("One frame that can't be copied holds up no other one")
+    func oneBad() async throws {
+        let job = try job(copyTo: target.path)
+        for frame in 1...10 { try finish(frame, of: job, "frame \(frame)") }
+        try Data("painted over".utf8).write(to: frames.appending(path: "2.png"))
+        try FileManager.default.removeItem(at: frames.appending(path: "5.png"))
+        let copies = copies()
+        await copies.copyDue()
+        await copies.copyDue()
+        #expect(there().count == 8 && there()["2.png"] == nil)
+        #expect(
+            await copies.problem(of: job) == "2.png has changed since it was rendered, so it wasn't copied")
+        #expect(try store.copiesLeft(of: job) == 2)
+    }
+
+    @Test("A later job for the same folders replaces the copies of the one before")
+    func laterJob() async throws {
+        let first = try job(copyTo: target.path)
+        try finish(1, of: first, "first")
+        await copies().copyDue()
+        let second = try job(copyTo: target.path)
+        try finish(1, of: second, "second")
+        await copies().copyDue()
+        #expect(there() == ["1.png": "second"])
+        #expect(try store.copiesLeft(of: second) == 0)
+    }
+
+    @Test("A locked frame is copied, and the copy isn't locked")
+    func locked() async throws {
+        let job = try job(copyTo: target.path)
+        try finish(1, of: job, "frame")
+        try FileManager.default.setAttributes(
+            [.immutable: true], ofItemAtPath: frames.appending(path: "1.png").path)
+        defer {
+            try? FileManager.default.setAttributes(
+                [.immutable: false], ofItemAtPath: frames.appending(path: "1.png").path)
+        }
+        await copies().copyDue()
+        #expect(there() == ["1.png": "frame"])
+        try Data("mine".utf8).write(to: target.appending(path: "1.png"))
     }
 
     @Test("Without the drive, nothing is made in its place")

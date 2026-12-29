@@ -649,14 +649,18 @@ public actor Desk {
             guard 1...100 ~= name.count, !name.contains(where: \.isNewline) else {
                 throw Problem(.badRequest, "The name of a preset has 1 to 100 characters, on one line")
             }
+            // As people read names, and not only for plain letters.
+            let same = try store.presets().map(\.name).filter {
+                $0.localizedCaseInsensitiveCompare(name) == .orderedSame
+            }
             if let options = ask.options {
                 try options.checkPreset()
                 try check(note: options.note)
+                for old in same { try store.deletePreset(old) }
                 try store.save(Preset(name: name, options: options))
             } else {
-                let known = try store.presets().contains { $0.name.lowercased() == name.lowercased() }
-                guard known else { throw Problem(.badRequest, "There is no preset \"\(name)\"") }
-                try store.deletePreset(name)
+                guard !same.isEmpty else { throw Problem(.badRequest, "There is no preset \"\(name)\"") }
+                for old in same { try store.deletePreset(old) }
             }
         }
         return .init(presets: try store.presets())

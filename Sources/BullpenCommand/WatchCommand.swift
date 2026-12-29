@@ -28,7 +28,7 @@ struct WatchCommand: AsyncParsableCommand {
 
     func run() async throws {
         let path = JobOptions.whole(folder, in: FileManager.default.currentDirectoryPath)
-        let wanted = try frames.map { try JobOptions.frames($0, "--frames") }
+        let wanted = try typed { try frames.map { try JobOptions.frames($0, "--frames") } }
         let style = Style.usual()
         let began = Date()
         let start = try since.map { began - (try seconds($0)) }

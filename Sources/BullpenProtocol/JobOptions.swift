@@ -141,7 +141,15 @@ public struct JobOptions: Codable, Hashable, Sendable {
         ask.frames = try set(frames, "--frames")
         ask.testFrames = try set(testFrames, "--test-frames")
         ask.firstFrames = try set(firstFrames, "--first-frames")
-        ask.everyNth = every
+        if let every {
+            guard 2...10_000 ~= every else {
+                throw Problem(.badRequest, "Every nth frame takes a number from 2 to 10,000, such as 10")
+            }
+            ask.everyNth = every
+        }
+        guard restInBackground != true || testFrames != nil || firstFrames != nil || every != nil else {
+            throw Problem(.badRequest, "Say which frames come first, so that it is clear what the rest is")
+        }
         ask.restInBackground = restInBackground == true ? true : nil
         ask.expectedSeconds = try estimate.map(Self.seconds)
         ask.memoryBytes = try memory.map(Self.memory)
@@ -152,15 +160,20 @@ public struct JobOptions: Codable, Hashable, Sendable {
         ask.note = note
     }
 
-    /// Says what is wrong before a preset is saved, and not when somebody uses it.
+    /// Says what is wrong before somebody uses it.
+    @discardableResult
+    public func check() throws -> AddAsk {
+        var ask = AddAsk(command: [], directory: "/", environment: [:], sender: Sender(name: ""))
+        try apply(to: &ask, in: "/")
+        return ask
+    }
+
     public func checkPreset() throws {
         guard command == nil, name == nil else {
             throw Problem(.badRequest, "A preset is for many jobs, so it has no command and no job name")
         }
         guard !isEmpty else { throw Problem(.badRequest, "A preset needs at least one option") }
-        var ask = AddAsk(command: [], directory: "/", environment: [:], sender: Sender(name: ""))
-        try apply(to: &ask, in: "/")
-        if case .byHand(.after)? = ask.placement {
+        if case .byHand(.after)? = try check().placement {
             throw Problem(
                 .badRequest, "A preset can't stand behind one job. Choose the place when you add a job")
         }

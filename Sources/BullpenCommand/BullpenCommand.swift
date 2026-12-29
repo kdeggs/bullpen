@@ -241,6 +241,11 @@ struct JobArgument: ParsableArguments {
     var id: JobID { JobID(job) }
 }
 
+/// Reads something that was typed. What is wrong with it is said along with the way to the help.
+func typed<Value>(_ work: () throws -> Value) throws -> Value {
+    do { return try work() } catch let problem as Problem { throw ValidationError(problem.message) }
+}
+
 func seconds(_ text: String) throws -> Double {
     guard let seconds = TypedAmount.seconds(text), seconds > 0 else {
         throw ValidationError("\"\(text)\" isn't a time. Use something like 40s, 9m or 1h30m")

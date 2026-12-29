@@ -403,7 +403,7 @@ private struct PresetMenu: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(
-                "It keeps the frames, their order and the priority. The scene and the output folder stay with each job."
+                "It keeps the frames, their order and the priority. The scene and the folders stay with each job."
             )
         }
     }

@@ -434,7 +434,7 @@ struct PriorityCommand: AsyncParsableCommand {
     @OptionGroup var common: Common
 
     func run() async throws {
-        let placement = try JobOptions.placement(place)
+        let placement = try typed { try JobOptions.placement(place) }
         let ask = PriorityAsk(job: job.id, placement: placement, sender: who.sender, why: why.text)
         let report = try await WhyOption.explain(common) { try await Service.ask(ask) }
         if common.json { return try printJSON(report) }

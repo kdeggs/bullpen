@@ -66,6 +66,8 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         /// When the Mac was last hot, or short of memory, while the job rendered.
         public var hotAt: Date?
         public var shortOfMemoryAt: Date?
+        /// The drive that copies go to. Another one with the same name isn't used.
+        public var copyDrive: String?
         /// What the owner should know about the output folder.
         public var warnings: [String]?
         /// The drive the frames go to. Another one with the same name isn't used.

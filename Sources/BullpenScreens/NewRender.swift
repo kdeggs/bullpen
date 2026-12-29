@@ -66,7 +66,13 @@ struct NewRender: Equatable {
     struct Incomplete: Error, Equatable { var sentence: String }
 
     /// Whether the job renders frame by frame, so that it can be split, resumed and paused.
-    var hasFrames: Bool { source == .blender || source == .command && command.contains("{frame") }
+    var hasFrames: Bool { source == .blender || hasFrameCommand || isBlenderCommand }
+    private var hasFrameCommand: Bool { source == .command && command.contains("{frame") }
+    /// Blender with options of its own. The scene knows its frames and its folder.
+    private var isBlenderCommand: Bool {
+        source == .command
+            && (try? CommandLineText.words(command)).map(CommandLineText.isBlenderRender) == true
+    }
 
     /// Without any, there is no rest that could run later.
     var hasEarlyFrames: Bool {
@@ -79,7 +85,7 @@ struct NewRender: Equatable {
         let (words, directory) = try program()
         let found = CommandLineText.found(words, path: path)
         var ask = AddAsk(command: found, directory: directory, environment: ["PATH": path], sender: sender)
-        if source == .command, hasFrames { ask.frameCommand = found }
+        if hasFrameCommand { ask.frameCommand = found }
         do { try options(in: directory).apply(to: &ask, in: directory) } catch let problem as Problem {
             throw Incomplete(sentence: problem.message)
         }
@@ -105,7 +111,7 @@ struct NewRender: Equatable {
         guard hasFrames else { return options }
         options.to = folder.allSatisfy(\.isWhitespace) ? nil : Self.whole(folder, in: directory)
         options.copyTo = copyTo.allSatisfy(\.isWhitespace) ? nil : Self.whole(copyTo, in: directory)
-        if source == .command {
+        if hasFrameCommand {
             guard options.frames != nil else { throw Incomplete(sentence: "Say which frames to render") }
             guard options.to != nil else { throw Incomplete(sentence: "Choose an output folder") }
         }
@@ -168,6 +174,9 @@ struct NewRender: Equatable {
 
     /// Fills in the whole form from a job file, which starts everything from its own folder.
     mutating func open(_ options: JobOptions, in directory: String) throws {
+        do { try options.check() } catch let problem as Problem {
+            throw Incomplete(sentence: problem.message)
+        }
         var options = options
         options.to = options.to.map { JobOptions.whole($0, in: directory) }
         options.copyTo = options.copyTo.map { JobOptions.whole($0, in: directory) }
@@ -189,6 +198,9 @@ struct NewRender: Equatable {
     /// move.
     func jobFile(in directory: String) throws -> JobOptions {
         let (words, runsIn) = try program()
+        guard waitsFor == nil else {
+            throw Incomplete(sentence: "A job file can't wait for one job. Choose None under Wait for")
+        }
         guard source != .command || runsIn == directory else {
             throw Incomplete(sentence: "Save it in the folder that the command runs in")
         }

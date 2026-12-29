@@ -100,9 +100,16 @@ struct NewJob: ParsableArguments {
         return try ask(preset: found.options)
     }
 
+    /// A mistake comes with the way to the help of the command, whether it was typed or stands in a file.
     func ask(
         preset: JobOptions?, environment: [String: String] = ProcessInfo.processInfo.environment,
         directory: String = FileManager.default.currentDirectoryPath
+    ) throws -> AddAsk {
+        try typed { try read(preset: preset, environment: environment, directory: directory) }
+    }
+
+    private func read(
+        preset: JobOptions?, environment: [String: String], directory: String
     ) throws -> AddAsk {
         var typed = render.options
         typed.name = name
