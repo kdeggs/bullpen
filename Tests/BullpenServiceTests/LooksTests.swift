@@ -90,6 +90,18 @@ final class LooksTests {
         #expect(try await engine.frames(of: job, since: nil).frames?[3].flags == nil)
     }
 
+    @Test("A frame that is gone holds up no other one")
+    func missing() async throws {
+        let (job, engine) = (try job(), try engine())
+        for frame in 1...12 { try finish(frame, of: job, gray: 0.4) }
+        try FileManager.default.removeItem(at: frames.appending(path: "2.png"))
+        let looks = looks()
+        while await looks.lookAtDue() {}
+        let seen = try store.framesWithLooks(of: job)
+        #expect(seen.allSatisfy(\.isSeen) && seen.filter { $0.look == nil }.map(\.frame.frame) == [2])
+        #expect(try await engine.frames(of: job, since: nil).framesLeft == 0)
+    }
+
     @Test("Older jobs wait until somebody asks, and a folder that is away is tried again")
     func rests() async throws {
         let old = try job(startedAt: time.withLock { $0 }.addingTimeInterval(-30 * 86400))

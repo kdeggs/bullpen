@@ -21,6 +21,9 @@ struct FrameChecksTests {
         }
         return FrameLook(width: size.0, height: size.1, flat: flat, brightness: light, small: small)
     }
+    private func black(_ flat: FrameLook.Flat = .oneColor) -> FrameLook {
+        FrameLook(width: 1920, height: 1080, flat: flat, brightness: 0, small: Data(count: 32 * 18 * 3))
+    }
     private func shot(_ count: Int = 60, _ change: (Int, inout FrameChecks.Facts) -> Void = { _, _ in })
         -> [FrameChecks.Facts]
     {
@@ -41,8 +44,8 @@ struct FrameChecksTests {
             switch frame {
             case 5: facts.damage = "It ends too early"
             case 10: facts.look = look(0.17, size: (960, 540))
-            case 15: facts.look?.flat = .transparent
-            case 20: facts.look?.flat = .oneColor
+            case 15: facts.look = black(.transparent)
+            case 20: facts.look = black()
             case 25: facts.look = look(0.95)
             case 30: facts.wasReset = true
             case 35: facts.isOlder = true
@@ -80,6 +83,44 @@ struct FrameChecksTests {
             kinds(shot { frame, facts in facts.seconds = Double([60, 95, 70, 120, 64][frame % 5]) }).isEmpty,
             "always different")
         #expect(kinds(shot { _, facts in facts.look = look(0.5) }).isEmpty, "a still")
+    }
+
+    @Test("Two bad frames in a row stand out, also in animation on twos")
+    func two() {
+        let pair = shot { frame, facts in if [25, 26].contains(frame) { facts.look = look(0.95) } }
+        #expect(kinds(pair) == [25: [.jump], 26: [.jump]])
+        let twos = shot { frame, facts in
+            facts.look = [25, 26].contains(frame) ? look(0.95) : look(Double((frame + 1) / 2) / 30)
+        }
+        #expect(kinds(twos) == [25: [.jump], 26: [.jump]])
+    }
+
+    @Test("Black at the ends of a fade and an empty overlay are meant, and a black frame in between isn't")
+    func fades() {
+        func gray(_ value: Double) -> FrameLook {
+            let small = Data((0..<32 * 18 * 3).map { UInt8(max(0, min(255, value * 255 + Double($0 % 7)))) })
+            return FrameLook(width: 1920, height: 1080, flat: nil, brightness: value, small: small)
+        }
+        func fade(_ flat: FrameLook.Flat, _ broken: Int? = nil) -> [FrameChecks.Facts] {
+            shot { frame, facts in
+                let light = min(1, Double(min(frame, 61 - frame) - 4) / 12)
+                facts.look = light <= 0 || frame == broken ? black(flat) : gray(0.6 * light)
+            }
+        }
+        #expect(kinds(fade(.oneColor)).isEmpty)
+        #expect(kinds(fade(.transparent)).isEmpty)
+        #expect(kinds(fade(.oneColor, 30)) == [30: [.oneColor]])
+        let start = shot { frame, facts in facts.look = frame == 1 ? black() : gray(0.5) }
+        #expect(kinds(start) == [1: [.oneColor]])
+        #expect(kinds(shot(6) { _, facts in facts.look = black() }).count == 6)
+    }
+
+    @Test("The first frame may take longer, because the program prepares the scene with it")
+    func first() {
+        #expect(
+            kinds(shot { frame, facts in if frame == 1 { (facts.seconds, facts.isFirst) = (160, true) } })
+                .isEmpty)
+        #expect(kinds(shot { frame, facts in if frame == 1 { facts.seconds = 160 } }) == [1: [.slow]])
     }
 
     @Test("With few frames, or gaps between them, it says only what it can know")

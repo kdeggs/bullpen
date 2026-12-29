@@ -422,8 +422,17 @@ public final class Store: @unchecked Sendable {
         }
     }
 
+    struct SeenFrame: Sendable {
+        var frame: FrameRecord
+        fileprivate var text: String?
+        var isSeen: Bool
+        /// Taken apart only when somebody needs it, because that takes a moment for a long job, and the queue file is locked
+        /// while it is read.
+        var look: FrameLook? { text.flatMap { try? Store.value($0) } }
+    }
+
     /// Every finished frame with its look, by number.
-    func framesWithLooks(of job: JobID) throws -> [(frame: FrameRecord, look: FrameLook?, isSeen: Bool)] {
+    func framesWithLooks(of job: JobID) throws -> [SeenFrame] {
         try locked { database in
             try database.run(
                 """
@@ -432,9 +441,8 @@ public final class Store: @unchecked Sendable {
                 """, [Self.value(job)]
             ).map { row in
                 let isSeen = try row.integer("isToSee") == 0
-                let look: FrameLook? =
-                    isSeen && !row.isNull("seen") ? try Self.value(try row.text("seen")) : nil
-                return (try Self.frame(row), look, isSeen)
+                let text = isSeen && !row.isNull("seen") ? try row.text("seen") : nil
+                return SeenFrame(frame: try Self.frame(row), text: text, isSeen: isSeen)
             }
         }
     }

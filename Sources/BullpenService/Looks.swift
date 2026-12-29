@@ -9,6 +9,8 @@ public actor Looks {
     private let clock: @Sendable () -> Date
     /// A folder that can't be read right now, and when to try again.
     private var rests: [JobID: Date] = [:]
+    /// The frame that the drive gave no answer about.
+    private var silent: [JobID: Int] = [:]
     /// Older jobs that somebody asked about.
     private var wanted: Set<JobID> = []
     private static let mostAtOnce = 10
@@ -41,17 +43,25 @@ public actor Looks {
             }
             let place = URL(filePath: folder, directoryHint: .isDirectory)
             let result = await DriveWork.shared.run(in: place, patience: .seconds(60), wait: .init()) {
-                let url = place.appending(path: file)
-                // A drive that is away says nothing about the frame.
-                guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else {
-                    throw FrameProblem(file: file, kind: .missing)
+                func isThere(_ url: URL) -> Bool {
+                    FileManager.default.fileExists(atPath: url.path(percentEncoded: false))
                 }
-                return FrameLook.read(url)
+                // A drive that is away says nothing about the frame.
+                guard isThere(place) else { throw FrameProblem(file: file, kind: .missing) }
+                let url = place.appending(path: file)
+                // Somebody may have moved one frame away. The others are still there to be looked at.
+                return isThere(url) ? FrameLook.read(url) : nil
             }
             if case .success(let look)? = result {
-                rests[frame.job] = nil
+                (rests[frame.job], silent[frame.job]) = (nil, nil)
                 try? store.record(look: look, of: frame)
             } else {
+                if result == nil {
+                    // Twice the same one: something is wrong with it, and it must not hold up the others.
+                    if silent.updateValue(frame.frame, forKey: frame.job) == frame.frame {
+                        try? store.record(look: nil, of: frame)
+                    }
+                }
                 rests[frame.job] = clock().addingTimeInterval(300)
             }
         }

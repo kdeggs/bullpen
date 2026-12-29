@@ -114,7 +114,8 @@ struct WatchCommand: AsyncParsableCommand {
             guard !name.hasPrefix("."),
                 let match = name.firstMatch(
                     of: /(\d+)\.(?:png|jpe?g|tiff?|exr|webp|bmp|tga|dpx|hdr|cin|jp2)$/.ignoresCase()),
-                let frame = Int(match.1)
+                // A longer number is a date or a name, and no frame.
+                let frame = Int(match.1), frame <= FrameSet.frameNumberLimit
             else { return nil }
             var info = stat()
             guard stat(folder + "/" + name, &info) == 0, info.st_size > 0 else { return nil }

@@ -583,7 +583,14 @@ final class EndToEndTests: Sendable {
         for frame in [2, 4] {
             try FileManager.default.removeItem(at: shot.appending(path: "a_000\(frame).png"))
         }
-        #expect(try await bullpen("check", "shot", variables: nowhere).code == 0)
+        // Nothing is wrong with the others, but three are missing in between.
+        let gaps = try await bullpen("check", "shot", variables: nowhere)
+        #expect(gaps.code == 1 && gaps.output.contains("3 passed") && gaps.output.contains("2,4-5"))
+        try FileManager.default.moveItem(
+            at: shot.appending(path: "a_0006.png"), to: shot.appending(path: "a_0005.png"))
+        // Not a frame number.
+        try Data("x".utf8).write(to: shot.appending(path: "b_9223372036854775807.png"))
+        #expect(try await bullpen("check", "shot", variables: nowhere).code == 0, "every second frame")
         #expect(try await bullpen("check", "nothing", variables: nowhere).aside.contains("can't be opened"))
     }
 

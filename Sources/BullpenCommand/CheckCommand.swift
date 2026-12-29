@@ -14,7 +14,7 @@ struct CheckCommand: AsyncParsableCommand {
 
               bullpen check ~/Renders/opening
 
-            Exit codes: 0 nothing found, 1 something to look at.
+            Exit codes: 0 nothing found, 1 something to look at, or frames that are missing in between.
             """)
     @Argument(help: "The folder with the frames.") var folder: String
     @OptionGroup var common: Common
@@ -49,7 +49,9 @@ struct CheckCommand: AsyncParsableCommand {
         }
         let report = await Self.check(files.map { ($0.name, $0.frame) }, in: URL(filePath: path))
         if common.json { try printJSON(report) } else { Out.line(Self.text(report, path, .usual())) }
-        if report.sequences.contains(where: { !$0.found.isEmpty }) { throw Ended(.failed) }
+        if report.sequences.contains(where: { !$0.found.isEmpty || $0.missing != nil }) {
+            throw Ended(.failed)
+        }
     }
 
     static func check(_ files: [(name: String, frame: Int)], in folder: URL) async -> Report {
@@ -82,11 +84,17 @@ struct CheckCommand: AsyncParsableCommand {
         let sequences = Dictionary(grouping: all) { pattern($0.name) }
         return Report(
             sequences: sequences.sorted { $0.key < $1.key }.map { name, frames in
-                let frames = frames.sorted { $0.frame < $1.frame }
+                var frames = frames.sorted { $0.frame < $1.frame }
+                frames[0].facts.isFirst = true
                 let flags = FrameChecks.flags(frames.map(\.facts))
                 let numbers = FrameSet(frames.map(\.frame))
-                let missing = FrameSet(ranges: [frames.first!.frame...frames.last!.frame]).subtracting(
-                    numbers)
+                // Every tenth frame of a shot, for example, is complete as it is.
+                let steps = Set(zip(frames.dropFirst(), frames).map { $0.frame - $1.frame })
+                let isEven = steps.count == 1 && frames.count > 2
+                let missing =
+                    isEven
+                    ? FrameSet()
+                    : FrameSet(ranges: [frames.first!.frame...frames.last!.frame]).subtracting(numbers)
                 let usual = frames.first { $0.file != nil && flags[$0.frame] == nil } ?? frames[0]
                 return Sequence(
                     name: name, frames: numbers, missing: missing.isEmpty ? nil : missing,

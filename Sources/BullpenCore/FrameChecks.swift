@@ -87,10 +87,13 @@ public enum FrameChecks {
         public var damage: String?
         public var wasReset: Bool
         public var isOlder: Bool
+        /// The program did it first, and prepared the scene for all others.
+        public var isFirst: Bool
         public init(
             frame: Int, seconds: Double? = nil, look: FrameLook? = nil, damage: String? = nil,
-            wasReset: Bool = false, isOlder: Bool = false
+            wasReset: Bool = false, isOlder: Bool = false, isFirst: Bool = false
         ) {
+            self.isFirst = isFirst
             self.frame = frame
             self.seconds = seconds
             self.look = look
@@ -121,14 +124,15 @@ public enum FrameChecks {
                         ))
                 }
                 switch look.flat {
-                case .transparent?: found.append(.init(.transparent))
-                case .oneColor?: found.append(.init(.oneColor))
+                case let flat? where !isFade(at: index, frames, changes):
+                    found.append(.init(flat == .transparent ? .transparent : .oneColor))
+                case _?: break
                 case nil: if isJump(at: index, frames, changes) { found.append(.init(.jump)) }
                 }
             }
             if one.wasReset { found.append(.init(.gpuReset)) }
             if one.isOlder { found.append(.init(.olderScene)) }
-            if let usual = slowBeside(index, frames), let seconds = one.seconds {
+            if !one.isFirst, let usual = slowBeside(index, frames), let seconds = one.seconds {
                 found.append(.init(.slow, "\(Words.clock(seconds)), adjacent frames \(Words.clock(usual))"))
             }
             if !found.isEmpty { flags[one.frame] = found }
@@ -158,21 +162,43 @@ public enum FrameChecks {
         }
     }
 
-    /// A cut or a fast move changes the picture and stays changed. One frame that differs from both sides, while these look
-    /// alike, is something else.
+    /// A cut or a fast move changes the picture and stays changed. One or two frames that differ from both sides, while
+    /// these look alike, are something else. Two, because animation often holds each picture for two frames.
     private static func isJump(at index: Int, _ frames: [Facts], _ changes: [Double?]) -> Bool {
-        guard index + 1 < frames.count, let into = changes[index], let out = changes[index + 1],
-            let before = frames[index - 1].look,
-            let after = frames[index + 1].look
+        [index...index, index - 1...index, index...index + 1].contains { stands($0, apart: frames, changes) }
+    }
+
+    private static func stands(_ run: ClosedRange<Int>, apart frames: [Facts], _ changes: [Double?]) -> Bool {
+        guard run.lowerBound > 0, run.upperBound + 1 < frames.count,
+            (run.lowerBound...run.upperBound + 1).allSatisfy({ changes[$0] != nil }),
+            let before = frames[run.lowerBound - 1].look, let after = frames[run.upperBound + 1].look
         else { return false }
-        let least = min(into, out)
+        let least = run.compactMap { frames[$0].look }.reduce(1.0) {
+            min($0, $1.change(from: before), $1.change(from: after))
+        }
         guard least > 0.03, after.change(from: before) < 0.4 * least else { return false }
         // In a shot that flickers all the time, one more flicker is nothing.
-        let near = (max(1, index - 10)...min(frames.count - 1, index + 11)).filter {
-            $0 != index && $0 != index + 1
+        let near = (max(1, run.lowerBound - 10)...min(frames.count - 1, run.upperBound + 11)).filter {
+            $0 < run.lowerBound || $0 > run.upperBound + 1
         }
-        let usual = middle(near.compactMap { changes[$0] }) ?? 0
-        return least > 5 * usual
+        return least > 5 * (middle(near.compactMap { changes[$0] }) ?? 0)
+    }
+
+    /// Black at the end of a fade is meant to be there, and so is an overlay before its first picture comes in. The frames
+    /// beside it change about as much from one to the next as the last one does into it.
+    private static func isFade(at index: Int, _ frames: [Facts], _ changes: [Double?]) -> Bool {
+        var (first, last) = (index, index)
+        while first > 0, changes[first] != nil, frames[first - 1].look?.flat != nil { first -= 1 }
+        while last + 1 < frames.count, changes[last + 1] != nil, frames[last + 1].look?.flat != nil {
+            last += 1
+        }
+        func goesOn(_ into: Int, _ beyond: Int) -> Bool {
+            guard changes.indices.contains(into), changes.indices.contains(beyond), let step = changes[into],
+                let next = changes[beyond]
+            else { return false }
+            return next > 0.002 && step <= 2 * next
+        }
+        return goesOn(first, first - 1) || goesOn(last + 1, last + 2)
     }
 
     // MARK: Time

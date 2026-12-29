@@ -1450,24 +1450,27 @@ public actor Engine {
     }
 
     private static func checked(
-        _ known: [(frame: FrameRecord, look: FrameLook?, isSeen: Bool)], _ duringReset: FrameSet,
+        _ known: [Store.SeenFrame], _ duringReset: FrameSet,
         scene: String?,
         size: (Int, Int)?, in folder: String?
     ) -> [FramesAsk.Frame] {
         let resets = Set(duringReset.frames)
+        let first = known.min { $0.frame.at < $1.frame.at }?.frame.frame
         let facts = known.map { one in
             FrameChecks.Facts(
                 frame: one.frame.frame, seconds: one.frame.seconds, look: one.look,
                 wasReset: resets.contains(one.frame.frame),
-                isOlder: scene != nil && one.frame.scene != nil && one.frame.scene != scene)
+                isOlder: scene != nil && one.frame.scene != nil && one.frame.scene != scene,
+                isFirst: one.frame.frame == first)
         }
         let flags = FrameChecks.flags(facts, size: size.map { (width: $0.0, height: $0.1) })
-        return zip(known, FrameChecks.changes(facts)).map { one, change in
+        return zip(zip(known, facts), FrameChecks.changes(facts)).map { pair, change in
+            let (one, facts) = pair
             let shown = shown(one.frame, in: folder)
             return FramesAsk.Frame(
                 frame: shown.frame, file: shown.file, seconds: shown.seconds, at: shown.at,
                 bytes: one.frame.bytes,
-                tries: one.frame.attempts, flags: flags[shown.frame], brightness: one.look?.brightness,
+                tries: one.frame.attempts, flags: flags[shown.frame], brightness: facts.look?.brightness,
                 change: change, isChecked: one.frame.isChecked)
         }
     }
