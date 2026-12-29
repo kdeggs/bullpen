@@ -1,5 +1,7 @@
 name: Check
 
+# Every pull request gets the cheap check. The one on a Mac starts by hand, because Macs use up the free minutes of a
+# private repository about ten times as fast:  gh workflow run check.yml --ref <branch>
 on:
   pull_request:
   workflow_dispatch:
@@ -8,39 +10,24 @@ permissions:
   contents: read
 
 concurrency:
-  group: check-${{ github.ref }}
+  group: check-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  # Cheap and always runs. It looks for secrets and home folder paths, and decides whether the Mac job is needed.
   # Private names are only checked by `make check` on a contributor's own Mac, because that list isn't published.
   text:
-    name: secrets and scope
+    name: secrets
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    outputs:
-      code: ${{ steps.changed.outputs.code }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
       - run: ./scripts/check-private.sh
-      - id: changed
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-        run: |
-          if [ -z "$BASE" ] || git diff --name-only "$BASE"...HEAD |
-            grep -qE '^(Sources|Tests|App|Programs|scripts)/|^(Package\.|Makefile|\.swift-format|\.github/workflows/)'; then
-            echo "code=true" >>"$GITHUB_OUTPUT"
-          else
-            echo "code=false" >>"$GITHUB_OUTPUT"
-          fi
 
   mac:
     name: build and test
-    needs: text
-    if: needs.text.outputs.code == 'true'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: xcode-27
     timeout-minutes: 20
     steps:

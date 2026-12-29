@@ -18,7 +18,7 @@ You need an Apple silicon Mac with macOS 26 or newer, and Xcode 27. Then run `ma
 
 1. Branch from `main` and keep to one topic.
 2. Add a test that fails without your change.
-3. Run `make check`.
+3. Run `make check`. GitHub checks pull requests only for secrets and home folder paths. A maintainer runs `make check` there before a release.
 4. Add a line under "Unreleased" in [CHANGELOG.md](CHANGELOG.md) if a user would notice the change.
 5. Fill in the pull request template, including how you tested it.
 
