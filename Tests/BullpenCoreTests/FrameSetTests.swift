@@ -10,7 +10,9 @@ struct FrameSetTests {
         arguments: [
             ("1-240", "1-240", 240), ("7", "7", 1), ("1, 60, 120", "1,60,120", 3), ("5-7,1-4", "1-7", 7),
             ("1-10x3", "1,4,7,10", 4), (" 1 - 10 x 3 , 12 ", "1,4,7,10,12", 5), ("-5--3", "-5--3", 3),
-            ("-2-2", "-2-2", 5), ("3,3,2-4", "2-4", 3),
+            ("-2-2", "-2-2", 5), ("3,3,2-4", "2-4", 3), ("1-19x2", "1-19x2", 10),
+            ("1-17x2", "1,3,5,7,9,11,13,15,17", 9),
+            ("5,1-30x3,40-41", "1,4-5,7,10,13,16,19,22,25,28,40-41", 13), ("-9-99x4", "-9-99x4", 28),
         ])
     func parses(text: String, plain: String, count: Int) throws {
         let set = try FrameSet(parsing: text)
@@ -48,6 +50,38 @@ struct FrameSetTests {
             #expect(Array(x.union(y).frames) == a.union(b).sorted())
             #expect(Array(x.subtracting(y).frames) == a.subtracting(b).sorted())
             #expect((-25...45).allSatisfy { x.contains($0) == a.contains($0) })
+        }
+    }
+
+    @Test(
+        "Long lists with gaps are written in short form where that is possible, and read quickly in any case")
+    func long() throws {
+        let clock = ContinuousClock()
+        let even = try FrameSet(parsing: "1-1000000x2")
+        #expect(even.count == 500_000 && even.description == "1-999999x2")
+        // Every third one is missing, so no short form fits.
+        let uneven = FrameSet((0..<600_000).filter { $0 % 3 != 0 })
+        let text = uneven.description
+        var read = FrameSet()
+        let took = try clock.measure { read = try FrameSet(parsing: text) }
+        #expect(read == uneven)
+        #expect(took < .seconds(10), "\(took)")
+    }
+
+    @Test("Writing and reading gives the same set, whatever the gaps")
+    func roundTrip() throws {
+        var random = SeededRandom(seed: 7)
+        for _ in 0..<300 {
+            var frames = Set<Int>()
+            for _ in 0..<Int.random(in: 1...4, using: &random) {
+                let (start, step) = (
+                    Int.random(in: -40...40, using: &random), Int.random(in: 1...5, using: &random)
+                )
+                frames.formUnion(
+                    stride(from: start, to: start + step * Int.random(in: 1...16, using: &random), by: step))
+            }
+            let set = FrameSet(frames)
+            #expect(try FrameSet(parsing: set.description) == set, "\(set)")
         }
     }
 
