@@ -10,7 +10,7 @@ public protocol Performance: Sendable {
     ///
     /// - Parameters:
     ///   - willRun: Called for every program before it runs. A program that isn't on record must not run.
-    ///   - shouldPause: Asked between two frames.
+    ///   - shouldPause: Asked between two frames, and before something that failed is tried again.
     func run(
         willRun: @escaping ChildProcess.WillRun, shouldPause: @escaping @Sendable () async -> Bool
     ) async -> JobRun.Outcome
@@ -22,6 +22,12 @@ public protocol Performance: Sendable {
     var isLoaded: Bool { get async }
     /// The frame that is rendering. Can be read at any moment without waiting.
     var current: JobRun.Current? { get }
+    /// Whether it asks `shouldPause` because something failed and is about to be tried again.
+    var isRetrying: Bool { get }
+}
+
+extension Performance {
+    public nonisolated var isRetrying: Bool { false }
 }
 
 extension JobRun: Performance {}
@@ -158,6 +164,7 @@ public actor CommandRun: Performance {
     private var isInterrupted = false
     private var rest = Rest()
     private let wait = DriveWork.Wait()
+    private var failures = 0
 
     public init(_ setup: ChildProcess.Setup, retries: Int = 3, pauseBeforeRetry: Duration = .seconds(10)) {
         self.setup = setup
@@ -176,8 +183,14 @@ public actor CommandRun: Performance {
         // Asked once, because it can't pause later.
         if await shouldPause() { return .paused }
         var last = ChildProcess.Ending.exited(0)
-        for attempt in 0...retries {
-            if attempt > 0, !isInterrupted { await rest.begin(pauseBeforeRetry).value }
+        let before = failures
+        for attempt in before...max(before, retries) {
+            if attempt > before, !isInterrupted {
+                await rest.begin(pauseBeforeRetry).value
+                // Such as after a GPU reset, which could use up every retry otherwise.
+                failures = attempt
+                if !isInterrupted, await shouldPause() { return .paused }
+            }
             if isInterrupted { return .interrupted }
             do {
                 let started = try await ChildProcess.launch(setup, wait: wait, willRun: willRun)

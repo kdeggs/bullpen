@@ -20,7 +20,7 @@ public final class Store: @unchecked Sendable {
     }
 
     /// The version of the tables. A newer Bullpen adds steps to `prepare`, and never changes an old one.
-    private static let version = 1
+    private static let version = 2
 
     /// - Parameter patience: How long an earlier service may take to let go of the queue.
     public init(folder: URL, patience: Duration = .seconds(5)) throws {
@@ -77,6 +77,7 @@ public final class Store: @unchecked Sendable {
                 try database.run("CREATE INDEX eventJob ON event (job, number)")
                 try database.run("CREATE TABLE setting (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
             }
+            if current < 2 { try database.run("CREATE TABLE gpuReset (at REAL PRIMARY KEY)") }
             try database.run("PRAGMA user_version = \(version)")
         }
     }
@@ -234,6 +235,17 @@ public final class Store: @unchecked Sendable {
                     kind: try Self.state(try row.text("kind")), text: try row.text("text"))
             }
         }
+    }
+
+    // MARK: GPU resets
+
+    public func record(gpuReset at: Date) throws {
+        try locked { try $0.run("INSERT OR IGNORE INTO gpuReset (at) VALUES (?)", [Self.value(at)]) }
+    }
+
+    /// Oldest first.
+    public func gpuResets() throws -> [Date] {
+        try locked { try $0.run("SELECT at FROM gpuReset ORDER BY at").map { Self.date(try $0.real("at")) } }
     }
 
     // MARK: Settings

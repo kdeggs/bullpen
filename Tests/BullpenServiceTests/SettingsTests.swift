@@ -20,6 +20,7 @@ struct SettingsTests {
             ("battery", "35", "35%", "35%"), ("battery", "off", "off", "Never"), ("retries", "0", "0", "0"),
             ("order", "Manual", "manual", "Manual"), ("quick-job", "1m30s", "1m30s", "2 min"),
             ("quick-share", "0m", "0s", "0 s"),
+            ("reset-wait", "3m", "3m", "3 min"), ("reset-wait", "off", "off", "Never"),
         ])
     func values(_ name: String, _ typed: String, _ saved: String, _ shown: String) throws {
         var settings = Settings()
@@ -38,6 +39,7 @@ struct SettingsTests {
             ("gpu-jobs", "0"), ("gpu-jobs", "many"), ("memory-free", "12"), ("disk-free", "-5GB"),
             ("in-use", "never"),
             ("hours", "25:00-07:00"), ("hours", "7:00-7:00"), ("battery", "101"), ("retries", "-1"),
+            ("reset-wait", "2h"),
             ("order", "random"),
             ("quick-job", "5"), ("quick-job", ""), ("quick-job", "99999999999999999h"), ("quick-job", "25h"),
             ("quick-share", "2h"),

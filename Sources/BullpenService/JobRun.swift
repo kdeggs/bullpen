@@ -52,6 +52,8 @@ public actor JobRun {
     public let id: JobID
     private let now = Mutex<Current?>(nil)
     public nonisolated var current: Current? { now.withLock { $0 } }
+    private let retrying = Mutex(false)
+    public nonisolated var isRetrying: Bool { retrying.withLock { $0 } }
 
     private let store: Store
     private let worker: any FrameWorker
@@ -62,6 +64,9 @@ public actor JobRun {
     private var isOpen = false
     private var isInterrupted = false
     private var rest = Rest()
+    private var shouldPause: @Sendable () async -> Bool = { false }
+    /// How often a frame failed before the job paused. Without a frame, it is the program that didn't start.
+    private var failures: [Int?: Int] = [:]
     private let wait = DriveWork.Wait()
     private var canReadScene = true
 
@@ -85,9 +90,10 @@ public actor JobRun {
         shouldPause: @escaping @Sendable () async -> Bool
     ) async -> Outcome {
         self.willRun = willRun
+        self.shouldPause = shouldPause
         var outcome: Outcome
         do {
-            outcome = try await render(shouldPause)
+            outcome = try await render()
         } catch let stop as Stop {
             outcome = stop.outcome
         } catch let problem as PlacementProblem {
@@ -144,7 +150,7 @@ public actor JobRun {
 
     // MARK: The loop
 
-    private func render(_ shouldPause: @Sendable () async -> Bool) async throws -> Outcome {
+    private func render() async throws -> Outcome {
         guard var job = try store.job(id) else { return .failed("The job is gone") }
         var ready: String?
         // A missing drive is noticed before the scene loads for nothing.
@@ -216,8 +222,9 @@ public actor JobRun {
     // MARK: Before the first frame
 
     private func open() async throws -> JobRecord {
-        for attempt in 0... {
-            if attempt > 0 { await rest.begin(rules.pauseBeforeRetry).value }
+        let before = failures.removeValue(forKey: nil) ?? 0
+        for attempt in before... {
+            if attempt > before { try await waitForRetry(of: nil, after: attempt) }
             try goOn()
             let began = clock()
             do {
@@ -450,13 +457,26 @@ public actor JobRun {
 
     // MARK: One frame
 
+    /// Waits a moment before something is tried again. If the job should pause, such as after a GPU reset, it does so
+    /// here. Otherwise one reset could use up every retry.
+    private func waitForRetry(of frame: Int?, after failed: Int) async throws {
+        await rest.begin(rules.pauseBeforeRetry).value
+        try goOn()
+        retrying.withLock { $0 = true }
+        defer { retrying.withLock { $0 = false } }
+        guard await shouldPause() else { return }
+        failures[frame] = failed
+        throw Stop(outcome: .paused)
+    }
+
     /// Afterwards the frame is in place, or set aside.
     private func render(_ frame: Int, with placer: FramePlacer) async throws {
         let name = stagingName(frame)
         defer { now.withLock { $0 = nil } }
         var reason: String?
-        for attempt in 1...(rules.retries + 1) {
-            if attempt > 1 { await rest.begin(rules.pauseBeforeRetry).value }
+        let before = failures.removeValue(forKey: frame) ?? 0
+        for attempt in (before + 1)...(rules.retries + 1) {
+            if attempt > before + 1 { try await waitForRetry(of: frame, after: attempt - 1) }
             try goOn()
             if !isOpen { _ = try await open() }
             let began = clock()

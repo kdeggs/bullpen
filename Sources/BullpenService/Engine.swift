@@ -74,6 +74,8 @@ public actor Engine {
     private let awake = KeepAwake()
     /// What keeps every job from rendering, as of the last look at the Mac.
     private var hold: MacHold?
+    /// Resets up to here have been dealt with.
+    private var lastReset: Date
     /// Somebody uses the Mac, and the owner wants one job at a time then.
     private var isOneAtATime = false
     /// Renders started outside Bullpen, as of the last look at the Mac.
@@ -118,6 +120,8 @@ public actor Engine {
         self.mac = mac
         self.settings = settings
         self.clock = clock
+        // Reports from before Bullpen was here say nothing about its jobs.
+        lastReset = try store.gpuResets().last ?? clock().addingTimeInterval(-settings.resetWait)
         self.stopLeftOver = stopLeftOver
         self.stage = stage
         for job in try store.withPrograms() {
@@ -194,7 +198,9 @@ public actor Engine {
         // A cancelled job isn't in the queue any more. It still counts until its program is gone.
         jobs += active.keys.filter { !queued.contains($0) }.compactMap { try? store.job($0) }
         for job in jobs { active[job.id]?.folder = job.request.folder ?? job.findings.folder }
-        hold = settings.hold(reading)
+        noteResets(reading.gpuResets, now)
+        let waitsUntil = lastReset.addingTimeInterval(settings.resetWait)
+        hold = waitsUntil > now ? .recoveringFromGPUReset(until: waitsUntil) : settings.hold(reading)
         outside = reading.outsideGPUJobs
         isOneAtATime = settings.isOneAtATime(reading)
         let decision = decide(
@@ -222,6 +228,27 @@ public actor Engine {
             start(job, guestOf: decision.guests[id], isTrial: decision.trials.contains(id), now: now)
         }
         awake.set(active.values.contains { $0.mustRender })
+    }
+
+    /// A reset ends whatever used the GPU, and often another one follows. So everything waits a while, and from then on
+    /// one GPU job runs at a time, until the owner raises the limit again.
+    private func noteResets(_ resets: [Date], _ now: Date) {
+        // One from the future is a clock that was wrong, and would hold the queue for as long.
+        for at in resets.sorted() where at > lastReset && at <= now.addingTimeInterval(5) {
+            lastReset = at
+            try? store.record(gpuReset: at)
+            // One that happened while nothing was in the queue is old news.
+            guard now.timeIntervalSince(at) < max(settings.resetWait, 60) else { continue }
+            var text = "The GPU was reset"
+            if settings.limits.graphicsJobs > 1 {
+                settings.limits.graphicsJobs = 1
+                try? store.set("gpu-jobs", to: "1")
+                text += ". From now on, one GPU job runs at a time"
+            }
+            for id in active.keys where active[id]!.mustRender && hasGPU(id) {
+                store.note(.gpuReset, text, for: id, at: now)
+            }
+        }
     }
 
     /// Asks the scheduler, and lets steps inside jobs run if they have the graphics chip.
@@ -648,7 +675,8 @@ public actor Engine {
     /// Asked by a job between two frames.
     private func shouldPause(_ id: JobID) -> Bool {
         guard let job = active[id], !job.mustLeave else { return true }
-        if job.breakFor != nil || (job.isTrial && job.framesStarted > 0) { return true }
+        let isRetrying = job.performance?.isRetrying == true
+        if job.breakFor != nil || (job.isTrial && job.framesStarted > 0 && !isRetrying) { return true }
         // The scheduler lets it go on once there is room again.
         if let free = freeSpace(job.folder), free < limits.lowestDiskSpace { return true }
         if hold != nil { return true }
@@ -664,7 +692,7 @@ public actor Engine {
         {
             return true
         }
-        active[id]!.framesStarted += 1
+        if !isRetrying { active[id]!.framesStarted += 1 }
         return false
     }
 
@@ -985,6 +1013,8 @@ public actor Engine {
 
     // MARK: Telling
 
+    public var gpuResetAt: Date? { (try? store.gpuResets())?.last }
+
     /// Whether anything needs the Mac to be looked at now and then.
     public var isBusy: Bool {
         !active.isEmpty || !ended.isEmpty || !leftOver.isEmpty || !steps.isEmpty
@@ -1146,6 +1176,10 @@ public actor Engine {
         }
         details.framesFailed = set(known.filter { $0.state == .failed })
         details.framesUnchecked = set(done.filter { !$0.isChecked })
+        if job.request.workload == .gpu, let resets = try? store.gpuResets(), !resets.isEmpty {
+            details.framesDuringReset = set(
+                done.filter { frame in resets.contains(where: frame.wasRendering) })
+        }
         details.testFrames = job.request.testFrames
         let timed = done.sorted { $0.at < $1.at }.suffix(200)
         let times = timed.compactMap { frame in

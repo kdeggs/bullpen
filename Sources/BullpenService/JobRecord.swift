@@ -141,6 +141,11 @@ public struct FrameRecord: Hashable, Sendable {
     /// Why the last try failed.
     public var reason: String?
     public var at: Date
+
+    /// Whether the frame was rendering at that moment. Its image may be damaged after a GPU reset.
+    public func wasRendering(at moment: Date) -> Bool {
+        seconds.map { at.addingTimeInterval(-$0)...at ~= moment } ?? false
+    }
 }
 
 /// One line in the log of a job: something that happened, in one plain sentence.
@@ -152,6 +157,7 @@ public struct JobEvent: Hashable, Sendable {
         case needsApproval = "needs_approval"
         case approved
         case finished, failed, cancelled, changed
+        case gpuReset = "gpu_reset"
     }
 
     /// Counts up over all jobs.

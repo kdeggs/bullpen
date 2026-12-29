@@ -45,6 +45,8 @@ public struct MacReport: Codable, Hashable, Sendable {
     public var systemWatts: Double?
     public var batteryPercent: Int?
     public var isOnBattery: Bool?
+    /// The last time the GPU was reset while Bullpen looked.
+    public var gpuResetAt: Date?
     public var rendering: [Render]
     /// Why nothing can start right now, if that is so.
     public var hold: String?

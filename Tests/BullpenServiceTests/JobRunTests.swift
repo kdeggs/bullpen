@@ -374,6 +374,25 @@ struct JobRunTests {
         #expect(files == ["1.png", "3.png"])
     }
 
+    @Test("A job can pause before a frame is tried again, and the tries still count")
+    func pausesBeforeRetry() async throws {
+        defer { remove() }
+        let job = try add()
+        let worker = PretendWorker()
+        await worker.on(2, .crash)
+        await worker.always(3, .crash)
+        let jobRun = makeRun(job, worker)
+        var pauses = 0
+        while await jobRun.run(shouldPause: { jobRun.isRetrying }) == .paused {
+            pauses += 1
+            guard pauses < 10 else { break }
+        }
+        #expect(pauses == 4, "once for frame 2, and before each of the 3 retries of frame 3")
+        #expect(await worker.rendered == [1, 2, 2, 3, 3, 3, 3])
+        #expect(try store.frames(of: job).map(\.state) == [.done, .done, .failed])
+        #expect(try store.frames(of: job).map(\.attempts) == [1, 2, 4])
+    }
+
     @Test("When nothing works, it stops instead of trying every frame")
     func hopeless() async throws {
         defer { remove() }
@@ -707,6 +726,27 @@ struct CommandRunTests {
             await never.run(willRun: { _ in }, shouldPause: { false })
                 == .failed("The render program quit with code 5"))
         #expect(tries() == 6)
+    }
+
+    @Test("It can pause before it is tried again, and the tries still count")
+    func pausesBeforeRetry() async {
+        defer { remove() }
+        let never = run("echo try; exit 5")
+        let asked = Shared(0)
+        // It asks once before it starts. Every second answer sends it to wait.
+        func next() async -> JobRun.Outcome {
+            let shouldPause: @Sendable () async -> Bool = {
+                asked.withLock {
+                    $0 += 1
+                    return $0.isMultiple(of: 2)
+                }
+            }
+            return await never.run(willRun: { _ in }, shouldPause: shouldPause)
+        }
+        var outcome = await next()
+        for _ in 0..<9 where outcome == .paused { outcome = await next() }
+        #expect(outcome == .failed("The render program quit with code 5"))
+        #expect(tries() == 4)
     }
 
     @Test(

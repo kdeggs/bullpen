@@ -24,6 +24,25 @@ struct StoreTests {
         try test(try Store(folder: folder))
     }
 
+    @Test("A queue file from the version before keeps its jobs, and learns what is new")
+    func olderFile() throws {
+        let file = folder.appending(path: "bullpen.sqlite").path
+        defer { try? FileManager.default.removeItem(at: folder) }
+        do {
+            _ = try Store(folder: folder).add(try request(), at: now)
+        }
+        do {
+            let old = try Database(path: file)
+            try old.run("DROP TABLE gpuReset")
+            try old.run("PRAGMA user_version = 1")
+        }
+        let store = try Store(folder: folder)
+        #expect(try store.queue().count == 1)
+        try store.record(gpuReset: now)
+        try store.record(gpuReset: now)
+        #expect(try store.gpuResets() == [now])
+    }
+
     /// Does the second part with the queue as the next service finds it.
     private func acrossRestart<Kept>(_ before: (Store) throws -> Kept, _ after: (Store, Kept) throws -> Void)
         throws

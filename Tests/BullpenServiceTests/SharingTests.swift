@@ -105,6 +105,83 @@ struct SharingTests {
         try await engine.cancel(job.id)
     }
 
+    @Test("After a GPU reset everything waits, then one GPU job runs at a time")
+    func gpuReset() async throws {
+        defer { remove() }
+        let time = Shared(Date(timeIntervalSince1970: 1_800_000_000))
+        let clock: @Sendable () -> Date = { time.withLock { $0 } }
+        var settings = Settings()
+        settings.limits.graphicsJobs = 2
+        let engine = try engine(settings, clock: clock)
+        let first = try await engine.add(request("first"))
+        let render = try await running("first")
+        let reset = clock().addingTimeInterval(40)
+        time.withLock { $0 += 42 }
+        mac.state.withLock { $0.resets = [reset] }
+        let second = try await engine.add(request("second"))
+        #expect(try await state(second.id, engine) == (.waiting, "Waiting after a GPU reset"))
+        await render.finishFrame()
+        try await waitUntil("it pauses") { try await state(first.id, engine).0 == .paused }
+
+        time.withLock { $0 = reset + 119 }
+        await engine.decide()
+        #expect(try await state(first.id, engine) == (.paused, "Waiting after a GPU reset"))
+        time.withLock { $0 = reset + 121 }
+        await engine.decide()
+        await render.frameBegins()
+        #expect(try await state(second.id, engine) == (.waiting, "Queued behind first"))
+        #expect(try store.setting("gpu-jobs") == "1", "it stays that way until the owner changes it")
+        #expect(
+            try store.events(of: first.id).contains {
+                $0.kind == .gpuReset
+                    && $0.text == "The GPU was reset. From now on, one GPU job runs at a time"
+            })
+        #expect(await engine.gpuResetAt == reset)
+
+        // The report is still there, and says nothing new.
+        try await engine.set("gpu-jobs", to: "2")
+        _ = try await running("second")
+        #expect(await engine.settings.limits.graphicsJobs == 2)
+        for id in [first.id, second.id] { try await engine.cancel(id) }
+    }
+
+    @Test("A wait after a GPU reset goes on after the service restarts, and old reports start none")
+    func gpuResetBefore() async throws {
+        defer { remove() }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        mac.state.withLock { $0.resets = [now - 86_400, now + 86_400] }
+        let job = try store.add(request("shot"), at: now)
+        let engine = try engine(clock: { now })
+        await engine.decide()
+        _ = try await running("shot")
+        #expect(await engine.gpuResetAt == nil)
+        try await engine.cancel(job.id)
+
+        try store.record(gpuReset: now - 30)
+        mac.state.withLock { $0.resets = [] }
+        let later = try self.engine(clock: { now })
+        let waiting = try await later.add(request("later"))
+        #expect(try await state(waiting.id, later) == (.waiting, "Waiting after a GPU reset"))
+    }
+
+    @Test("Frames that were rendering during a GPU reset are listed")
+    func framesDuringReset() async throws {
+        defer { remove() }
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let job = try store.add(request("shot"), at: start)
+        for frame in 1...3 {
+            try store.record(
+                FrameRecord(
+                    job: job.id, frame: frame, state: .done, files: [], seconds: 60, attempts: 1,
+                    at: start + Double(frame) * 60))
+        }
+        try store.record(gpuReset: start + 90)
+        let report = try await engine().report(try #require(try store.job(job.id)), isDetailed: true) { _ in
+            ""
+        }
+        #expect(report.details?.framesDuringReset == FrameSet([2]))
+    }
+
     @Test("While somebody uses the Mac, one job runs at a time, whatever it uses")
     func oneAtATime() async throws {
         defer { remove() }
