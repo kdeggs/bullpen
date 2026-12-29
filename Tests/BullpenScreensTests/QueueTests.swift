@@ -263,6 +263,36 @@ struct QueueTests {
         #expect(queue.screen == .live && queue.current == JobID(77) && queue.draft == NewRender())
     }
 
+    @Test(
+        "Search finds jobs and frames, opens them on the Live screen, and leaves no trace when it is cleared")
+    func search() async throws {
+        let service = try busyQueue()
+        let queue = Queue(service)
+        await queue.look()
+        queue.screen = .settings
+        queue.search = "title"
+        await queue.find()
+        #expect(queue.screen == .live && queue.found?.jobs.map(\.name) == ["Title card"])
+        queue.openFirstFound()
+        #expect(queue.shown?.name == "Title card")
+        queue.search = "88"
+        await queue.find()
+        queue.openFirstFound()
+        #expect(queue.current == JobID(12) && queue.pickedOlderFrame?.frame == 88)
+        // Another job begins with its newest frame.
+        queue.pick(try #require(queue.waiting.first).job)
+        #expect(queue.pickedOlderFrame == nil)
+        queue.search = "nothing like it"
+        await queue.find()
+        #expect(queue.found?.jobs.isEmpty == true && queue.isSearching)
+        queue.search = "  "
+        await queue.find()
+        #expect(queue.found == nil && !queue.isSearching)
+        await queue.openLog(of: JobID(12))
+        #expect(queue.logOf?.id == JobID(12))
+        #expect(try await queue.log(of: JobID(12), after: 1).map(\.text) == ["Started"])
+    }
+
     @Test("A preview of a long queue shows the start and where the new job is")
     func nearby() {
         func shown(_ count: Int, new: Int) -> [Int] {

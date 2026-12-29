@@ -88,6 +88,8 @@ public actor Engine {
     private var plan: (decision: Int, task: Task<FinishPlan, Never>)?
     private var isHot = false
     private var hotSince: Date?
+    private var heat = Trouble()
+    private var shortage = Trouble()
     private var progress: [JobID: Progress] = [:]
     /// Resets up to here have been dealt with.
     private var lastReset: Date
@@ -259,6 +261,7 @@ public actor Engine {
         outsideSince = outside.isEmpty ? nil : outsideSince ?? now
         isHot = reading.isHot
         hotSince = isHot ? hotSince ?? now : nil
+        noteTrouble(reading, now)
         progress = progress.filter { queued.contains($0.key) }
         isOneAtATime = settings.isOneAtATime(reading)
         let decision = decide(
@@ -499,6 +502,35 @@ public actor Engine {
             $0.findings.quickBreaks =
                 ($0.findings.quickBreaks ?? []).filter { $0.upperBound > window } + [start...max(start, now)]
             $0.findings.breakSince = nil
+        }
+    }
+
+    /// Something that comes and goes counts as one until it has been away for a while.
+    private struct Trouble {
+        private var last: Date?
+        /// Whether it begins now.
+        mutating func begins(_ isThere: Bool, _ now: Date) -> Bool {
+            guard isThere else { return false }
+            defer { last = now }
+            return last.map { now.timeIntervalSince($0) > 10 * 60 } ?? true
+        }
+    }
+
+    /// Writes down that the Mac got hot or ran out of memory, once each time, with every job that rendered then.
+    private func noteTrouble(_ reading: MacReading, _ now: Date) {
+        let rendering = active.filter { $0.value.mustRender }.keys.sorted()
+        guard !rendering.isEmpty else { return }
+        if heat.begins(reading.isHot, now) {
+            for id in rendering {
+                store.note(.hot, "The Mac got hot, so macOS slowed it down", for: id, at: now)
+            }
+        }
+        if shortage.begins(reading.isShortOfMemory, now) {
+            for id in rendering {
+                let used = active[id]?.memory ?? 0
+                let mine = used > 0 ? ". This job used \(Words.memory(used))" : ""
+                store.note(.lowMemory, "macOS ran low on memory\(mine)", for: id, at: now)
+            }
         }
     }
 
@@ -1458,7 +1490,7 @@ public actor Engine {
         return report
     }
 
-    private static func shown(_ frame: FrameRecord, in folder: String?) -> JobReport.LatestFrame {
+    static func shown(_ frame: FrameRecord, in folder: String?) -> JobReport.LatestFrame {
         // Loose files, such as passes in subfolders, come after the image itself.
         let file = frame.files.min { ($0.count { $0 == "/" }, $0) < ($1.count { $0 == "/" }, $1) }
         return .init(

@@ -172,6 +172,9 @@ public struct JobEvent: Hashable, Sendable {
         case approved
         case finished, failed, cancelled, changed
         case gpuReset = "gpu_reset"
+        /// The Mac was in trouble while the job rendered.
+        case hot
+        case lowMemory = "low_memory"
         /// Somebody else wants to change it, and the owner's answer.
         case requested, answered
     }

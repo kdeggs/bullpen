@@ -22,6 +22,7 @@ final class PretendMac: MacReader {
         var idle: Double?
         var resets: [Date] = []
         var isHot = false
+        var isShortOfMemory = false
         /// Holds back what was read until a test opens it.
         var slow: Gate?
     }
@@ -37,7 +38,7 @@ final class PretendMac: MacReader {
                 stillRunning: state.stillRunning.intersection(leftOver),
                 power: state.power, idleSeconds: state.idle, gpuResets: state.resets)
         }
-        reading.isHot = state.withLock { $0.isHot }
+        (reading.isHot, reading.isShortOfMemory) = state.withLock { ($0.isHot, $0.isShortOfMemory) }
         await slow?.wait()
         return reading
     }

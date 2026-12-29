@@ -29,6 +29,7 @@ public struct MainWindow: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             if let mac = queue.mac { Footer(mac: mac, senders: queue.senders) }
         }
+        .sheet(item: $queue.logOf) { LogSheet(job: $0.job, queue: queue).modifier(Looks()) }
         .modifier(Looks())
         .preferredColorScheme(theme.scheme)
         .ignoresSafeArea(edges: .top)
@@ -60,6 +61,7 @@ private struct Header: View {
                 tab("Settings", .settings)
             }
             Spacer()
+            SearchField(queue: queue).disabled(queue.connection != .connected)
             Button("New render") { queue.screen = .new }
                 .buttonStyle(PlainButton(isOn: true))
                 .disabled(queue.connection != .connected)

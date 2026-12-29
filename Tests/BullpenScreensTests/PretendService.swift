@@ -66,6 +66,25 @@ final class PretendService: Answering {
                 }
                 answer = SettingsAsk.Answer(
                     settings: state.settings.filter { ask.name == nil || $0.name == ask.name })
+            case let ask as FindAsk:
+                let all = state.status.rendering + state.status.line + state.status.ended + state.older
+                var found = FindAsk.Answer(
+                    jobs: all.filter { $0.name.localizedStandardContains(ask.text) }, frames: [])
+                if let number = Int(ask.text), let job = all.first {
+                    found.frames = [
+                        .init(
+                            job: job.job, name: job.name,
+                            frame: .init(
+                                frame: number, file: nil, seconds: 60, at: Date(timeIntervalSince1970: 0)))
+                    ]
+                }
+                answer = found
+            case let ask as LogAsk:
+                answer = LogAsk.Answer(
+                    lines: [
+                        .init(number: 1, at: Date(), kind: "added", text: "Added by Claude Code"),
+                        .init(number: 2, at: Date(), kind: "started", text: "Started"),
+                    ].filter { $0.number > ask.after ?? 0 })
             case let ask as PreviewAsk:
                 if let refusal = state.refusal { throw refusal }
                 var preview = PreviewAsk.Answer(name: "Shot 7", freeDiskBytes: 216_000_000_000)

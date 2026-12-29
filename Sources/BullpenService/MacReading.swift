@@ -17,6 +17,8 @@ public struct MacReading: Sendable {
     public var idleSeconds: Double?
     /// Whether macOS slows the Mac down to cool it.
     public var isHot = false
+    /// Whether macOS itself says that memory runs low. A lot of memory in use is no problem yet.
+    public var isShortOfMemory = false
     /// When the GPU was reset, as far as macOS still has reports.
     public var gpuResets: [Date]
     /// The memory of each program that was asked about, with everything it started.
@@ -68,8 +70,15 @@ public struct ThisMac: MacReader {
         reading.power = PowerState.now()
         reading.idleSeconds = IdleTime.now()
         reading.gpuResets = resets.resets()
+        reading.isShortOfMemory = Self.isShortOfMemory()
         reading.isHot = [.serious, .critical].contains(ProcessInfo.processInfo.thermalState)
         return reading
+    }
+
+    /// 1 is normal, 2 a warning and 4 critical.
+    private static func isShortOfMemory() -> Bool {
+        var (level, size) = (Int32(0), MemoryLayout<Int32>.size)
+        return sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0) == 0 && level >= 2
     }
 
     static func reading(

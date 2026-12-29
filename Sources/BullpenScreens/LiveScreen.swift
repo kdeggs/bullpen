@@ -10,7 +10,14 @@ struct LiveScreen: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            QueueList(queue: queue, headings: headings).frame(width: 290)
+            Group {
+                if queue.isSearching {
+                    FoundList(queue: queue)
+                } else {
+                    QueueList(queue: queue, headings: headings)
+                }
+            }
+            .frame(width: 290)
             palette.line.frame(width: 1)
             if let job = queue.shown {
                 if job.state == .needsApproval {
@@ -57,7 +64,15 @@ private struct JobScreen: View {
                 head
                 if let problem = queue.problem { Notice(text: problem) { queue.problem = nil } }
                 ForEach(notes, id: \.self) { Notice(text: $0) }
-                FrameView(job: job, overlay: overlay, hasGrid: hasGrid)
+                if let older = queue.pickedOlderFrame {
+                    HStack {
+                        Text("Frame \(older.frame)").font(.strong)
+                        Spacer()
+                        Button("Show the newest frame") { queue.pickedOlderFrame = nil }.buttonStyle(
+                            PlainButton())
+                    }
+                }
+                FrameView(job: job, chosen: queue.pickedOlderFrame, overlay: overlay, hasGrid: hasGrid)
                 if job.latestFrame?.file != nil { overlays }
                 if job.framesTotal != nil { TimingView(job: job, timing: timing) }
                 Spacer(minLength: 0)
@@ -103,7 +118,11 @@ private struct JobScreen: View {
                 .accessibilityElement(children: .combine)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 10) { buttons }.layoutPriority(1)
+            HStack(spacing: 10) {
+                Button("Log") { queue.logOf = Queue.OpenLog(job: job) }.buttonStyle(PlainButton())
+                buttons
+            }
+            .layoutPriority(1)
         }
     }
 

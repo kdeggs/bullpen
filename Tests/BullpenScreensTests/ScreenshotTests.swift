@@ -59,6 +59,14 @@ struct ScreenshotTests {
         queue.screen = .mac
         await queue.look()
         try await draw("mac-\(look)", queue, isDark: isDark)
+        queue.screen = .live
+        queue.search = "o"
+        await queue.find()
+        try await draw("find-\(look)", queue, isDark: isDark)
+        queue.search = ""
+        try await draw(
+            "log-\(look)", LogSheet(job: try #require(queue.rendering.first), queue: queue).modifier(Looks()),
+            isDark: isDark, size: CGSize(width: 720, height: 560))
         queue.screen = .new
         (queue.draft.scene, queue.draft.frames) = ("~/Movies/shot07.blend", "1-240")
         (queue.draft.testFrames, queue.draft.folder) = ("1, 120, 240", "~/Movies/shot07/frames")

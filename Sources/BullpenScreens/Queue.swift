@@ -17,6 +17,17 @@ public final class Queue {
     private(set) var status: StatusAsk.Answer?
     private(set) var mac: MacReport?
     private(set) var issues: IssuesAsk.Answer?
+    /// What somebody looks for. While there is something, the results stand in the place of the queue.
+    var search = ""
+    private(set) var found: FindAsk.Answer?
+    /// A frame that somebody searched for, shown instead of the newest one.
+    var pickedOlderFrame: JobReport.LatestFrame?
+    /// The job whose log is open.
+    var logOf: OpenLog?
+    struct OpenLog: Identifiable {
+        var job: JobReport
+        var id: JobID { job.job }
+    }
     /// What somebody has filled in for a new job. It stays while they look at another screen.
     var draft = NewRender()
     /// By name, as the service has them.
@@ -101,6 +112,41 @@ public final class Queue {
         pick(job)
     }
 
+    var isSearching: Bool { !search.allSatisfy(\.isWhitespace) }
+
+    func find() async {
+        guard isSearching else {
+            found = nil
+            return
+        }
+        screen = .live
+        let text = search
+        guard let answer = try? await service.ask(FindAsk(text: text)), text == search else { return }
+        found = answer
+    }
+
+    func openFirstFound() {
+        if let job = found?.jobs.first {
+            open(job.job)
+        } else if let frame = found?.frames.first {
+            open(frame)
+        }
+    }
+
+    func open(_ found: FindAsk.Frame) {
+        open(found.job)
+        // The render that runs shows its newest frame again once another job is picked.
+        pickedOlderFrame = found.frame
+    }
+
+    func openLog(of job: JobID) async {
+        open(job)
+        if let report = try? await service.ask(ShowAsk(job: job)) { logOf = OpenLog(job: report) }
+    }
+    func log(of job: JobID, after: Int?) async throws -> [LogAsk.Line] {
+        try await service.ask(LogAsk(job: job, after: after)).lines
+    }
+
     /// Shows a request beside the job it is about.
     func pick(_ request: ChangeRequest) {
         screen = .live
@@ -109,11 +155,11 @@ public final class Queue {
     }
 
     func pick(_ job: JobID) {
-        pickedRequest = nil
+        (pickedRequest, pickedOlderFrame) = (nil, nil)
         // Whoever picks the render that is running wants to go on with the next one afterwards.
         picked = job == rendering.first?.job ? nil : job
         if shown?.job != job {
-            shown = everyJob.first { $0.job == job }
+            shown = everyJob.first { $0.job == job } ?? found?.jobs.first { $0.job == job }
             frameTimes = []
             timesFor = nil
         }
