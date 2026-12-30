@@ -82,6 +82,8 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         var isCommandDue: Bool?
         /// Whether it started once more after it had ended.
         var wentOn: Bool?
+        /// Somebody has taken the job off the lists after it ended. It comes back if it renders again.
+        var isRemoved: Bool?
         /// Whether the owner wanted flagged frames sent back when the job ended.
         var sendsBack: Bool?
         /// Frames that the checks have sent back once already.

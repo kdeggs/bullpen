@@ -1,0 +1,242 @@
+import AppKit
+import BullpenCore
+import BullpenProtocol
+import SwiftUI
+
+/// Every job that has ended, by day, to look through and to filter.
+struct HistoryScreen: View {
+    @Bindable var queue: Queue
+    /// What is typed. The service hears it after a pause.
+    @State private var text = ""
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            filters
+            if let problem = queue.problem {
+                Notice(text: problem) { queue.problem = nil }.padding(.horizontal, 18).padding(.bottom, 12)
+            }
+            palette.line.frame(height: 1)
+            if let history = queue.history {
+                if history.jobs.isEmpty {
+                    empty.frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    list(history)
+                }
+                palette.line.frame(height: 1)
+                Text(Self.count(history)).foregroundStyle(palette.quiet)
+                    .padding(.horizontal, 18).padding(.vertical, 9)
+            } else {
+                AfterAMoment { SkeletonJobs(count: 8) }.padding(18).frame(
+                    maxHeight: .infinity, alignment: .top)
+            }
+        }
+        .background { Stripes() }
+        .onAppear { text = queue.historyFilter.text }
+        .task(id: text) {
+            guard (try? await Task.sleep(for: .milliseconds(250))) != nil else { return }
+            change { $0.text = text }
+        }
+    }
+
+    /// Another filter begins at its newest jobs.
+    private func change(_ work: (inout Queue.HistoryFilter) -> Void) {
+        var new = queue.historyFilter
+        work(&new)
+        guard new != queue.historyFilter else { return }
+        new.limit = Queue.HistoryFilter.page
+        queue.historyFilter = new
+    }
+
+    // MARK: Filters
+
+    static let results: [(title: String, state: JobReport.State?)] = [
+        ("All", nil), ("Completed", .finished), ("Failed", .failed), ("Cancelled", .cancelled),
+    ]
+
+    private var filters: some View {
+        HStack(spacing: 8) {
+            Text("History").font(.title).accessibilityAddTraits(.isHeader).padding(.trailing, 6)
+            ForEach(Self.results, id: \.title) { title, state in
+                let isOn = queue.historyFilter.state == state
+                Button(title) { change { $0.state = state } }
+                    .buttonStyle(PlainButton(isOn: isOn)).accessibilityAddTraits(isOn ? .isSelected : [])
+            }
+            Choice(
+                title: "Submitted by", shown: queue.historyFilter.submittedBy ?? "Everyone",
+                options: [("", "Everyone")] + (queue.history?.submitters ?? []).map { ($0, $0) }
+            ) { name in change { $0.submittedBy = name.isEmpty ? nil : name } }
+            TextField(
+                "Filter by name, folder or job number", text: $text,
+                prompt: Text("Name, folder or job number").foregroundStyle(palette.quiet)
+            )
+            .labelsHidden().textFieldStyle(.plain).autocorrectionDisabled()
+            .padding(.horizontal, 10).frame(minWidth: 180, maxWidth: 320).frame(height: 32)
+            .background(palette.button, in: .rect(cornerRadius: 6))
+            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(palette.line) }
+            .modifier(Typing(queue: queue))
+            Spacer(minLength: 0)
+            Menu("Remove…") {
+                ForEach([30, 90, 365], id: \.self) { days in
+                    Button("Jobs Older Than \(days) Days…") { Task { await queue.remove(olderThan: days) } }
+                }
+                Divider()
+                Button("All Jobs That Have Ended…") { Task { await queue.remove(olderThan: nil) } }
+            }
+            .menuStyle(.button).buttonStyle(PlainButton()).fixedSize()
+        }
+        .padding(.horizontal, 18).padding(.vertical, 12)
+    }
+
+    @ViewBuilder private var empty: some View {
+        if queue.historyFilter.isOn {
+            VStack(spacing: 10) {
+                Text("No job matches").font(.title)
+                Button("Clear the filters") {
+                    text = ""
+                    queue.historyFilter = .init()
+                }
+                .buttonStyle(PlainButton())
+            }
+        } else {
+            VStack(spacing: 10) {
+                Text("No job has ended yet").font(.title)
+                Text("Every job appears here when it ends.").foregroundStyle(palette.quiet)
+            }
+        }
+    }
+
+    // MARK: Jobs
+
+    struct Day: Equatable, Identifiable {
+        var title: String
+        var jobs: [JobReport]
+        var id: String { title }
+    }
+    /// In the order they came, which is newest first.
+    static func days(_ jobs: [JobReport], now: Date = Date()) -> [Day] {
+        jobs.reduce(into: []) { days, job in
+            let title = job.endedAt.map { Reading.dayTitle($0, now: now) } ?? "Unknown day"
+            if days.last?.title == title {
+                days[days.count - 1].jobs.append(job)
+            } else {
+                days.append(Day(title: title, jobs: [job]))
+            }
+        }
+    }
+
+    static func count(_ history: HistoryAsk.Answer) -> String {
+        let all = Words.count(history.count, "job")
+        guard history.jobs.count < history.count else { return all }
+        return history.jobs.count >= Queue.HistoryFilter.most
+            ? "The newest \(history.jobs.count.formatted()) of \(all). Filter them to see older ones."
+            : "The newest \(history.jobs.count.formatted()) of \(all)"
+    }
+
+    private func list(_ history: HistoryAsk.Answer) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(Self.days(history.jobs)) { day in
+                    Text(day.title).font(.strong).accessibilityAddTraits(.isHeader)
+                        .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 6)
+                    ForEach(day.jobs, id: \.job) { HistoryRow(job: $0, queue: queue) }
+                }
+                if history.jobs.count < history.count {
+                    Color.clear.frame(height: 1).onAppear { queue.showMoreHistory() }
+                        .id(history.jobs.count)
+                }
+            }
+            .padding(.bottom, 14)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Jobs that have ended")
+    }
+}
+
+struct HistoryRow: View {
+    let job: JobReport
+    let queue: Queue
+    @State private var isHovered = false
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Button {
+                queue.open(job.job)
+            } label: {
+                HStack(spacing: 14) {
+                    Thumbnail(job: job)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(job.name).font(.strong)
+                        Text(about).font(.small).foregroundStyle(palette.quiet)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(Reading.upper(Reading.state(job)))
+                        .foregroundStyle(job.state == .failed ? palette.flagged : palette.text)
+                        .frame(width: 84, alignment: .leading)
+                    Text(Self.frames(job))
+                        .frame(width: 130, alignment: .leading)
+                    Text(job.secondsPerFrame.map { "\(Words.clock($0)) per frame" } ?? "")
+                        .foregroundStyle(palette.quiet).frame(width: 118, alignment: .leading)
+                    Text(job.endedAt.map { Reading.time($0) } ?? "")
+                        .foregroundStyle(palette.quiet).frame(width: 66, alignment: .trailing)
+                }
+                .lineLimit(1)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .help("Show this job")
+            Menu {
+                HistoryMenu(job: job, queue: queue)
+            } label: {
+                Image(systemName: "ellipsis").frame(width: 28, height: 28).contentShape(.rect)
+            }
+            .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
+            .accessibilityLabel("More for \(job.name)")
+        }
+        .padding(.horizontal, 18).padding(.vertical, 8)
+        .background(isHovered ? palette.selected : .clear)
+        .onHover { isHovered = $0 }
+        .contextMenu { HistoryMenu(job: job, queue: queue) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken).accessibilityAddTraits(.isButton)
+        .accessibilityAction { queue.open(job.job) }
+        .accessibilityActions { HistoryMenu(job: job, queue: queue) }
+    }
+
+    static func frames(_ job: JobReport) -> String {
+        guard let done = job.framesDone, let total = job.framesTotal else { return "" }
+        return done == total ? Words.count(done, "frame") : "\(done) of \(Words.count(total, "frame"))"
+    }
+    /// Who it came from, and the reason if it didn't finish.
+    private var about: String {
+        [job.submittedBy, job.state == .finished ? nil : job.reason].compactMap(\.self).joined(
+            separator: ". ")
+    }
+    private var spoken: String {
+        [
+            job.name, Reading.state(job), Reading.frames(job).map { "\($0) frames" },
+            job.secondsPerFrame.map { "\(Words.clock($0)) per frame" }, "submitted by \(job.submittedBy)",
+            job.endedAt.map { "ended \(Reading.day($0))" },
+        ].compactMap(\.self).joined(separator: ", ")
+    }
+}
+
+/// What somebody can do with a job from the past.
+struct HistoryMenu: View {
+    let job: JobReport
+    let queue: Queue
+
+    var body: some View {
+        if (job.framesDone ?? 0) > 0 {
+            Button("Show Frames") {
+                queue.pick(job.job)
+                queue.screen = .frames
+            }
+        }
+        Button("Show Log") { queue.logOf = Queue.OpenLog(job: job) }
+        JobMenu(job: job, queue: queue)
+        Divider()
+        Button("Remove from History…") { Task { await queue.remove(job) } }
+    }
+}

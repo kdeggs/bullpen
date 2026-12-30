@@ -40,6 +40,8 @@ Check `code` in programs and show `message` to people. If the service couldn't r
 | `presets` | Saved options for jobs. A `preset` with `options` saves one, and without them deletes it |
 | `plugins` | [Plug-ins](plugins.md) for render programs. `add` copies one from a folder, with `replaces` in place of an older version, and `remove` names one to delete. Both need the owner as `sender`. `only_looks` says what `add` would do |
 | `find` | Jobs by name, sender, folder, command or number, and finished frames by number |
+| `history` | Jobs that have ended, newest first, by `state`, `submitted_by` and `text`. `count` is how many fit, and `submitters` lists everybody who has a job there |
+| `remove` | Take a `job` that has ended off every list, or all that ended `before` a time, which only the owner can do. Their frames stay. `only_counts` says how many it would be |
 | `preview` | Where the same job would stand if it were added now. Nothing is saved |
 | `control` | An `action`: `pause`, `resume`, `cancel`, `approve`, or `stop_after_frame`. `resume_replacing` resumes and lets files that are in the way make room |
 | `priority` | Give a job another place in line: `automatic`, `first`, `background`, `next`, `after:12` or `hold` |

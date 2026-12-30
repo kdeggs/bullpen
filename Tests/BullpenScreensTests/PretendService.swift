@@ -89,6 +89,29 @@ final class PretendService: Answering {
                 }
                 answer = SettingsAsk.Answer(
                     settings: state.settings.filter { ask.name == nil || $0.name == ask.name })
+            case let ask as HistoryAsk:
+                let all = state.status.ended + state.older
+                let fitting = all.filter { job in
+                    (ask.state.map { $0 == job.state } ?? true)
+                        && (ask.submittedBy.map { $0 == job.submittedBy } ?? true)
+                        && (ask.text ?? "").split(separator: " ").allSatisfy {
+                            job.name.localizedStandardContains($0)
+                        }
+                }
+                answer = HistoryAsk.Answer(
+                    jobs: Array(fitting.prefix(ask.limit ?? 100)), count: fitting.count,
+                    submitters: Set(all.map(\.submittedBy)).sorted())
+            case let ask as RemoveAsk:
+                if let refusal = state.refusal { throw refusal }
+                func goes(_ job: JobReport) -> Bool {
+                    ask.job == job.job || ask.before.map { job.endedAt! < $0 } ?? false
+                }
+                answer = RemoveAsk.Answer(jobs: (state.status.ended + state.older).count(where: goes))
+                if ask.onlyCounts != true {
+                    state.changes.append("remove " + (ask.job.map { "\($0)" } ?? "older"))
+                    state.status.ended.removeAll(where: goes)
+                    state.older.removeAll(where: goes)
+                }
             case let ask as FindAsk:
                 let all = state.status.rendering + state.status.line + state.status.ended + state.older
                 var found = FindAsk.Answer(

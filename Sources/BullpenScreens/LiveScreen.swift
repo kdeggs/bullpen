@@ -233,7 +233,7 @@ struct JobNumbers: View {
                     settings(scene)
                 }
                 output
-                if Self.takesChanges(job) || queue.writingAbout == job.job {
+                if Self.takesChanges(job, writingAbout: queue.writingAbout) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Not what you wanted?").font(.strong).accessibilityAddTraits(.isHeader)
                         Text(
@@ -252,8 +252,9 @@ struct JobNumbers: View {
     }
 
     /// An agent can do something with it, and there is something to look at.
-    static func takesChanges(_ job: JobReport) -> Bool {
-        Reading.isFromAgent(job) && !job.hasEnded && (job.framesDone ?? 0) > 0
+    /// Whoever has the box open keeps it, also when the job ends.
+    static func takesChanges(_ job: JobReport, writingAbout: JobID? = nil) -> Bool {
+        writingAbout == job.job || Reading.isFromAgent(job) && !job.hasEnded && (job.framesDone ?? 0) > 0
     }
 
     private func timeLeft(_ left: TimeLeft) -> some View {

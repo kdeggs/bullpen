@@ -257,11 +257,15 @@ public final class Store: @unchecked Sendable {
                 + "ORDER BY id")
     }
 
-    /// The jobs that ended last, newest first.
-    public func history(limit: Int) throws -> [JobRecord] {
+    /// The jobs that ended last, newest first, without those that somebody has removed from the lists.
+    ///
+    /// - Parameter limit: `nil` for all of them.
+    public func history(limit: Int? = nil) throws -> [JobRecord] {
         try jobs(
-            "WHERE state IN ('finished', 'failed', 'cancelled') ORDER BY endedAt DESC, id DESC LIMIT ?",
-            [.integer(Int64(limit))])
+            "WHERE state IN ('finished', 'failed', 'cancelled') AND json_extract(findings, '$.isRemoved') IS NULL "
+                + "ORDER BY endedAt DESC, id DESC LIMIT ?",
+            // Less than none is no limit.
+            [.integer(limit.map(Int64.init) ?? -1)])
     }
 
     /// Jobs that have ended, and whose command for that hasn't run yet.

@@ -88,6 +88,24 @@ struct ScreenshotTests {
         queue.screen = .mac
         await queue.look()
         try await draw("mac-\(look)", queue, isDark: isDark)
+        service.state.withLock { state in
+            state.older = (1...14).map { number in
+                pretendJob(
+                    100 - number, ["Harbor flyover", "Rain study", "Title card", "Credits"][number % 4],
+                    number % 5 == 0 ? .failed : number % 4 == 0 ? .cancelled : .finished
+                ) {
+                    ($0.framesDone, $0.framesTotal) = (number % 5 == 0 ? 31 : 240, 240)
+                    ($0.secondsPerFrame, $0.submittedBy) = (
+                        Double(40 + number * 7), number % 3 == 0 ? "Codex" : "You"
+                    )
+                    $0.endedAt = Date().addingTimeInterval(-Double(number / 3 + 1) * 86400)
+                    if $0.state == .failed { $0.reason = "Frames 32-40 failed" }
+                }
+            }
+        }
+        queue.screen = .history
+        await queue.look()
+        try await draw("history-\(look)", queue, isDark: isDark)
         queue.screen = .live
         queue.search = "o"
         await queue.find()

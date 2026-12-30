@@ -1225,6 +1225,7 @@ public actor Engine {
             $0.state = goesOn ? .rendering : .waiting
             $0.endedAt = nil
             $0.reason = nil
+            $0.findings.isRemoved = nil
         }
         if goesOn, job?.state == .rendering, active[id]?.isTrial == false { active[id]!.mustLeave = false }
         blocked[id] = nil
@@ -1257,6 +1258,7 @@ public actor Engine {
             var again = $0.findings.again ?? JobRecord.Again()
             if $0.state.hasEnded {
                 $0.findings.wentOn = true
+                $0.findings.isRemoved = nil
                 // What is left of an earlier choice isn't asked for any more.
                 (again.frames, again.failed, again.new) = (frames, nil, nil)
                 again.failedBefore = failed.isEmpty ? nil : failed

@@ -26,7 +26,8 @@ struct QueueList: View {
                     jobs: queue.waiting, empty: "No jobs are waiting", queue: queue)
                 Section(
                     title: headings.completed, spoken: "Recent jobs", aside: nil, jobs: queue.ended,
-                    empty: "Jobs appear here when they end", queue: queue)
+                    empty: "Jobs appear here when they end", queue: queue,
+                    more: queue.ended.isEmpty ? nil : { queue.screen = .history })
             }
             .padding(.bottom, 14)
         }
@@ -42,6 +43,8 @@ struct QueueList: View {
         let jobs: [JobReport]
         let empty: String
         let queue: Queue
+        /// Shows all of them, where the list has only the last few.
+        var more: (() -> Void)?
         @Environment(\.palette) private var palette
 
         var body: some View {
@@ -49,6 +52,10 @@ struct QueueList: View {
                 Text(title).font(.strong).accessibilityLabel(spoken).accessibilityAddTraits(.isHeader)
                 Spacer()
                 if let aside { Text(aside).foregroundStyle(palette.quiet) }
+                if let more {
+                    Button("Show all", action: more).buttonStyle(.plain).foregroundStyle(palette.quiet)
+                        .accessibilityLabel("Show all jobs that have ended")
+                }
             }
             .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 6)
             if jobs.isEmpty {

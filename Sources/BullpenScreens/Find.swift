@@ -8,11 +8,14 @@ struct SearchField: View {
     @FocusState private var isFocused: Bool
     @Environment(\.palette) private var palette
 
+    static let finds =
+        "Finds jobs by name, agent, folder, command or number, and frames by their number, such as 88 or opening 88"
+
     var body: some View {
         HStack(spacing: 6) {
             TextField(
                 "Find a job or frame", text: $queue.search,
-                prompt: Text("Find a job or frame").foregroundStyle(palette.quiet)
+                prompt: Text("Job, agent or frame number").foregroundStyle(palette.quiet)
             )
             .labelsHidden().textFieldStyle(.plain).autocorrectionDisabled()
             .focused($isFocused)
@@ -22,7 +25,7 @@ struct SearchField: View {
                 isFocused = false
                 queue.leftSearch += 1
             }
-            .accessibilityLabel("Find a job or frame")
+            .accessibilityLabel("Find a job or frame").accessibilityHint(Self.finds)
             if !queue.search.isEmpty {
                 Button {
                     queue.search = ""
@@ -32,6 +35,7 @@ struct SearchField: View {
                 .buttonStyle(.plain).foregroundStyle(palette.quiet).accessibilityLabel("Clear the search")
             }
         }
+        .help(Self.finds)
         .padding(.horizontal, 10).frame(width: 230, height: 32)
         .background(palette.button, in: .rect(cornerRadius: 6))
         .overlay {
@@ -66,7 +70,8 @@ struct FoundList: View {
                 }
                 if let found = queue.found {
                     if found.jobs.isEmpty, found.frames.isEmpty {
-                        Text("Nothing matches").foregroundStyle(palette.quiet).padding(16)
+                        Text("Nothing matches. \(SearchField.finds).").foregroundStyle(palette.quiet).padding(
+                            16)
                     }
                     if !found.jobs.isEmpty {
                         title("Jobs")

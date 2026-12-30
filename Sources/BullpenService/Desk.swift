@@ -215,6 +215,8 @@ public actor Desk {
                 .init(versions: try await FrameVersions(store: store).list(try find(ask.job), ask.frame))
             }
         case FindAsk.name: return try await reply(FindAsk.self) { try await find($0.text) }
+        case HistoryAsk.name: return try await reply(HistoryAsk.self) { try await history($0) }
+        case RemoveAsk.name: return try await reply(RemoveAsk.self) { try remove($0) }
         case PreviewAsk.name:
             return try await reply(PreviewAsk.self) { ask in
                 let (request, _) = try await request(ask.job)
@@ -952,29 +954,84 @@ public actor Desk {
         return answer(nil)
     }
 
+    /// Whether every word is in its name, sender, folder or command, or is its number.
+    private static func has(_ job: JobRecord, _ words: [String]) -> Bool {
+        // The command has the name of the scene or script.
+        let texts: [String?] = [
+            job.request.name, job.request.sender.name, job.request.folder ?? job.findings.folder,
+            job.request.command.joined(separator: " "),
+        ]
+        return words.allSatisfy { word in
+            texts.contains { $0?.localizedStandardContains(word) == true } || word == "\(job.id)"
+        }
+    }
+
+    private func history(_ ask: HistoryAsk) async throws -> HistoryAsk.Answer {
+        let text = ask.text ?? ""
+        guard text.count <= 200 else { throw Problem(.badRequest, "Search for up to 200 characters") }
+        let ended: [JobReport.State] = [.finished, .failed, .cancelled]
+        guard ask.state.map(ended.contains) ?? true else {
+            throw Problem(.badRequest, "Jobs in the history are finished, failed or cancelled")
+        }
+        let limit = ask.limit ?? 100
+        guard 1...1000 ~= limit else { throw Problem(.badRequest, "Ask for 1 to 1,000 jobs") }
+        let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
+        let all = try store.history()
+        let fitting = all.filter { job in
+            (ask.state.map { $0.rawValue == job.state.rawValue } ?? true)
+                && (ask.submittedBy.map { $0 == job.request.sender.name } ?? true) && Self.has(job, words)
+        }
+        var reports: [JobReport] = []
+        for job in fitting.prefix(limit) {
+            reports.append(try await engine.report(job, log: workshop.log))
+        }
+        let submitters = Dictionary(grouping: all, by: \.request.sender.name).mapValues(\.count)
+        return .init(
+            jobs: reports, count: fitting.count,
+            submitters: submitters.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map(\.key))
+    }
+
+    private func remove(_ ask: RemoveAsk) throws -> RemoveAsk.Answer {
+        let jobs: [JobRecord]
+        switch (ask.job, ask.before) {
+        case (let id?, nil):
+            let job = try changeable(id, by: ask.sender, to: "remove it from the history")
+            guard job.state.hasEnded else {
+                throw Problem(
+                    .notPossibleNow,
+                    "\(job.request.name) hasn't ended. Cancel it first, or wait until it is done")
+            }
+            jobs = job.findings.isRemoved == true ? [] : [job]
+        case (nil, let day?):
+            guard ask.sender.isPerson == true else {
+                throw Problem(.needsApproval, "Only the owner of this Mac can remove the jobs of everybody")
+            }
+            jobs = try store.history().filter { ($0.endedAt ?? .distantPast) < day }
+        default: throw Problem(.badRequest, "Name a job, or a day before which the jobs ended")
+        }
+        guard ask.onlyCounts != true else { return .init(jobs: jobs.count) }
+        var removed = 0
+        for job in jobs {
+            // It may have gone back in line since.
+            let new = try store.change(job.id) { if $0.state.hasEnded { $0.findings.isRemoved = true } }
+            if new?.findings.isRemoved == true { removed += 1 }
+        }
+        return .init(jobs: removed)
+    }
+
     private static let mostFound = 30
 
     private func find(_ text: String) async throws -> FindAsk.Answer {
         guard text.count <= 200 else { throw Problem(.badRequest, "Search for up to 200 characters") }
         let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !words.isEmpty else { return .init(jobs: [], frames: []) }
-        func has(_ job: JobRecord, _ words: [String]) -> Bool {
-            // The command has the name of the scene or script.
-            let texts: [String?] = [
-                job.request.name, job.request.sender.name, job.request.folder ?? job.findings.folder,
-                job.request.command.joined(separator: " "),
-            ]
-            return words.allSatisfy { word in
-                texts.contains { $0?.localizedStandardContains(word) == true } || word == "\(job.id)"
-            }
-        }
-        let all = Array(try store.everyJob().reversed())
-        let jobs = all.filter { has($0, words) }
+        let all = Array(try store.everyJob().filter { $0.findings.isRemoved != true }.reversed())
+        let jobs = all.filter { Self.has($0, words) }
         var frames: [FindAsk.Frame] = []
         var hasMore = jobs.count > Self.mostFound
         if let number = words.last.flatMap({ Int($0) }) {
             let names = Array(words.dropLast())
-            for job in all where names.isEmpty || has(job, names) {
+            for job in all where names.isEmpty || Self.has(job, names) {
                 guard let frame = try store.finished(FrameSet([number]), of: job.id, limit: 1).first else {
                     continue
                 }

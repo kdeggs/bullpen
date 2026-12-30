@@ -284,7 +284,7 @@ private struct History: View {
     @Environment(\.palette) private var palette
 
     var body: some View {
-        Box(title: "Render history") {
+        Box(title: "Recent renders") {
             if jobs.isEmpty {
                 Text("Finished renders appear here").foregroundStyle(palette.quiet).padding(.top, 8)
             } else {

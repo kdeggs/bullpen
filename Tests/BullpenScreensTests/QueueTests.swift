@@ -84,8 +84,8 @@ struct QueueTests {
             service.state.withLock { state in state.changes.count { $0.contains("cancel") } }
         }
         var asked: [String] = []
-        queue.confirms = { question, loss in
-            asked.append("\(question) \(loss)")
+        queue.confirms = { question in
+            asked.append("\(question.title) \(question.detail)")
             return asked.count > 1
         }
         let atWork = try #require(queue.rendering.first)
@@ -449,12 +449,25 @@ struct QueueTests {
         service.state.withLock { $0.refusal = Problem(.notPossibleNow, "Opening shot has ended already") }
         await queue.requestChanges(in: first)
         #expect(queue.changes[first] == "Warmer light" && service.state.withLock { $0.changes }.isEmpty)
+        #expect(queue.writingAbout == first)
+        let ended = try #require(queue.shown)
+        #expect(JobNumbers.takesChanges(ended, writingAbout: first) && !JobNumbers.takesChanges(ended))
+        #expect(!ChangesForm.canSend("Warmer light", about: ended))
+        // Once its box is closed, nobody could reach the words again.
+        queue.writingAbout = nil
+        #expect(queue.changes.isEmpty && !queue.isInUse)
         await queue.look()
         let next = try #require(queue.rendering.first?.job)
         #expect(queue.current == next && next != first, "then it goes on with what renders")
         #expect(queue.changes[next] == nil)
         service.state.withLock { $0.refusal = nil }
         (queue.writingAbout, queue.changes) = (next, [next: "Slower"])
+        #expect(ChangesForm.canSend("Slower", about: queue.rendering[0]))
+        #expect(!ChangesForm.canSend(" \n", about: queue.rendering[0]))
+        // Closed and opened again, the words of a job that goes on are still there.
+        queue.writingAbout = nil
+        #expect(queue.changes[next] == "Slower")
+        queue.writingAbout = next
         await queue.requestChanges(in: next)
         #expect(service.state.withLock { $0.changes } == ["cancel \(next): Changes requested: Slower"])
         #expect(queue.changes.isEmpty && queue.writingAbout == nil)
