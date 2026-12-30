@@ -34,7 +34,6 @@ public struct MainWindow: View {
         .sheet(item: $queue.logOf) {
             LogSheet(job: $0.job, queue: queue).modifier(Looks()).modifier(Typing(queue: queue))
         }
-
         .modifier(Looks())
         .onChange(of: theme, initial: true) { theme.apply() }
         .ignoresSafeArea(edges: .top)

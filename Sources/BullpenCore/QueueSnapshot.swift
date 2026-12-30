@@ -34,6 +34,8 @@ public struct Limits: Hashable, Sendable, Codable {
     public var memoryToKeepFree: Int64 = 8 << 30
     /// With less, macOS itself runs short before anybody notices.
     public static let leastMemoryToKeepFree: Int64 = 2 << 30
+    /// With more, hardly any job could start.
+    public static func mostMemoryToKeepFree(total: Int64) -> Int64 { total / 4 * 3 }
     /// What a Mac starts with: a quarter of its memory in whole gigabytes, and 8 GB at most.
     public static func usualMemoryToKeepFree(total: Int64) -> Int64 {
         let gigabyte: Int64 = 1 << 30

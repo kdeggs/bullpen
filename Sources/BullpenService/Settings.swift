@@ -209,13 +209,12 @@ extension Settings {
             }),
         Key(
             name: "memory-free", title: "Free memory to keep",
-            hint: "at least 2GB and less than this Mac has, such as 8GB",
+            hint: "at least 2GB, and up to three quarters of this Mac's memory",
             typed: { TypedAmount.text($0.limits.memoryToKeepFree, step: 1024) },
             shown: { Words.memory($0.limits.memoryToKeepFree) },
             set: { settings, text in
                 guard let bytes = TypedAmount.bytes(text, step: 1024), bytes >= leastMemoryToKeepFree,
-                    // Nothing could ever start.
-                    settings.totalMemory.map({ bytes < $0 }) ?? true
+                    settings.totalMemory.map({ bytes <= Limits.mostMemoryToKeepFree(total: $0) }) ?? true
                 else { return false }
                 settings.limits.memoryToKeepFree = bytes
                 return true

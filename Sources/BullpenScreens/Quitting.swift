@@ -3,14 +3,22 @@ import AppKit
 /// The question before a job is cancelled that would lose something. It stands on its own, because the menu of the app
 /// also works without a window.
 @MainActor enum Cancelling {
-    static func isSure(_ question: String, _ loss: String) -> Bool {
-        let alert = NSAlert()
-        alert.messageText = question
-        alert.informativeText = loss
-        alert.addButton(withTitle: "Keep Job")
-        alert.addButton(withTitle: "Cancel Job").hasDestructiveAction = true
-        NSApplication.shared.activate()
-        return alert.runModal() == .alertSecondButtonReturn
+    static func isSure(_ question: String, _ loss: String) async -> Bool {
+        await withCheckedContinuation { answer in
+            // From the run loop and not from this task, which would keep every other one waiting: the queue, the menu bar
+            // item and notifications go on while the question is open.
+            RunLoop.main.perform {
+                MainActor.assumeIsolated {
+                    let alert = NSAlert()
+                    alert.messageText = question
+                    alert.informativeText = loss
+                    alert.addButton(withTitle: "Keep Job").keyEquivalent = "\u{1b}"
+                    alert.addButton(withTitle: "Cancel Job").hasDestructiveAction = true
+                    NSApplication.shared.activate()
+                    answer.resume(returning: alert.runModal() == .alertSecondButtonReturn)
+                }
+            }
+        }
     }
 }
 

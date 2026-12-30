@@ -569,13 +569,14 @@ public final class Queue {
     }
 
     /// Asks whoever cancels a job that would lose something.
-    @ObservationIgnored var confirms: @MainActor (_ question: String, _ loss: String) -> Bool = Cancelling
+    @ObservationIgnored var confirms: @MainActor (_ question: String, _ loss: String) async -> Bool =
+        Cancelling
         .isSure
     /// A job that stands still between frames keeps them and can be resumed, so nobody has to confirm that.
     func cancel(_ job: JobReport) async {
         // It may have started since the button was drawn.
         let now = everyJob.first { $0.job == job.job } ?? job
-        if let loss = Wording.lossOfCancelling(now), !confirms("Cancel \(now.name)?", loss) { return }
+        if let loss = Wording.lossOfCancelling(now), await !confirms("Cancel \(now.name)?", loss) { return }
         await control(job.job, .cancel)
     }
 

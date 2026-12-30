@@ -257,7 +257,7 @@ One part of the service decides every start, one job at a time. Two senders can'
 **A job fits when all of these are true**
 
 1. GPU jobs running, including ones started outside Bullpen, are below the limit. It starts at 1.
-2. Its memory need leaves the free memory you asked to keep. It starts at a quarter of the Mac's memory, 8 GB at most, and can't go below 2 GB. The need is the most this job has used before, or what the sender says.
+2. Its memory need leaves the free memory you asked to keep. It starts at a quarter of the Mac's memory, 8 GB at most. The owner can choose from 2 GB up to three quarters of it. The need is the most this job has used before, or what the sender says.
 3. A job with an unknown memory need runs alone the first time, and Bullpen measures it.
 4. Its disk has room above the lowest limit, 50 GB to start with.
 5. Battery, set hours, a wait after a GPU reset and other jobs it waits for don't hold it.

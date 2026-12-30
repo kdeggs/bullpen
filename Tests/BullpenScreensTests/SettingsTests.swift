@@ -52,6 +52,9 @@ struct SettingsTests {
             case "quick-job": .minutes(name, in: 1...1440)
             default: .minutes(name, in: 0...60)
             }
+        let small = NumberSetting.gigabytes(
+            "memory-free", from: Limits.leastMemoryToKeepFree, to: 6 << 30, step: 1, 1024)
+        #expect(small.next(after: "5GB", up: true) == "6GB" && small.next(after: "6GB", up: true) == nil)
         #expect(kind.next(after: value, up: true) == up)
         #expect(kind.next(after: value, up: false) == down)
     }
