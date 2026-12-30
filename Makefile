@@ -14,6 +14,12 @@ help: ## Show this list
 build: ## Build everything
 	$(NICE) xcrun swift build -j $(JOBS)
 
+# Some tests wait for macOS on one of the threads that macOS needs to answer, and there is one for each core. With few
+# cores, such as on GitHub's Mac, they must not all wait at once.
+ifeq ($(shell test $$(sysctl -n hw.ncpu) -lt 8 && echo few),few)
+test: export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH = 2
+endif
+
 test: ## Run the fast tests. Never starts a real renderer
 	$(NICE) xcrun swift test -j $(JOBS)
 	cd Programs/blender && python3 -B -m unittest test_driver
