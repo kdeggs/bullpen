@@ -32,6 +32,18 @@ struct SettingsScreen: View {
     @Environment(\.palette) private var palette
 
     var body: some View {
+        ScrollViewReader { reader in
+            boxes.onChange(of: queue.showsUpdates, initial: true) {
+                guard queue.showsUpdates else { return }
+                queue.showsUpdates = false
+                // Once the boxes have their places.
+                Task { reader.scrollTo(Self.updates, anchor: .bottom) }
+            }
+        }
+    }
+    private static let updates = "updates"
+
+    private var boxes: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Settings").font(.title).accessibilityAddTraits(.isHeader)
@@ -45,7 +57,7 @@ struct SettingsScreen: View {
                     VStack(spacing: 12) {
                         order
                         recovery
-                        UpdatesBox(queue: queue)
+                        UpdatesBox(queue: queue).id(Self.updates)
                     }
                     VStack(spacing: 12) {
                         AgentsBox()

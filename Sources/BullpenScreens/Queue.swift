@@ -679,6 +679,35 @@ public final class Queue {
 
     /// Asks GitHub now.
     func lookForUpdates() async { await tell { updates = try await $0.ask(UpdatesAsk(looks: true)) } }
+    /// Whether somebody has asked from the menu, and the answer isn't there yet.
+    private(set) var isCheckingForUpdates = false
+    /// Asks GitHub now and says what came out, also without a window. Returns whether somebody wants to go on in Settings.
+    func checkForUpdates() async -> Bool {
+        guard !isCheckingForUpdates else { return false }
+        isCheckingForUpdates = true
+        defer { isCheckingForUpdates = false }
+        let question: Question
+        do {
+            let report = try await service.ask(UpdatesAsk(looks: true))
+            updates = report
+            let words = UpdateWords(
+                report, rendering: rendering, canReopen: canReopen, isExporting: isExporting)
+            question = Question(words, problem: report.isBusy ? nil : report.problem)
+        } catch let refusal as Problem {
+            // It stands in the answer, and not on the screen as well.
+            question = Question(noUpdateCheck: Reading.sentence(refusal.message))
+        } catch {
+            question = Question(
+                noUpdateCheck: isUpdating
+                    ? "Version \(coming) is being installed. Check again in a moment."
+                    : "The Bullpen service can't be reached.")
+        }
+        guard await confirms(question) else { return false }
+        (screen, showsUpdates) = (.settings, true)
+        return true
+    }
+    /// Settings scrolls to the box for updates, once.
+    var showsUpdates = false
     func looksForUpdates(_ isOn: Bool) async {
         await tell {
             keep(

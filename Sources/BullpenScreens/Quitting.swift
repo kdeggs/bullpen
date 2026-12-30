@@ -2,12 +2,32 @@ import AppKit
 import BullpenCore
 import BullpenProtocol
 
-/// A question before something is gone. It stands on its own, because the menu of the app also works without a window.
+/// A question before something is gone, or news with something to do about it. It stands on its own, because the menu of the
+/// app also works without a window.
 struct Question: Equatable {
     var title: String
     var detail: String
-    var yes: String
+    /// `nil` if there is only something to read.
+    var yes: String?
     var no: String
+    /// Whether nothing is lost with a yes, so that Return means it.
+    var isSafe = false
+
+    /// What a look for new versions has found.
+    /// - Parameter problem: Why the look failed. What is known from before is no answer to it.
+    init(_ words: UpdateWords, problem: String? = nil) {
+        // Everything but "there is nothing newer" goes on in Settings, if there is something to do.
+        let isNews = words.isGood != true && !words.actions.isEmpty && words.actions != [.look]
+        // Commands stand where they can be copied.
+        let detail = words.command == nil ? Reading.sentence(words.detail) : "Settings shows what to do."
+        self.init(
+            noUpdateCheck: problem.map { Reading.sentence($0) + (isNews ? " \(words.title)." : "") } ?? "")
+        if problem == nil { (title, self.detail) = (words.title, detail) }
+        if isNews { (yes, no) = ("Show in Settings", "Close") }
+    }
+    init(noUpdateCheck why: String) {
+        (title, detail, no, isSafe) = ("Bullpen couldn't check for updates", why, "OK", true)
+    }
 
     init(cancelling job: String, _ loss: String) {
         (title, detail, yes, no) = ("Cancel \(job)?", loss, "Cancel Job", "Keep Job")
@@ -26,27 +46,40 @@ struct Question: Equatable {
         (yes, no) = ("Remove \(Words.count(count, "Job"))", count == 1 ? "Keep Job" : "Keep Jobs")
     }
 
+    /// In their order, the one for Return first.
+    var buttons: [String] { isSafe ? [yes, no].compactMap(\.self) : [no, yes].compactMap(\.self) }
+
+    var meansYes: NSApplication.ModalResponse? {
+        yes.flatMap(buttons.firstIndex).map {
+            .init(NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + $0)
+        }
+    }
+    @MainActor var alert: NSAlert {
+        let alert = NSAlert()
+        (alert.messageText, alert.informativeText) = (title, detail)
+        for button in buttons {
+            alert.addButton(withTitle: button).hasDestructiveAction = button == yes && !isSafe
+        }
+        return alert
+    }
+
     @MainActor static func ask(_ question: Question) async -> Bool {
         await withCheckedContinuation { answer in
             // From the run loop and not from this task, which would keep every other one waiting: the queue, the menu bar
             // item and notifications go on while the question is open.
             RunLoop.main.perform {
                 MainActor.assumeIsolated {
-                    let alert = NSAlert()
-                    alert.messageText = question.title
-                    alert.informativeText = question.detail
-                    alert.addButton(withTitle: question.no)
-                    alert.addButton(withTitle: question.yes).hasDestructiveAction = true
-                    // Return changes nothing already, and a button has only one key.
+                    let alert = question.alert
                     let escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                         guard event.keyCode == 53 else { return event }
-                        NSApplication.shared.stopModal(withCode: .alertFirstButtonReturn)
+                        NSApplication.shared.stopModal(withCode: .cancel)
                         return nil
                     }
                     NSApplication.shared.activate()
-                    let isSure = alert.runModal() == .alertSecondButtonReturn
+                    // Whatever else ends it is a no.
+                    let isYes = alert.runModal() == question.meansYes
                     if let escape { NSEvent.removeMonitor(escape) }
-                    answer.resume(returning: isSure)
+                    answer.resume(returning: isYes)
                 }
             }
         }

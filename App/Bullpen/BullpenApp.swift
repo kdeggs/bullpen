@@ -27,7 +27,7 @@ struct BullpenApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1360, height: 880)
-        .commands { QueueCommands(queue: queue) }
+        .commands { QueueCommands(queue: queue) { open() } }
 
         MenuBarExtra {
             MenuPanel(queue: queue) { open() }
