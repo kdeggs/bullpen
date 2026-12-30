@@ -117,6 +117,18 @@ enum Wording {
         return range.count <= 13 ? range : "up to \(Words.length(left.mostSeconds))"
     }
 
+    /// Who asks, and whose job it is about if it isn't their own.
+    static func asker(_ request: ChangeRequest) -> String {
+        let asks = "Requested by \(request.requestedBy)"
+        return switch request.ownedBy {
+        case nil: asks
+        case "You": "\(asks), about your job"
+        case "Script": "\(asks), about a script's job"
+        case request.requestedBy: "\(asks), about a job from another \(request.requestedBy)"
+        case let owner?: "\(asks), about a job from \(owner)"
+        }
+    }
+
     /// The two answers to a request, each saying what it does.
     static func allows(_ request: ChangeRequest) -> String {
         switch request.kind.action {

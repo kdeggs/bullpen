@@ -215,7 +215,7 @@ struct MenuContent: View {
             ForEach(queue.requests.prefix(3)) { request in
                 VStack(alignment: .leading, spacing: 6) {
                     Text(Reading.question(request)).font(.strong)
-                    Text("Requested by \(request.requestedBy)\(request.why.map { ". \($0)" } ?? "")")
+                    Text(Wording.asker(request) + (request.why.map { ". \($0)" } ?? ""))
                         .font(.small).foregroundStyle(palette.quiet).lineLimit(3)
                     HStack(spacing: 8) {
                         Button(Wording.allows(request)) { answer(request, true) }.buttonStyle(

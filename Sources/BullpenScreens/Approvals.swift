@@ -29,7 +29,7 @@ struct NeedsYou: View {
                 Light(kind: .look).padding(.top, 4)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(Reading.question(request)).font(.strong).multilineTextAlignment(.leading)
-                    Text("Requested by \(request.requestedBy)").font(.small).foregroundStyle(palette.quiet)
+                    Text(Wording.asker(request)).font(.small).foregroundStyle(palette.quiet)
                 }
             }
             .padding(.horizontal, 16).padding(.vertical, 8)
@@ -57,7 +57,7 @@ struct RequestPanel: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(Reading.question(request)).font(.text(15, .semibold))
                             .accessibilityAddTraits(.isHeader)
-                        Text("Requested by \(request.requestedBy) \(Reading.day(request.at))")
+                        Text("\(Wording.asker(request)), \(Reading.day(request.at))")
                             .foregroundStyle(palette.quiet)
                     }
                 }
@@ -136,8 +136,12 @@ struct Consequences {
         case .cancel:
             steps = [.init(title: "\(request.name) ends right away", detail: kept(job(request.job)))]
         case .pause, .stopAfterFrame:
-            let ends = request.kind.action == .pause ? "pauses" : "ends"
-            steps = [.init(title: "\(request.name) \(ends) after its frame", detail: kept(job(request.job)))]
+            let (one, isPause) = (job(request.job), request.kind.action == .pause)
+            let title =
+                one?.state == .rendering || one?.isAtWork == true
+                ? "\(isPause ? "pauses" : "ends") after its frame"
+                : isPause ? "stays paused until somebody resumes it" : "ends right away"
+            steps = [.init(title: "\(request.name) \(title)", detail: kept(one))]
         case .resume, .resumeReplacing, .approve, nil: break
         }
         if request.kind == .update, let version = request.version {
@@ -333,7 +337,6 @@ private struct SmallFrame: View {
 struct ReviewPanel: View {
     let job: JobReport
     let queue: Queue
-    @State private var isAskingForChanges = false
     @Environment(\.palette) private var palette
 
     var body: some View {
@@ -377,15 +380,15 @@ struct ReviewPanel: View {
     }
 
     @ViewBuilder private var decision: some View {
-        if isAskingForChanges {
-            ChangesForm(job: job, queue: queue) { isAskingForChanges = false }
+        if queue.writingAbout == job.job {
+            ChangesForm(job: job, queue: queue)
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 Button("Approve and render the rest") { Task { await queue.control(job.job, .approve) } }
                     .buttonStyle(PlainButton(isOn: true))
                 // Somebody who has started it themself has nobody to ask.
                 if Reading.isFromAgent(job) {
-                    Button("Request changes…") { isAskingForChanges = true }.buttonStyle(PlainButton())
+                    Button("Request changes…") { queue.writingAbout = job.job }.buttonStyle(PlainButton())
                 }
                 Button("Cancel job") { Task { await queue.cancel(job) } }.buttonStyle(
                     PlainButton())
@@ -398,14 +401,20 @@ struct ReviewPanel: View {
 struct ChangesForm: View {
     let job: JobReport
     let queue: Queue
-    let close: () -> Void
-    @State private var changes = ""
     @Environment(\.palette) private var palette
+
+    private var changes: Binding<String> {
+        Binding {
+            queue.changes[job.job] ?? ""
+        } set: {
+            queue.changes[job.job] = $0.isEmpty ? nil : $0
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("What should change?").font(.strong)
-            TextField("The moon is too bright", text: $changes, axis: .vertical)
+            Text("What should change in \(job.name)?").font(.strong)
+            TextField("Describe what should look different", text: changes, axis: .vertical)
                 .textFieldStyle(.plain).lineLimit(3...8)
                 .padding(8)
                 .background(palette.button, in: .rect(cornerRadius: 6))
@@ -415,18 +424,24 @@ struct ChangesForm: View {
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 Button("Cancel job and request changes") {
-                    close()
-                    Task { await queue.control(job.job, .cancel, why: "Changes requested: \(changes)") }
+                    Task { await queue.requestChanges(in: job.job) }
                 }
                 .buttonStyle(PlainButton(isOn: true))
-                .disabled(changes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(
+                    job.hasEnded
+                        || changes.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            Button("Back", action: close).buttonStyle(PlainButton())
+            Button("Back") { queue.writingAbout = nil }.buttonStyle(PlainButton())
         }
     }
 
     static func words(_ job: JobReport) -> String {
-        "The job ends now, and all finished frames are kept. \(job.submittedBy) reads this when it looks at the job, and can then add a new one."
+        if job.hasEnded {
+            return
+                "The job has ended meanwhile, so nothing is left to cancel. Copy your text if you want to use it somewhere else."
+        }
+        return
+            "The job ends now, and all finished frames are kept. \(job.submittedBy) reads this when it looks at the job, and can then add a new one."
     }
 }
 
@@ -434,13 +449,25 @@ struct ChangesForm: View {
 struct RequestChanges: View {
     let job: JobReport
     let queue: Queue
-    @State private var isOpen = false
     @Environment(\.palette) private var palette
 
+    /// Only for this job, whatever is on screen by the time that somebody closes it.
+    private var isOpen: Binding<Bool> {
+        Binding {
+            queue.writingAbout == job.job
+        } set: { isOpen in
+            if isOpen {
+                queue.writingAbout = job.job
+            } else if queue.writingAbout == job.job {
+                queue.writingAbout = nil
+            }
+        }
+    }
+
     var body: some View {
-        Button("Request changes…") { isOpen = true }.buttonStyle(PlainButton())
-            .popover(isPresented: $isOpen, arrowEdge: .bottom) {
-                ChangesForm(job: job, queue: queue) { isOpen = false }
+        Button("Request changes…") { queue.writingAbout = job.job }.buttonStyle(PlainButton())
+            .popover(isPresented: isOpen, arrowEdge: .bottom) {
+                ChangesForm(job: job, queue: queue)
                     .padding(16).frame(width: 300).background(palette.panel).modifier(Looks())
             }
     }
