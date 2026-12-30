@@ -55,8 +55,11 @@ final class LooksTests {
                 at: time.withLock { $0 }))
     }
     private func looks() -> Looks { Looks(store: store) { [time] in time.withLock { $0 } } }
+    /// Nothing starts here, also if a test takes its time.
     private func engine() throws -> Engine {
-        try Engine(store: store, mac: PretendMac()) { _ in throw NeverHappened(what: "a job started") }
+        let mac = PretendMac()
+        mac.state.withLock { $0.hold = .queuePaused }
+        return try Engine(store: store, mac: mac) { _ in throw NeverHappened(what: "a job started") }
     }
 
     @Test("Each frame is looked at once, and the checks say what stands out")

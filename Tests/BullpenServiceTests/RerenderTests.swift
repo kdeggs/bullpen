@@ -149,6 +149,8 @@ struct RerenderTests {
         await reached.wait()
         try await engine.cancel(job)
         await gate.open()
+        // The run still ends its last step after the job is cancelled.
+        try await waitUntil("nothing goes on any more") { await !engine.isBusy }
         let cancelled = try await ended(job, .cancelled)
         #expect(cancelled.framesAgain == nil)
         let report = try await engine.report(cancelled, isDetailed: true) { _ in "" }

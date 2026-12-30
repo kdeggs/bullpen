@@ -42,8 +42,10 @@ private final class Night: Sendable {
         }
         try await Task.sleep(for: time)
         let new = try ServiceLife(after: old, settings)
-        // What scripts did meanwhile is only known now.
+        // What scripts did meanwhile is only known now. The Mac knows it all the time, so a new service does, too.
         state.withLock {
+            let running = old.mac.state.withLock { $0.stillRunning }
+            new.mac.state.withLock { $0.stillRunning = running }
             $0.life = new
             $0.lives.append(new)
         }
