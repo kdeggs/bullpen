@@ -12,10 +12,18 @@ import AppKit
                     let alert = NSAlert()
                     alert.messageText = question
                     alert.informativeText = loss
-                    alert.addButton(withTitle: "Keep Job").keyEquivalent = "\u{1b}"
+                    alert.addButton(withTitle: "Keep Job")
                     alert.addButton(withTitle: "Cancel Job").hasDestructiveAction = true
+                    // Return keeps the job already, and a button has only one key.
+                    let escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                        guard event.keyCode == 53 else { return event }
+                        NSApplication.shared.stopModal(withCode: .alertFirstButtonReturn)
+                        return nil
+                    }
                     NSApplication.shared.activate()
-                    answer.resume(returning: alert.runModal() == .alertSecondButtonReturn)
+                    let isSure = alert.runModal() == .alertSecondButtonReturn
+                    if let escape { NSEvent.removeMonitor(escape) }
+                    answer.resume(returning: isSure)
                 }
             }
         }
