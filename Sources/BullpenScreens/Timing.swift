@@ -91,8 +91,16 @@ struct TimingView: View {
     }
     private func bar(of frame: Int) -> Int? { timing.bars.firstIndex { $0.frames.contains(frame) } }
     private var index: Int? { picked.flatMap(bar) ?? newest }
-    private var words: String {
-        index.flatMap(timing.words) ?? (job.hasEnded ? "No frame times" : "No frame times yet")
+    /// The times are on their way.
+    private var isLoading: Bool { job.details == nil }
+    /// Known before them.
+    var part: Double {
+        timing.part
+            ?? job.framesTotal.map { $0 > 0 ? Double(job.framesDone ?? 0) / Double($0) : 0 } ?? 0
+    }
+    var words: String {
+        if isLoading { return "" }
+        return index.flatMap(timing.words) ?? (job.hasEnded ? "No frame times" : "No frame times yet")
     }
 
     var body: some View {
@@ -107,10 +115,10 @@ struct TimingView: View {
                 chart.frame(height: 78).padding(.top, 6).help(
                     timing.bars.contains { $0.frames.count > 1 }
                         ? "Click a bar to see its first finished frame" : "Click a bar to see its frame")
-                Seam(part: timing.part ?? 0)
+                Seam(part: part)
                     .accessibilityHidden(false).spoken(
                         "\(job.framesDone ?? 0) of \(job.framesTotal ?? 0) frames finished")
-                if !timing.innings.isEmpty {
+                if hasInnings {
                     VStack(alignment: .leading, spacing: 6) {
                         innings
                         Text("The job in nine parts, with the average time per frame in each").font(.small)
@@ -120,9 +128,12 @@ struct TimingView: View {
                 }
             }
             // In line with the boxes beside it, and not with the words below them.
-            counts.frame(width: 236).padding(.bottom, timing.innings.isEmpty ? 0 : 40)
+            counts.frame(width: 236).padding(.bottom, hasInnings ? 40 : 0)
         }
     }
+
+    /// Also before they are there, so that nothing moves when they come.
+    private var hasInnings: Bool { !timing.innings.isEmpty || isLoading && (job.framesTotal ?? 0) >= 9 }
 
     private var chart: some View {
         Canvas { context, size in
@@ -186,11 +197,13 @@ struct TimingView: View {
 
     private var innings: some View {
         HStack(spacing: 4) {
-            ForEach(Array(timing.innings.enumerated()), id: \.offset) { index, seconds in
+            ForEach(0..<9, id: \.self) { index in
+                let isKnown = timing.innings.indices.contains(index)
                 VStack(spacing: 3) {
                     Flap(
-                        text: seconds.map(Self.short) ?? "", isLit: index == timing.inning, turns: true)
-                    Text(Self.frames(timing.inningFrames[index])).font(.small).lineLimit(1)
+                        text: isKnown ? timing.innings[index].map(Self.short) ?? "" : "",
+                        isLit: index == timing.inning, turns: true)
+                    Text(isKnown ? Self.frames(timing.inningFrames[index]) : " ").font(.small).lineLimit(1)
                         .minimumScaleFactor(0.7).foregroundStyle(palette.quietOnStage)
                 }
             }
@@ -216,16 +229,16 @@ struct TimingView: View {
     private var counts: some View {
         HStack(spacing: 4) {
             count("Rendered", job.framesDone ?? 0)
-            count("Re-rendered", job.details?.framesRerendered?.count ?? 0)
-            count("Failed", job.details?.framesFailed?.count ?? 0)
+            count("Re-rendered", isLoading ? nil : job.details?.framesRerendered?.count ?? 0)
+            count("Failed", isLoading ? nil : job.details?.framesFailed?.count ?? 0)
         }
     }
 
-    private func count(_ name: String, _ number: Int) -> some View {
+    private func count(_ name: String, _ number: Int?) -> some View {
         VStack(spacing: 4) {
             Text(name).font(.small).foregroundStyle(palette.quietOnStage).lineLimit(1)
-            Flap(text: number.formatted(), turns: true)
+            Flap(text: number?.formatted() ?? "", turns: true)
         }
-        .spoken("\(name), \(number)")
+        .spoken(number.map { "\(name), \($0)" } ?? name)
     }
 }
