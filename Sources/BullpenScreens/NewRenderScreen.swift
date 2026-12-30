@@ -68,11 +68,11 @@ struct NewRenderScreen: View {
     private var further: some View {
         HStack {
             Text(
-                "Also: \(CommandLineText.quoted(draft.extras.name.map { ["--name", $0] } ?? [])) \(CommandLineText.quoted(draft.extras.typed))"
+                "Other options: \(CommandLineText.quoted(draft.extras.name.map { ["--name", $0] } ?? [])) \(CommandLineText.quoted(draft.extras.typed))"
             )
             .foregroundStyle(palette.quiet).textSelection(.enabled)
             Spacer()
-            Button("Leave out") { queue.draft.leaveOutExtras() }.buttonStyle(PlainButton())
+            Button("Remove options") { queue.draft.leaveOutExtras() }.buttonStyle(PlainButton())
         }
     }
 
@@ -96,9 +96,9 @@ struct NewRenderScreen: View {
             case .ffmpeg:
                 HStack(alignment: .top, spacing: 16) {
                     FileField(
-                        title: "First picture of the sequence", text: $queue.draft.firstPicture,
-                        kind: .file("Choose the first picture"))
-                    Field(title: "Frames per second", text: $queue.draft.frameRate, hint: "24").frame(
+                        title: "First frame of the sequence", text: $queue.draft.firstPicture,
+                        kind: .file("Choose the first frame"))
+                    Field(title: "Frame rate", text: $queue.draft.frameRate, hint: "24").frame(
                         width: 150)
                 }
                 HStack(alignment: .top, spacing: 16) {
@@ -119,7 +119,7 @@ struct NewRenderScreen: View {
                 .font(.small).foregroundStyle(palette.quiet).fixedSize(horizontal: false, vertical: true)
                 HStack(alignment: .top, spacing: 16) {
                     FileField(
-                        title: "Folder it runs in", text: $queue.draft.directory,
+                        title: "Working folder", text: $queue.draft.directory,
                         kind: .folder("Choose a folder"))
                     if draft.hasFrames {
                         Field(
@@ -142,8 +142,8 @@ struct NewRenderScreen: View {
             FileField(
                 title: "Output folder", text: $queue.draft.folder,
                 hint: draft.hasUsualPlace
-                    ? "The usual place"
-                    : draft.source == .blender || draft.plugin != nil ? "The one set in the scene" : "",
+                    ? "Default output folder"
+                    : draft.source == .blender || draft.plugin != nil ? "Scene output folder" : "",
                 kind: .folder("Choose an output folder"))
             FileField(
                 title: "Copy finished frames to", text: $queue.draft.copyTo, hint: "Off",
@@ -195,7 +195,7 @@ struct NewRenderScreen: View {
                     menu("Place", Self.shown(draft.place, queue.inLine)) {
                         Button("Next in the queue") { queue.draft.place = .byHand(.next) }
                         ForEach(queue.inLine, id: \.job) { job in
-                            Button("After \(job.name)") { queue.draft.place = .byHand(.after(job.job)) }
+                            Button("Behind \(job.name)") { queue.draft.place = .byHand(.after(job.job)) }
                         }
                         Button("Hold until I start it") { queue.draft.place = .byHand(.hold) }
                     }
@@ -220,7 +220,9 @@ struct NewRenderScreen: View {
                         Button("Every 10th first") { queue.draft.everyNth = 10 }
                     }
                 }
-                menu("Wait for", queue.unfinished.first { $0.job == draft.waitsFor }?.name ?? "None") {
+                menu(
+                    "Wait for job to end", queue.unfinished.first { $0.job == draft.waitsFor }?.name ?? "None"
+                ) {
                     Button("None") { queue.draft.waitsFor = nil }
                     ForEach(queue.unfinished, id: \.job) { job in
                         Button(job.name) { queue.draft.waitsFor = job.job }
@@ -249,7 +251,7 @@ struct NewRenderScreen: View {
     static func shown(_ place: Placement, _ jobs: [JobReport]) -> String {
         switch place {
         case .byHand(.after(let id)):
-            jobs.first { $0.job == id }.map { "After \($0.name)" } ?? "Next in the queue"
+            jobs.first { $0.job == id }.map { "Behind \($0.name)" } ?? "Next in the queue"
         case .byHand(.hold): "Hold until I start it"
         default: "Next in the queue"
         }
@@ -302,7 +304,7 @@ struct NewRenderScreen: View {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(command, forType: .string)
                     }
-                    .buttonStyle(PlainButton()).accessibilityLabel("Copy the command")
+                    .buttonStyle(PlainButton()).accessibilityLabel("Copy command to add this job")
                 }
                 .padding(.top, 14).padding(.bottom, 8)
                 Text(command)
@@ -353,7 +355,7 @@ struct NewRenderScreen: View {
             guard let job = queue.unfinished.first(where: { $0.job == id }) else { return nil }
             return Place(
                 name: job.name,
-                detail: preview.pauses == id ? "Pauses after its frame" : Wording.activity(job))
+                detail: preview.pauses == id ? "Pauses after the current frame" : Wording.activity(job))
         }
         for index in places.indices { places[index].place = index + 1 }
         return places
@@ -362,14 +364,16 @@ struct NewRenderScreen: View {
     static func words(_ preview: PreviewAsk.Answer, _ draft: NewRender, _ jobs: [JobReport]) -> String {
         var words: [String] = []
         if let paused = preview.pauses.flatMap({ id in jobs.first { $0.job == id } }) {
-            words.append("Starts once \(paused.name) has finished its frame")
+            words.append("Starts once \(paused.name) has finished the current frame")
         } else if preview.startsNow == true {
             words.append("Can start now")
         } else if let reason = preview.reason {
             words.append(reason)
         }
+        // Whoever sends an export behind a render has to know that it doesn't check how that went.
+        if draft.waitsFor != nil { words.append("It also starts if that job fails or is cancelled") }
         if draft.hasFrames, !draft.testFrames.isEmpty {
-            words.append("Test frames first, then your approval, then the rest")
+            words.append("Test frames render first. The rest waits for approval")
         }
         if draft.restInBackground, draft.hasFrames, draft.hasEarlyFrames {
             words.append("The rest runs in the background")
@@ -379,7 +383,7 @@ struct NewRenderScreen: View {
             (left.earliestFinish, left.latestFinish) = (finish.earliest, finish.latest)
             if let text = Wording.finish(left) { words.append("Estimated finish \(text)") }
         }
-        return words.isEmpty ? "Waits for its turn" : words.joined(separator: ". ")
+        return words.isEmpty ? "Queued" : words.joined(separator: ". ")
     }
 }
 

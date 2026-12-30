@@ -56,7 +56,7 @@ struct WordingTests {
                 "  12   Opening shot       ████████░░░░░░░░░░░░  96 of 240    2 h 45 min to 3 h left",
                 "",
                 "Waiting",
-                "  12   Opening shot       1 frame      Runs after the current frame of Opening shot, estimated 40 s",
+                "  12   Opening shot       1 frame      Runs after the current frame of Opening shot. Estimated 40 s",
                 "  12   Opening shot                    The test frames are ready",
                 "",
                 "Recent",
@@ -122,7 +122,7 @@ struct WordingTests {
             RequestsCommand.text(.init(open: [], answered: [open]), plain)
                 == "Answered\n  3    Declined. Pause Title card?\n       Codex, \(time)")
         #expect(
-            RequestsCommand.text(.init(open: [], answered: []), plain) == "Nothing waits for approval.")
+            RequestsCommand.text(.init(open: [], answered: []), plain) == "No requests.")
     }
 
     @Test("A new version is shown with what changed, and with how to get it on this Mac")
@@ -145,7 +145,7 @@ struct WordingTests {
         report.isBuiltFromSource = true
         #expect(
             UpdateCommand.text(report, plain) == """
-                Version 1.1.0 is available. This copy was built from source. To update it:
+                Version 1.1.0 is available. This copy was built from source. To update it, run this in its source folder:
 
                   git pull && make install
                   bullpen service install
@@ -191,7 +191,7 @@ struct WordingTests {
 
     @Test("Every setting stands apart from its value, however long its name is")
     func settings() {
-        let long = "Keep replaced versions of frames"
+        let long = "Keep previous versions of frames"
         let text = SettingsCommand.text(
             .init(settings: [
                 .init(name: "a", title: long, value: "14d", text: "14 days"),
@@ -213,8 +213,8 @@ struct WordingTests {
                     endedAt: added),
             ], freeBytes: 200_000_000_000, totalBytes: 900_000_000_000, framesThatFit: 6951)
         let text = SpaceCommand.text(answer, plain, now: added)
-        #expect(text.contains("12   3 GB      Opening shot  96 frames, still going on"), "\(text)")
-        #expect(text.contains("1 frame, today at") && text.contains("and 1 MB of replaced versions"))
+        #expect(text.contains("12   3 GB      Opening shot  96 frames, not ended yet"), "\(text)")
+        #expect(text.contains("1 frame, today at") && text.contains("plus 1 MB of previous versions"))
         #expect(text.contains("about 6,900 more frames"))
         #expect(SpaceCommand.text(.init(jobs: []), plain) == "No frames yet.")
         #expect(
@@ -274,7 +274,7 @@ struct WordingTests {
             }, plain, now: added)
         for line in [
             "Opening shot   job 12, rendering", "  Note          Check frame 88",
-            "  Command       blender -b 'opening shot.blend' -a", "  Output        ~/Renders/opening",
+            "  Command       blender -b 'opening shot.blend' -a", "  Output folder ~/Renders/opening",
             "  Frames        96 of 240 rendered, failed: 7", "  Scene         Blender 5.2.3, 3840 × 2160",
             "  Older scene   Frames 1-61 were rendered from an earlier version",
             "  Linked files  1 file couldn't be read, so changes in it go unnoticed",
@@ -293,6 +293,25 @@ struct WordingTests {
             next(.failed) == ["bullpen log 12"], "a script in a terminal of its own can only be started there"
         )
         #expect(next(.finished).isEmpty)
+        let inTheWay = job(.paused) {
+            $0.reason = "The file exists. Or replace it:  bullpen resume 12 --replace"
+        }
+        #expect(
+            ShowCommand.next(for: inTheWay).map(\.1) == ["bullpen log 12"], "resume alone would fail again")
+        #expect(!WaitCommand.text(inTheWay, plain).contains("  Resume"))
+        let cancelled = job(.cancelled) {
+            ($0.reason, $0.log) = ("Use bullpen resume 12 later", "/x.log")
+        }
+        #expect(ShowCommand.next(for: cancelled).first?.1 == "bullpen resume 12", "somebody only wrote that")
+        let tooBig = job(.waiting) { ($0.needsAnswer, $0.reason) = (true, "Can't start. Needs 9 GB") }
+        #expect(Describe.end(tooBig, plain) == "Can't start. Opening shot: Needs 9 GB")
+        var half = job(.needsApproval)
+        var details = JobReport.Details()
+        (details.testFrames, details.framesFailed) = (FrameSet([1, 5]), FrameSet([5]))
+        half.details = details
+        #expect(
+            Describe.end(half, plain)
+                == "Needs approval. The test frames of Opening shot are ready: 1. Failed: 5.")
     }
 
     @Test(
@@ -329,14 +348,20 @@ struct WordingTests {
         var job = JobReport(
             job: JobID(7), name: "Later", state: .waiting, submittedBy: "Script", addedAt: added,
             command: ["a"])
-        #expect(StatusCommand.row(job, plain, now: noon).hasSuffix("waiting, time unknown"))
+        #expect(StatusCommand.row(job, plain, now: noon).hasSuffix("Waiting. Time unknown"))
         job.timeLeft = TimeLeft(leastSeconds: 60, mostSeconds: 60, basedOn: .submitter)
         var status = StatusAsk.Answer(rendering: [], line: [job, job], ended: [])
         status.finish = StatusAsk.Answer.Finish(earliest: noon + 3600, latest: noon + 3600, unknownJobs: 1)
         #expect(
             StatusCommand.text(status, plain, now: noon).hasSuffix(
-                "Whole queue\n  Estimated done around \(Reading.time(noon + 3600)). 1 job not counted, because nobody knows when it is done"
+                "Partial estimate\n  Around \(Reading.time(noon + 3600)). 1 job has no estimated finish time"
             ))
+        status.finish = .init(earliest: noon + 3600, latest: noon + 5400, unknownJobs: 0)
+        #expect(StatusCommand.text(status, plain, now: noon).contains("Estimated finish\n  Between "))
+        status.finish = .init(earliest: nil, latest: nil, unknownJobs: 2)
+        #expect(
+            StatusCommand.text(status, plain, now: noon).hasSuffix(
+                "No estimate for the queue\n  2 jobs have no estimated finish time"))
     }
 
     @Test("After uninstalling, it says what is left and where")

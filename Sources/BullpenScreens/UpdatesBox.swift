@@ -107,12 +107,12 @@ struct UpdateWords: Equatable {
                 let resumes =
                     progress.paused.isEmpty || now.timeIntervalSince(progress.at) > 600
                     ? ""
-                    : ". \(Reading.list(progress.paused)) \(progress.paused.count == 1 ? "resumes by itself" : "resume by themselves")"
+                    : ". \(Reading.list(progress.paused)) \(progress.paused.count == 1 ? "resumes on its own" : "resume on their own")"
                 let isToday = now.timeIntervalSince(progress.at) < 86_400
                 if isToday {
                     (title, detail) = (
                         "Updated to version \(progress.version)",
-                        Reading.day(progress.at, now: now).capitalizedFirst + resumes + "."
+                        Reading.upper(Reading.day(progress.at, now: now)) + resumes + "."
                     )
                     (isGood, hasSwitch) = (true, true)
                     actions = [.notes(Self.page(progress.version))]
@@ -132,7 +132,7 @@ struct UpdateWords: Equatable {
             case .failed where newest != nil:
                 (title, detail) = (
                     "Version \(progress.version) wasn't installed",
-                    Reading.sentence(progress.reason ?? "Nobody knows why")
+                    Reading.sentence(progress.reason ?? "The service log may say why")
                 )
                 (isGood, actions, hasSwitch) = (
                     false, [.tryAgain(progress.version), .look, .notes(Self.page(progress.version))], true
@@ -147,7 +147,8 @@ struct UpdateWords: Equatable {
             title = "Version \(newest.version) is available"
             isGood = false
             if report.isBuiltFromSource {
-                detail = "You have \(report.version), built from source. To update it:"
+                detail =
+                    "Version \(report.version) was built from source. To update it, run this in its source folder:"
                 command = "git pull && make install\nbullpen service install"
                 actions = [.copy("git pull && make install && bullpen service install"), .notes(newest.page)]
             } else if let blocked = report.blocked {
@@ -157,9 +158,12 @@ struct UpdateWords: Equatable {
                 (detail, changes) = ("You have \(report.version)", newest.changes)
                 actions = [.install(newest.version), .notes(newest.page)]
                 let pausing = rendering.filter(Reading.hasFramesLeft).map(\.name)
-                if pausing.count == 1 { note = "\(pausing[0]) pauses after its frame and resumes by itself." }
+                if pausing.count == 1 {
+                    note = "\(pausing[0]) pauses after the current frame and resumes after the update."
+                }
                 if pausing.count > 1 {
-                    note = "\(Reading.list(pausing)) pause after their frame and resume by themselves."
+                    note =
+                        "\(Reading.list(pausing)) pause after the current frame and resume after the update."
                 }
             }
             return
@@ -173,7 +177,7 @@ struct UpdateWords: Equatable {
                 "Version \(report.version) is the newest", "Checked \(Reading.day(looked, now: now))", true
             )
         } else {
-            (title, detail) = ("Version \(report.version)", "This copy has never looked for a new version.")
+            (title, detail) = ("Version \(report.version)", "Bullpen hasn't checked for updates yet.")
         }
     }
 
@@ -191,7 +195,8 @@ struct UpdateWords: Equatable {
         now: Date = Date()
     ) {
         self.init(report, rendering: rendering, canReopen: canReopen, isExporting: isExporting, now: now)
-        guard isGood != true, !actions.isEmpty || report.progress?.state.isUnderWay == true,
+        guard isGood != true,
+            !actions.isEmpty || report.movedFrom != nil || report.progress?.state.isUnderWay == true,
             actions != [.look]
         else {
             return nil
@@ -202,12 +207,12 @@ struct UpdateWords: Equatable {
         if case .install? = actions.first {
             detail =
                 rendering.isEmpty
-                ? "Installs in less than a minute"
+                ? "Ready to install"
                 : rendering.allSatisfy { $0.framesTotal != nil }
-                    ? "Installs after the frame that is rendering" : "Installs once nothing would be cut off"
+                    ? "Installs after the current frame" : "Installs once nothing would be cut off"
         }
         if report.movedFrom != nil || report.appVersion != nil {
-            (detail, actions) = ("Settings shows how to connect the two again", [])
+            (detail, actions) = ("Settings shows what to do", [])
         }
         if let progress = report.progress, progress.state == .waiting, !progress.waitsFor.isEmpty {
             detail = "Waiting for \(Reading.list(progress.waitsFor))"
@@ -224,10 +229,10 @@ struct UpdateWords: Equatable {
             actions = [.cancel]
         case .installing:
             title = "Installing version \(progress.version)"
-            detail = "This takes less than a minute. The queue and all finished frames stay as they are."
+            detail = "The queue and all finished frames are kept."
         default:
             title = "Downloading version \(progress.version)"
-            detail = "Renders go on until it is here."
+            detail = "Renders continue during the download."
             actions = [.cancel]
         }
     }
@@ -235,10 +240,6 @@ struct UpdateWords: Equatable {
     static func page(_ version: String) -> String {
         "https://github.com/kdeggs/bullpen/releases/tag/v\(version)"
     }
-}
-
-extension String {
-    fileprivate var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }
 
 /// New versions, in Settings.
@@ -255,10 +256,10 @@ struct UpdatesBox: View {
                     isExporting: queue.isExporting)
                 if words.hasSwitch {
                     SettingsLine(
-                        title: "Look for new versions",
-                        detail: "Asks GitHub once a day. Nothing is installed until you say so."
+                        title: "Check for updates daily",
+                        detail: "Asks GitHub. You choose when to install."
                     ) {
-                        Switch(title: "Look for new versions", isOn: report.looksDaily) { isOn in
+                        Switch(title: "Check for updates daily", isOn: report.looksDaily) { isOn in
                             Task { await queue.looksForUpdates(isOn) }
                         }
                     }
@@ -417,8 +418,8 @@ struct OptionalSetup: View {
                 Text("Optional setup").font(.text(15, .semibold)).accessibilityAddTraits(.isHeader)
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("New versions").font(.text(13, .medium))
-                        Text("Look for one on GitHub once a day. You decide what gets installed.")
+                        Text("Updates").font(.text(13, .medium))
+                        Text("Asks GitHub once a day. You choose when to install.")
                             .font(.small).foregroundStyle(palette.quiet)
                     }
                     .accessibilityElement(children: .combine)
@@ -427,7 +428,7 @@ struct OptionalSetup: View {
                         .accessibilityHint("You can turn it on in Settings")
                     Button("Turn on") { Task { await queue.looksForUpdates(true) } }
                         .buttonStyle(PlainButton(isOn: true)).accessibilityLabel(
-                            "Look for new versions once a day")
+                            "Check for updates daily")
                 }
             }
             .padding(16).frame(maxWidth: 560, alignment: .leading)

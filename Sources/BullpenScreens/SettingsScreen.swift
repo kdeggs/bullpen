@@ -64,20 +64,20 @@ struct SettingsScreen: View {
             number(
                 .count("gpu-jobs", in: 1...8), "GPU jobs at once",
                 queue.mac?.gpuResetAt.map { "The GPU was reset last \(Reading.day($0))" }
-                    ?? "More than one can be faster, or reset the GPU")
+                    ?? "Several at once can be faster, or cause a GPU reset")
             number(
                 .gigabytes("memory-free", step: 1, 1024), "Free memory to keep",
-                "No job starts that would go below this")
+                "Jobs wait if starting them would leave less")
             number(
                 .gigabytes("disk-free", step: 10, 1000), "Free disk space to keep",
-                "Jobs pause when the drive of their frames has less")
+                "Jobs pause while the drive for their frames has less")
         }
     }
 
     private var activity: some View {
         SettingsBox(title: "Battery and activity") {
             if let battery = queue.settings["battery"] {
-                line("Pause on battery", "Goes on with power") {
+                line("Pause on battery", "Resumes when plugged in") {
                     Switch(title: "Pause on battery", isOn: battery.value != "off") { isOn in
                         change("battery", isOn ? "20%" : "off")
                     }
@@ -86,11 +86,12 @@ struct SettingsScreen: View {
                     number(
                         .init(
                             name: "battery", step: 5, range: 5...100, unit: "%",
-                            read: { Double($0.dropLast()) }, write: { "\(Int($0))%" }), "Pause at", nil)
+                            read: { Double($0.dropLast()) }, write: { "\(Int($0))%" }),
+                        "Battery level to pause at", nil)
                 }
             }
             choice(
-                "in-use", "While you use the Mac", "Until nobody has touched it for 5 minutes",
+                "in-use", "While you use the Mac", "Until the Mac has been idle for 5 minutes",
                 [
                     ("no-limits", "No limits"), ("one-job", "One job at a time"),
                     ("pause", "Pause between frames"),
@@ -103,7 +104,7 @@ struct SettingsScreen: View {
             choice(
                 "frames-go-to", "Frames go to", "For a job that names no folder",
                 [
-                    ("scene", "As the scene says"), ("project", "Renders, next to the project"),
+                    ("scene", "As set in the scene"), ("project", "Renders, next to the project"),
                     ("", "One folder"),
                 ])
             if queue.settings["frames-go-to"].map({ $0.value != "scene" }) == true {
@@ -136,11 +137,13 @@ struct SettingsScreen: View {
         SettingsBox(title: "Recovery") {
             number(
                 .count("retries", in: 0...20), "Retries for a failed frame",
-                "Then it is set aside, and the rest goes on")
+                "Then the frame is set aside. Three failed frames in a row end the job")
             if let flagged = queue.settings["rerender-flagged"] {
-                line("Render flagged frames again", "Once, if a check finds something wrong with the picture")
-                {
-                    Switch(title: "Render flagged frames again", isOn: flagged.value == "on") {
+                line(
+                    "Re-render flagged frames",
+                    "Once, for transparent or solid frames, sudden jumps and GPU resets"
+                ) {
+                    Switch(title: "Re-render flagged frames", isOn: flagged.value == "on") {
                         change("rerender-flagged", $0 ? "on" : "off")
                     }
                 }
@@ -149,9 +152,9 @@ struct SettingsScreen: View {
                 .init(
                     name: "keep-replaced", step: 1, range: 0...365, unit: "days",
                     read: { $0 == "always" ? 0 : Double($0.dropLast()) },
-                    write: { $0 == 0 ? "always" : "\(Int($0))d" }), "Keep replaced versions of frames",
+                    write: { $0 == 0 ? "always" : "\(Int($0))d" }), "Keep previous versions of frames",
                 queue.settings["keep-replaced"]?.value == "always"
-                    ? "With 0 days, they stay until you move them away" : "Then they go to the Trash")
+                    ? "Set to 0 to keep them until you delete them" : "Then they go to the Trash")
             number(
                 .init(
                     name: "reset-wait", step: 1, range: 0...60, unit: "min",
@@ -166,7 +169,7 @@ struct SettingsScreen: View {
             line("Render finished", nil) {
                 Switch(title: "Render finished", isOn: tellsFinished) { tellsFinished = $0 }
             }
-            line("Needs you", "Requests, failed jobs, and jobs that can't go on") {
+            line("Needs you", "Requests, failures and jobs that need attention") {
                 Switch(title: "Needs you", isOn: tellsNeeds) { tellsNeeds = $0 }
             }
             line("Test frames ready to review", nil) {
@@ -425,18 +428,18 @@ private struct HoursLine: View {
 
     var body: some View {
         SettingsLine(
-            title: "Hold long renders for set hours", detail: "Renders over 1 h, or without an estimate"
+            title: "Limit long renders to set hours", detail: "Over 1 h remaining, or no estimate"
         ) {
-            Switch(title: "Hold long renders for set hours", isOn: value != "off") {
+            Switch(title: "Limit long renders to set hours", isOn: value != "off") {
                 change($0 ? Self.usual : "off")
             }
         }
         if value != "off" {
             let ends = value.split(separator: "-").map(String.init)
-            SettingsLine(title: "From and until", detail: nil) {
+            SettingsLine(title: "Allowed hours", detail: nil) {
                 HStack(spacing: 6) {
-                    end("From", ends.first ?? "") { change("\($0)-\(ends.last ?? "")") }
-                    end("Until", ends.last ?? "") { change("\(ends.first ?? "")-\($0)") }
+                    end("Long renders allowed from", ends.first ?? "") { change("\($0)-\(ends.last ?? "")") }
+                    end("Long renders allowed until", ends.last ?? "") { change("\(ends.first ?? "")-\($0)") }
                 }
             }
         }

@@ -1,3 +1,4 @@
+import BullpenCore
 import BullpenPictures
 import Foundation
 
@@ -60,6 +61,21 @@ public struct ExportPlan: Hashable, Sendable {
         (self.choices, self.target, self.name) = (choices, target, name)
     }
 
+    /// Which frame is held for which missing ones, if repeats fill the gaps.
+    public var repeats: [(frame: Int, for: FrameSet)] {
+        guard let first = wanted.first(where: { sequence.files[$0] != nil }) else { return [] }
+        var (last, gaps) = (first, [(frame: Int, for: [Int])]())
+        for frame in wanted {
+            if sequence.files[frame] != nil {
+                last = frame
+            } else if gaps.last?.frame == last {
+                gaps[gaps.count - 1].for.append(frame)
+            } else {
+                gaps.append((last, [frame]))
+            }
+        }
+        return gaps.map { ($0.frame, FrameSet($0.for)) }
+    }
     public var missing: [Int] { wanted.filter { sequence.files[$0] == nil } }
     /// Without the time that the last frame is held.
     public var framesSeconds: Double { Double(wanted.count) / rate.perSecond }
@@ -105,11 +121,11 @@ public struct ExportPlan: Hashable, Sendable {
         guard missing.isEmpty || repeatsMissing else {
             let words =
                 missing.count == 1 ? "Frame \(missing[0]) is missing" : "\(missing.count) frames are missing"
-            throw Failure("\(words). Render them first, or let the frame before stand in for them")
+            throw Failure("\(words). Render them first, or fill the gaps with repeated frames")
         }
         guard audioExcess == nil || audioEnd != nil else {
             throw Failure(
-                "The audio is longer than the frames. Trim it, or hold the last frame until it ends")
+                "The audio is longer than the video. Trim the audio or hold the last frame")
         }
         guard let size = frameSize() else { throw Failure("\(places[0]) can't be opened") }
         var frames = places.map { (folder as NSString).appendingPathComponent($0) }

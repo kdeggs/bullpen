@@ -23,25 +23,30 @@ struct RenderOptions: ParsableArguments {
     var then: String?
     @Option(name: .long, help: "The frames to render, such as 1-240, 1,60,120 or 1-100x10.") var frames:
         String?
-    @Option(name: .long, help: "Render these first, then wait for approval.") var testFrames: String?
-    @Option(name: .long, help: "Render these first, for an early look at the whole shot.") var firstFrames:
-        String?
+    @Option(
+        name: .long, help: "Render these test frames first, then wait for approval before rendering the rest."
+    ) var testFrames: String?
+    @Option(name: .long, help: "Render these frames before the rest, after any test frames are approved.")
+    var firstFrames: String?
     @Option(name: .long, help: "Render every nth frame before the ones in between, such as 10.") var every:
         Int?
     @Flag(
         name: .long,
-        help: "Once the frames that come first are there, run the rest only when nothing else can.")
+        help: "After the frames that come first, run the rest in the background.")
     var restInBackground = false
     @Option(
         name: .long,
-        help: "How long the job takes, such as 40s or 2h, if you know. Lets quick jobs go in between.")
+        help:
+            "Estimated job duration, such as 40s or 2h. Quick jobs can run between frames of a longer render."
+    )
     var estimate: String?
     @Option(name: .long, help: "How much memory it needs, such as 18GB, if you know.") var memory: String?
     @Option(name: .long, help: "first, next, background, after:<job>, hold or automatic.") var priority:
         String?
     @Option(name: .long, help: "A note for whoever picks up the job next.") var note: String?
-    @Flag(name: .long, help: "It mostly uses the CPU, so it can run beside a GPU job.") var cpu = false
-    @Flag(name: .long, help: "It mostly uses the GPU. That is what Bullpen expects, except for ffmpeg.")
+    @Flag(name: .long, help: "The command mostly uses the CPU. It can run alongside a GPU job.") var cpu =
+        false
+    @Flag(name: .long, help: "The command mostly uses the GPU. Bullpen usually assumes that.")
     var gpu = false
     @Flag(name: .long, help: "Never pause it between frames for another job.") var noPauses = false
     @Flag(name: .long, help: "Replace frames that are in the output folder. The old ones are kept.")
@@ -74,10 +79,15 @@ struct NewJob: ParsableArguments {
         name: .long,
         help: "Take the options, and the command if there is none, from this job file in the project.")
     var file: String?
-    @Option(name: .long, help: "Start only after this job has ended. Can be given more than once.") var after:
-        [Int] = []
     @Option(
-        name: .customLong("env"), help: "Pass on this variable of yours. Only PATH is passed on otherwise.")
+        name: .long,
+        help: "Wait for this job to end, even if it fails or is cancelled. Repeat for multiple jobs.")
+    var after: [Int] = []
+    @Option(
+        name: .customLong("env"),
+        help:
+            "Pass this environment variable to the job. Of those in your shell, only PATH is passed on by default."
+    )
     var variables: [String] = []
     @Option(
         name: .long,
@@ -190,9 +200,10 @@ struct AddCommand: AsyncParsableCommand {
 
 struct RunCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "run", abstract: "Run a command with a log, retries and resume, and follow it.",
+        commandName: "run", abstract: "Queue a command and follow its progress and log.",
         discussion: """
-            Like add, and it stays with the job until it ends. Closing this window doesn't stop the job.
+            The service runs the job, so closing this window doesn't stop it. Returns when the job ends or its test frames need
+            approval, and in a script also when it needs attention.
 
               bullpen run -- blender -b opening.blend -a
             """)

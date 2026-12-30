@@ -20,7 +20,8 @@ enum Describe {
         }
         if let request = job.request {
             sentences.append(
-                "Going ahead of somebody else's job waits for the owner of this Mac, as request \(request).")
+                "Going ahead of somebody else's job needs approval. Request \(request) waits for the owner of this Mac."
+            )
         }
         if let left = job.timeLeft {
             sentences.append("Estimated \(Reading.timeLeft(left)), \(Reading.basis(left.basedOn)).")
@@ -50,14 +51,21 @@ enum Describe {
             return "\(style.warn("Cancelled.")) \(job.reason.map { "\($0)\n" } ?? "")"
                 + style.dim("\(job.name). Finished frames are kept.")
         case .needsApproval:
-            let tests = job.details?.testFrames.map { "\($0)" } ?? ""
-            return "\(style.warn("Needs approval.")) \(style.dim("The test frames of \(job.name) are ready"))"
-                + style.dim(tests.isEmpty ? "." : ": \(tests).")
+            let failed = Reading.failedTests(job)
+            let ready = (job.details?.testFrames).map { $0.subtracting(failed ?? FrameSet()) }
+            let words =
+                ready?.isEmpty == true
+                ? "No test frame of \(job.name) is ready."
+                : "The test frames of \(job.name) are ready\(ready.map { ": \($0)" } ?? "")."
+            return "\(style.warn("Needs approval.")) \(style.dim(words))"
+                + (failed.map { style.bad(" Failed: \($0).") } ?? "")
         case .paused, .held:
             return
-                "\(style.warn("Paused.")) \(job.name)\(job.reason.map { ": \($0)" } ?? " goes on when somebody resumes it")"
+                "\(style.warn("Paused.")) \(job.name)\(job.reason.map { ": \($0)" } ?? " waits until somebody resumes it")"
         case .waiting where job.needsAnswer == true:
-            return "\(style.warn("Can't start.")) \(job.name)\(job.reason.map { ": \($0)" } ?? "")"
+            // Some reasons begin with the same words.
+            let reason = job.reason.map { $0.hasPrefix("Can't start. ") ? String($0.dropFirst(13)) : $0 }
+            return "\(style.warn("Can't start.")) \(job.name)\(reason.map { ": \($0)" } ?? "")"
         default: return "\(job.name): \(Reading.state(job))"
         }
     }

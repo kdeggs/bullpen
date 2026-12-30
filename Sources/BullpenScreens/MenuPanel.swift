@@ -67,7 +67,7 @@ struct MenuContent: View {
                 part {
                     Text("Installing version \(queue.coming)").font(
                         .text(15, .semibold))
-                    Text("This takes less than a minute.").foregroundStyle(palette.quiet)
+                    Text("The queue and finished frames are kept.").foregroundStyle(palette.quiet)
                 }
             case .notRunning, .refused:
                 part {
@@ -236,15 +236,16 @@ struct MenuContent: View {
     private var buttons: some View {
         HStack(spacing: 8) {
             if let job = queue.rendering.first, job.framesTotal != nil, job.reason == nil {
-                Button("Pause") { Task { await queue.control(job.job, .pause) } }.buttonStyle(PlainButton())
+                Button("Pause job") { Task { await queue.control(job.job, .pause) } }.buttonStyle(
+                    PlainButton())
             } else if let job = queue.paused, queue.rendering.isEmpty {
-                Button("Resume") { Task { await queue.control(job.job, .resume) } }
+                Button("Resume job") { Task { await queue.control(job.job, .resume) } }
                     .buttonStyle(PlainButton(isOn: true))
             }
             Button("Open Bullpen", action: open).buttonStyle(PlainButton())
             Spacer()
             Button("Quit") { NSApplication.shared.terminate(nil) }.buttonStyle(PlainButton())
-                .help("Renders go on, because the service runs them")
+                .help("Jobs in the queue keep running, because the service runs them")
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
     }

@@ -429,14 +429,15 @@ public actor Engine {
                     if left.isTurn, !$0.state.hasEnded {
                         $0.state = .failed
                         $0.endedAt = clock()
-                        $0.reason = "Bullpen restarted while it ran, so nobody knows how it ended"
+                        $0.reason =
+                            "Bullpen restarted while the command was running, so its result isn't known"
                     }
                     // Running it again could write over what it made. After a restart of the Mac it was surely cut off.
                     guard left.isUncertain, !isFromBefore, $0.state == .waiting else { return }
                     $0.state = .paused
                     $0.reason =
                         "Bullpen restarted while this was running, and can't tell whether it finished. "
-                        + "Resume runs it again from the start"
+                        + "Resuming starts the command again from the beginning"
                 }
                 forget(id)
             } catch {
@@ -937,9 +938,9 @@ public actor Engine {
         switch job.state {
         case .finished: note(.finished, "Completed")
         case _ where outcome == .asBefore && job.state != .finished:
-            note(.changed, "The chosen frames are rendered again. The job is what it was before")
+            note(.changed, "The chosen frames were re-rendered. The job returned to its previous state")
         case .failed: note(.failed, "Failed. \(job.reason ?? "The log of the program may say why")")
-        case .needsApproval: note(.needsApproval, "The test frames are ready and need approval")
+        case .needsApproval: note(.needsApproval, "\(testsReady(job.id)). The job needs approval")
         case .paused:
             if let reason = job.reason {
                 note(.paused, "Paused. \(reason)")
@@ -947,7 +948,7 @@ public actor Engine {
                 note(.paused, "Paused")
             }
         // A cancel is noted when somebody asks for it.
-        case .cancelled where before == .stopping: note(.cancelled, "Stopped after the frame")
+        case .cancelled where before == .stopping: note(.cancelled, "Stopped after the current frame")
         default: break
         }
     }
@@ -965,7 +966,7 @@ public actor Engine {
         if job.state == .stopping, outcome != .finished, outcome != .asBefore {
             job.state = .cancelled
             job.endedAt = now
-            job.reason = nil
+            job.reason = outcome == .paused ? Self.stoppedBetween : nil
             return
         }
         // Somebody chose frames while it was closing. It renders them and then ends as it would have now.
@@ -1242,7 +1243,7 @@ public actor Engine {
         // What kept it from starting before may be over.
         blocked[id] = nil
         let words = "\(frames.count == 1 ? "Frame" : "Frames") \(frames)"
-        store.note(.changed, "\(words) will render again", for: id, at: clock())
+        store.note(.changed, "\(words) will be re-rendered", for: id, at: clock())
         if job.state.hasEnded || job.state == .needsApproval {
             try store.change(id) {
                 guard $0.state.hasEnded || $0.state == .needsApproval else { return }
@@ -1447,7 +1448,7 @@ public actor Engine {
     /// Ends a job after the frame it is on. Finished frames stay. Without a program, it ends right away.
     public func stop(_ id: JobID) async throws {
         guard let running = active[id], running.mustRender, !running.isLeaving else {
-            return try await cancel(id)
+            return try await cancel(id, why: isBetweenFrames(id) ? Self.stoppedBetween : nil)
         }
         if let job = try store.job(id), let why = job.whyNoPause {
             throw Refusal(
@@ -1458,6 +1459,17 @@ public actor Engine {
         active[id]?.mustLeave = true
         wake(id)
         await decide()
+    }
+
+    /// What tells a stop from a cancel, which may cost a frame.
+    private static let stoppedBetween = "Stopped between frames"
+    /// Whether it has rendered, and ending it now cuts no frame off.
+    private func isBetweenFrames(_ id: JobID) -> Bool {
+        guard let job = try? store.job(id), !job.isWhole, !job.request.isTurn, job.startedAt != nil else {
+            return false
+        }
+        // On a break for another job, it stands still. After a restart, its program may still be at it.
+        return active[id].map { !$0.mustRender && !$0.isLeaving } ?? (leftOver[id] == nil)
     }
 
     // MARK: Telling
@@ -1487,7 +1499,7 @@ public actor Engine {
         case .finished: return (.finished, nil)
         case .failed: return (.failed, job.reason)
         case .cancelled: return (.cancelled, job.reason)
-        case .needsApproval: return (.needsApproval, "The test frames are ready")
+        case .needsApproval: return (.needsApproval, testsReady(job.id))
         case .paused: return (.paused, job.reason)
         case .waiting, .rendering, .stopping: break
         }
@@ -1699,6 +1711,15 @@ public actor Engine {
         }
     }
 
+    /// Says so if some of them failed, because nobody can look at those.
+    private func testsReady(_ id: JobID) -> String {
+        guard let tests = try? store.job(id)?.request.testFrames,
+            let failed = try? store.frames(of: id, .failed)?.intersection(tests), !failed.isEmpty
+        else { return "The test frames are ready" }
+        let which = "\(failed.count == 1 ? "frame" : "frames") \(failed) failed"
+        return "Some test frames are ready, but \(which)"
+    }
+
     /// Frames that are there and still render again.
     private func doneAgain(_ job: JobRecord) throws -> Int {
         guard let again = job.framesAgain else { return 0 }
@@ -1887,7 +1908,8 @@ public actor Engine {
         details.waitsFor = job.request.waitsFor.isEmpty ? nil : job.request.waitsFor
         details.bytes = summary.bytes
         let size = sizeLeft(job, summary)
-        details.bytesLeft = size?.left
+        // Nothing more comes from a job that has ended.
+        details.bytesLeft = job.state.hasEnded ? nil : size?.left
         var warnings = job.findings.warnings ?? []
         if let size { warnings += spaceWarnings(job, left: size.left, each: size.each) }
         if let to = job.request.copyTo {
@@ -1917,6 +1939,7 @@ public actor Engine {
             scene.shutter = facts.shutter
             scene.color = facts.color ?? facts.lookName
             scene.uncheckedFiles = job.findings.uncheckedFiles.flatMap { $0.isEmpty ? nil : $0.count }
+            scene.isVersionKnown = job.findings.version != nil
             if let now = job.findings.version {
                 scene.olderFrames = try store.frames(of: job.id, .fromOtherScene(than: now))
             }

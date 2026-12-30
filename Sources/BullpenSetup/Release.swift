@@ -54,13 +54,13 @@ public struct ReleaseFeed: Sendable {
             if Task.isCancelled || error is CancellationError { throw CancellationError() }
             let wasOffline = (error as? URLError).map { Self.neverSent.contains($0.code) } ?? false
             throw Failure(
-                description: "GitHub can't be reached: \(error.localizedDescription)", wasOffline: wasOffline)
+                description: "The update check failed: \(error.localizedDescription)", wasOffline: wasOffline)
         }
         switch (response as? HTTPURLResponse)?.statusCode ?? 200 {
         case 200: break
         case 404: return nil
         case 403, 429:
-            throw Failure(description: "GitHub takes no more questions right now. Try again in an hour")
+            throw Failure(description: "GitHub declined the update check. Try again in an hour")
         case let code: throw Failure(description: "GitHub answered with error \(code)")
         }
         return try Self.read(data)
@@ -158,12 +158,13 @@ public struct ReleaseFeed: Sendable {
         }
         let size = (try? new.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
         guard Int64(size) == release.bytes else {
-            throw Failure(description: "The download isn't whole. Try again")
+            throw Failure(description: "The download size doesn't match. Try again")
         }
         if let digest = release.digest {
             let data = try Data(contentsOf: new, options: .alwaysMapped)
             guard SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == digest else {
-                throw Failure(description: "The download was changed on its way, so nothing was installed")
+                throw Failure(
+                    description: "The download doesn't match its checksum, so nothing was installed")
             }
         }
         try FileManager.default.moveItem(at: new, to: file)

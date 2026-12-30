@@ -25,8 +25,8 @@ struct QueueList: View {
                     aside: queue.waiting.isEmpty ? nil : Words.count(queue.waiting.count, "job"),
                     jobs: queue.waiting, empty: "No jobs are waiting", queue: queue)
                 Section(
-                    title: headings.completed, spoken: "Completed", aside: nil, jobs: queue.ended,
-                    empty: "Finished renders appear here", queue: queue)
+                    title: headings.completed, spoken: "Recent jobs", aside: nil, jobs: queue.ended,
+                    empty: "Jobs appear here when they end", queue: queue)
             }
             .padding(.bottom, 14)
         }
@@ -171,7 +171,7 @@ struct JobMenu: View {
                 if queue.placement(moving: job.job, by: 1) != nil {
                     button("Move Down") { await queue.move(job.job, by: 1) }
                 }
-                button("Go First") { await queue.place(job.job, .first) }
+                button("Run First") { await queue.place(job.job, .first) }
                 button("Render in Background") { await queue.place(job.job, .background) }
                 if job.placement != nil {
                     button("Place Automatically") { await queue.place(job.job, .automatic) }

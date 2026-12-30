@@ -37,20 +37,26 @@ struct StatusCommand: AsyncParsableCommand {
         add("Running", status.rendering)
         add("Waiting", status.line)
         if let finish = status.finish, status.rendering.count + status.line.count > 1 {
-            let when = Describe.finish(finish.earliest, finish.latest, now: now)
+            // Whoever reads only the first line must not take a part for the whole.
+            let when = Reading.finish(finish.earliest, finish.latest, now: now).map { first, last in
+                first == last ? "Around \(last)" : "Between \(first) and \(last)"
+            }
             let unknown = finish.unknownJobs
+            let title =
+                when == nil
+                ? "No estimate for the queue" : unknown == 0 ? "Estimated finish" : "Partial estimate"
             let without =
                 unknown == 0
                 ? nil
-                : "\(Words.count(unknown, "job")) not counted, because nobody knows when \(unknown == 1 ? "it is" : "they are") done"
-            let words = [when.map { "Estimated \($0)" }, without].compactMap(\.self)
-            parts.append("\(style.bold("Whole queue"))\n  \(words.joined(separator: ". "))")
+                : "\(Words.count(unknown, "job")) \(unknown == 1 ? "has" : "have") no estimated finish time"
+            let words = [when, without].compactMap(\.self).joined(separator: ". ")
+            parts.append("\(style.bold(title))\n  \(words)")
         }
         if let requests = status.requests, !requests.isEmpty {
             let lines = requests.map { "  \($0.requestedBy) asks: \(Reading.question($0))" }
             parts.append(
                 ([style.bold("Waiting for approval")] + lines + [
-                    style.dim("  More about them:  bullpen requests")
+                    style.dim("  View requests with  bullpen requests")
                 ])
                 .joined(separator: "\n"))
         }
@@ -83,15 +89,15 @@ struct StatusCommand: AsyncParsableCommand {
         case .cancelled:
             return start + frames + style.dim("Cancelled" + (job.reason.map { ". \($0)" } ?? ""))
         default:
-            let words = job.reason ?? Reading.state(job)
+            let words = Reading.upper(job.reason ?? Reading.state(job))
             let left =
                 job.timeLeft.map { left in
-                    style.dim(", estimated \(Reading.timeLeft(left))")
+                    style.dim(". Estimated \(Reading.timeLeft(left))")
                         + style.dim(
                             Describe.finish(left.earliestFinish, left.latestFinish, now: now).map {
                                 ", \($0)"
                             } ?? "")
-                } ?? (job.state == .waiting ? style.dim(", time unknown") : "")
+                } ?? (job.state == .waiting && job.needsAnswer != true ? style.dim(". Time unknown") : "")
             return start + frames + (job.state == .waiting ? style.dim(words) : style.warn(words)) + left
         }
     }
@@ -123,7 +129,7 @@ struct ShowCommand: AsyncParsableCommand {
         field("Submitted by", "\(job.submittedBy), \(Reading.day(job.addedAt, now: now))")
         field("Note", job.note)
         field("Command", quoted(job.command))
-        field("Output", job.folder?.tilde)
+        field("Output folder", job.folder?.tilde)
         if let details = job.details {
             let left = details.bytesLeft.flatMap { $0 > 0 ? ", about \(Words.disk($0)) to come" : nil }
             field("Size", details.bytes.map { Words.disk($0) + (left ?? "") })
@@ -185,8 +191,8 @@ struct ShowCommand: AsyncParsableCommand {
             job.timeLeft.map { "Estimated \(Reading.timeLeft($0)), \(Reading.basis($0.basedOn))" })
         field(
             "Finish",
-            Describe.finish(job.timeLeft?.earliestFinish, job.timeLeft?.latestFinish).map {
-                "Estimated \($0)"
+            Reading.finish(job.timeLeft?.earliestFinish, job.timeLeft?.latestFinish, now: now).map {
+                $0 == $1 ? "Estimated around \($0)" : "Estimated between \($0) and \($1)"
             })
         field("Slower", job.timeLeft?.slowdown.map(style.warn))
         field("Priority", job.placement?.description)
@@ -200,16 +206,22 @@ struct ShowCommand: AsyncParsableCommand {
         return lines.joined(separator: "\n")
     }
 
+    /// Files are in the way. The reason says what to do, and resuming alone would only fail again.
+    static func isInTheWay(_ job: JobReport) -> Bool {
+        job.state == .paused && job.reason?.hasSuffix("bullpen resume \(job.job) --replace") == true
+    }
+
     /// What usually comes next, ready to copy.
     static func next(for job: JobReport) -> [(String, String)] {
         let id = job.job
         let log = ("Read the log", "bullpen log \(id)")
+        if isInTheWay(job) { return [log] }
         return switch job.state {
         case .rendering: [("Follow the log", "bullpen log \(id) --follow")]
         case .needsApproval: [("Approve", "bullpen approve \(id)")]
         // A script in a terminal of its own can only be started there.
         case .cancelled where job.log == nil, .failed where job.log == nil: [log]
-        case .paused, .held, .cancelled: [("Go on", "bullpen resume \(id)"), log]
+        case .paused, .held, .cancelled: [("Resume", "bullpen resume \(id)"), log]
         case .failed: [log, ("Try again", "bullpen resume \(id)")]
         default: []
         }
@@ -273,16 +285,17 @@ struct LogCommand: AsyncParsableCommand {
 
 struct WaitCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "wait", abstract: "Return when a job finishes, fails or needs somebody.",
+        commandName: "wait", abstract: "Wait until a job ends or needs attention.",
         discussion: """
-            Exit codes: 0 completed, 1 failed, 4 needs approval, 5 still running when the time ran out,
-            6 cancelled, 7 can't go on until somebody does something.
+            Exit codes: 0 completed, 1 failed, 4 test frames need approval, 5 the wait timed out,
+            6 cancelled, 7 needs attention.
 
               bullpen wait 12 --timeout 9m
             """)
 
     @OptionGroup var job: JobArgument
-    @Option(name: .long, help: "Give up after this long, such as 9m. The job goes on.") var timeout: String?
+    @Option(name: .long, help: "Stop waiting after this interval, such as 9m. The job is unaffected.")
+    var timeout: String?
     @OptionGroup var common: Common
 
     func run() async throws {
@@ -319,12 +332,14 @@ struct WaitCommand: AsyncParsableCommand {
 
     static func text(_ job: JobReport, _ style: Style) -> String {
         var lines = [Describe.end(job, style)]
-        if let folder = job.folder { lines.append("  \(style.dim("Output".padded(14)))\(folder.tilde)") }
+        if let folder = job.folder {
+            lines.append("  \(style.dim("Output folder".padded(14)))\(folder.tilde)")
+        }
         if job.state == .needsApproval {
             lines.append("  \(style.dim("Approve".padded(14)))bullpen approve \(job.job)")
         }
-        if job.state == .paused || job.state == .held {
-            lines.append("  \(style.dim("Go on".padded(14)))bullpen resume \(job.job)")
+        if job.state == .paused || job.state == .held, !ShowCommand.isInTheWay(job) {
+            lines.append("  \(style.dim("Resume".padded(14)))bullpen resume \(job.job)")
         }
         if job.state == .failed { lines.append("  \(style.dim("Log".padded(14)))bullpen log \(job.job)") }
         return lines.joined(separator: "\n")
@@ -365,7 +380,7 @@ private func change(
 
 struct PauseCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "pause", abstract: "Pause a job after the frame it is on.")
+        commandName: "pause", abstract: "Pause a job after the current frame.")
     @OptionGroup var job: JobArgument
     @OptionGroup var who: AsOption
     @OptionGroup var why: WhyOption
@@ -376,9 +391,12 @@ struct PauseCommand: AsyncParsableCommand {
 struct ResumeCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "resume",
-        abstract: "Go on with a job that is paused, on hold, failed or cancelled. Finished frames stay.")
+        abstract:
+            "Resume a paused, held, failed or cancelled job. Commands without individual frames restart from the beginning."
+    )
     @OptionGroup var job: JobArgument
-    @Flag(name: .long, help: "Replace files that are in the way. The old ones are kept.") var replace = false
+    @Flag(name: .long, help: "Allow this job to replace conflicting files. Previous versions are kept.")
+    var replace = false
     @OptionGroup var who: AsOption
     @OptionGroup var why: WhyOption
     @OptionGroup var common: Common
@@ -387,7 +405,7 @@ struct ResumeCommand: AsyncParsableCommand {
 
 struct StopCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "stop", abstract: "End a job after the frame it is on.")
+        commandName: "stop", abstract: "End a job after the current frame. It counts as cancelled.")
     @OptionGroup var job: JobArgument
     @OptionGroup var who: AsOption
     @OptionGroup var why: WhyOption
@@ -398,7 +416,7 @@ struct StopCommand: AsyncParsableCommand {
 struct CancelCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "cancel",
-        abstract: "End a job right away. The frame it is on is lost, finished frames stay.")
+        abstract: "End a job right away. The current frame is lost, finished frames are kept.")
     @OptionGroup var job: JobArgument
     @OptionGroup var who: AsOption
     @OptionGroup var why: WhyOption
@@ -420,12 +438,12 @@ struct PriorityCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "priority", abstract: "Give a job another place in line.",
         discussion: """
-            first         at the next break between frames
-            next          as soon as what is running has ended
-            after:12      right behind job 12
+            first         another render may pause for it after its current frame
+            next          the front of the queue, without pausing what is running
+            after:12      right behind job 12 in the queue. To wait for its end, add the job with --after 12
             background    only when nothing else can use the Mac
-            hold          not before somebody resumes it
-            automatic     wherever Bullpen thinks best
+            hold          until somebody resumes it
+            automatic     Bullpen chooses the place
             """)
     @OptionGroup var job: JobArgument
     @Argument(help: "first, next, after:<job>, background, hold or automatic.") var place: String
@@ -440,7 +458,9 @@ struct PriorityCommand: AsyncParsableCommand {
         if common.json { return try printJSON(report) }
         let style = Style.usual()
         let reason = report.reason.map { " \(style.dim($0 + "."))" } ?? ""
-        Out.line("\(style.bold(report.name)): \(placement), \(Describe.painted(report, style)).\(reason)")
+        Out.line(
+            "\(style.bold(report.name)): \(Describe.painted(report, style)). Priority: \(placement).\(reason)"
+        )
     }
 }
 

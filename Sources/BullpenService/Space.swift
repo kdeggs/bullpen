@@ -183,7 +183,8 @@ struct Space: Sendable {
             }
             switch step {
             case .success(.moved(let bytes)): answer.bytes += bytes
-            case .success(.kept): answer.reason = answer.reason ?? "A replaced version has changed since"
+            case .success(.kept):
+                answer.reason = answer.reason ?? "A previous version has changed since it was saved"
             case .success(.gone): missing.append(version)
             case .failure(let error): answer.reason = try why(error)
             }

@@ -143,6 +143,8 @@ extension JobReport {
             public var changedAt: Date?
             /// Finished frames from an older version of the scene.
             public var olderFrames: FrameSet?
+            /// `false` if Bullpen couldn't read the scene file, so nobody can say which version a frame is from.
+            public var isVersionKnown: Bool?
             /// Linked files that couldn't be read, so a change in them goes unnoticed.
             public var uncheckedFiles: Int?
             public init() {}

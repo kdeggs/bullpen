@@ -66,8 +66,10 @@ struct SharingTests {
         await shot.finishFrame()
         try await waitUntil("it stopped") { try store.job(job.id)?.state == .cancelled }
         #expect(try store.job(job.id)?.endedAt != nil)
+        #expect(
+            try store.job(job.id)?.reason == "Stopped between frames", "unlike a cancel in the middle of one")
         try await waitUntil("it says so") {
-            try store.events(of: job.id).last?.text == "Stopped after the frame"
+            try store.events(of: job.id).last?.text == "Stopped after the current frame"
         }
         made.withLock { $0 = [:] }
         try await engine.resume(job.id)
@@ -85,7 +87,7 @@ struct SharingTests {
         mac.state.withLock { $0.hold = .queuePaused }
         let waiting = try await engine.add(request("waiting"))
         try await engine.stop(waiting.id)
-        #expect(try store.job(waiting.id)?.state == .cancelled)
+        #expect(try store.job(waiting.id)?.state == .cancelled && store.job(waiting.id)?.reason == nil)
     }
 
     @Test("A low battery pauses a render between two frames, and it goes on with power")
@@ -676,9 +678,11 @@ struct SharingTests {
         let time = Shared(evening)
         let engine = try engine(settings, clock: { time.withLock { $0 } })
         let long = try await engine.add(request("long"))
-        #expect(try await state(long.id, engine) == (.waiting, "Waiting for its set hours"))
+        #expect(try await state(long.id, engine) == (.waiting, "Waiting for the hours set for long renders"))
         let unknown = try await engine.add(request("unknown") { $0.expectedSeconds = nil })
-        #expect(try await state(unknown.id, engine).1 == "Waiting for its set hours", "it may take all night")
+        #expect(
+            try await state(unknown.id, engine).1 == "Waiting for the hours set for long renders",
+            "it may take all night")
         try await engine.cancel(unknown.id)
         let short = try await engine.add(request("short") { $0.expectedSeconds = 600 })
         _ = try await running("short")
@@ -899,7 +903,7 @@ struct SharingTests {
         let lines = try store.events(of: job.id).map(\.text)
         #expect(lines[0] == "Frame 1 failed: The render program crashed with signal 11. Retry 1 of 3")
         #expect(lines[1].wholeMatch(of: /Frame 1 finished in [\d.]+ s, \d+ bytes/) != nil)
-        #expect(lines.last == "Frame 2 failed: Out of memory. No retries are left, so it is set aside")
+        #expect(lines.last == "Frame 2 failed: Out of memory. No retries left. The frame is set aside")
         #expect(lines.count == 6)
     }
 }

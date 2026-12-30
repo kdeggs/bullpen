@@ -279,6 +279,21 @@ struct FramesTests {
         #expect(FrameList.timecode(frame, fps: nil) == nil && FrameList.timecode(-1, fps: 24) == nil)
     }
 
+    @Test("A mark doesn't hide what a check has found")
+    func label() {
+        #expect(SheetFrame.label(frame(1)) == nil)
+        #expect(SheetFrame.label(frame(1) { $0.isMarked = true }) == "Marked")
+        #expect(
+            SheetFrame.label(frame(1) { ($0.isMarked, $0.flags) = (true, [.init(.jump)]) }) == "Marked, Jump")
+    }
+
+    @Test("The button says which frames its command is for")
+    func command() {
+        #expect(FrameFacts.copies(91, FrameSet()) == "Copy re-render command")
+        #expect(FrameFacts.copies(91, FrameSet([5])) == "Copy command for marked frame 5")
+        #expect(FrameFacts.copies(91, FrameSet([5, 6])) == "Copy command for 2 marked frames")
+    }
+
     @Test("A check that nobody has made yet doesn't pass")
     func checks() {
         let job = JobReport(
@@ -293,12 +308,12 @@ struct FramesTests {
         #expect(results(frame(1)).values.allSatisfy { $0 == true })
         let unseen = results(frame(1), isSeen: false)
         #expect(
-            unseen["Not empty or a solid color"] == .some(nil)
-                && unseen["Rendered from the current scene"] == true)
+            unseen["Transparent or solid color"] == .some(nil)
+                && unseen["Scene version"] == true)
         let bad = results(
             frame(1) { ($0.flags, $0.isChecked) = ([.init(.oneColor), .init(.slow, "1:41")], false) })
         #expect(
-            bad["Not empty or a solid color"] == false && bad["Render time beside adjacent frames"] == false)
+            bad["Transparent or solid color"] == false && bad["Render time vs. adjacent frames"] == false)
         #expect(bad["Read back in full"] == .some(nil))
         // The first frame has none before it, and a short job has too few to compare.
         let alone = results(frame(1) { $0.notChecked = [.jump, .slow, .wrongSize, .olderScene] })

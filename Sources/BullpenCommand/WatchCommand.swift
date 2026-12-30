@@ -71,7 +71,7 @@ struct WatchCommand: AsyncParsableCommand {
                 }
                 Out.line(
                     style.good("Completed.")
-                        + style.dim(" All \(report.framesDone) frames are there and whole."))
+                        + style.dim(" All \(report.framesDone) frames are present."))
                 if start == nil, let oldest = report.times.min(by: { $0.saved < $1.saved }),
                     oldest.saved < began - 12 * 3600
                 {
@@ -139,7 +139,7 @@ struct WatchCommand: AsyncParsableCommand {
         field(
             "Time left",
             report.timeLeft.map { "Estimated \(Reading.timeLeft($0)), \(Reading.basis($0.basedOn))" })
-        field("Not whole", report.damaged.map { "\($0), still being saved or cut short" })
+        field("Incomplete file", report.damaged.map { "\($0), still being saved or cut short" })
         if report.framesDone > 0 { field("Missing", report.missing.map { "\($0)" }) }
         return lines.joined(separator: "\n")
     }

@@ -1,0 +1,32 @@
+import AppKit
+
+/// Jobs go on without the app, because the service runs them. A video that this app exports would end with it.
+@MainActor public enum Quitting {
+    /// Asks only if something would be lost, and doesn't leave half a video behind.
+    public static func answer(for queue: Queue) -> NSApplication.TerminateReply {
+        answer(for: queue, asking: isSure) { NSApplication.shared.reply(toApplicationShouldTerminate: true) }
+    }
+
+    static func answer(for queue: Queue, asking: () -> Bool, done: @escaping @MainActor () -> Void)
+        -> NSApplication.TerminateReply
+    {
+        guard queue.isExporting else { return .terminateNow }
+        guard asking() else { return .terminateCancel }
+        // It may have ended while somebody was reading the question.
+        Task {
+            await queue.cancelExports()
+            done()
+        }
+        return .terminateLater
+    }
+
+    private static func isSure() -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "A video is still exporting"
+        alert.informativeText = "Quitting cancels the export. Jobs in the queue keep running."
+        alert.addButton(withTitle: "Keep Exporting")
+        alert.addButton(withTitle: "Cancel Export and Quit")
+        NSApplication.shared.activate()
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+}

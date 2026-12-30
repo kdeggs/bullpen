@@ -82,7 +82,7 @@ struct Follow {
         case "s": await control(.stopAfterFrame)
         case "q", "\u{3}", "\u{4}":
             Out.line(
-                "\nThe job goes on. To follow it again:  bullpen log \(job) --follow")
+                "\nThe job keeps running. To follow it again:  bullpen log \(job) --follow")
             // Whatever comes next in a script must not take it for finished.
             throw key == "\u{3}" ? Ended(code: 128 + SIGINT) : Ended(.stillRunning)
         default: break
@@ -165,7 +165,7 @@ struct Follow {
         lines += [
             "",
             "\(style.bold("p")) \(style.dim(pause))   \(style.bold("s")) \(style.dim("stop after this frame"))   "
-                + "\(style.bold("q")) \(style.dim("leave, the job goes on"))",
+                + "\(style.bold("q")) \(style.dim("leave, the job keeps running"))",
         ]
         return lines
     }

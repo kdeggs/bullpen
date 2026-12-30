@@ -412,10 +412,10 @@ final class Locked<Value>: @unchecked Sendable {
 struct CheckpointCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "checkpoint",
-        abstract: "Call this between two frames of a script to let a quick job go in.",
+        abstract: "Call between frames to let a quick job run.",
         discussion: """
-            Returns when the script may go on: at once if nobody needs the Mac, or after the other job. If the job was
-            cancelled it returns 6, and the script should stop.
+            Returns when the script can continue: at once, or after the other job. If the job was cancelled it returns 6,
+            and the script should stop.
 
             It works inside a script that runs with  bullpen turn. Anywhere else it does nothing.
             """)
@@ -444,7 +444,7 @@ struct CheckpointCommand: AsyncParsableCommand {
                     try await patience.wait(after: gone, .usual(for: STDERR_FILENO))
                 } catch is Client.Unreachable {
                     return Out.aside(
-                        "The Bullpen service didn't come back, so this script goes on without it.")
+                        "The Bullpen service didn't come back, so this script continues without it.")
                 }
             } catch let problem as Problem where [.notPossibleNow, .noSuchJob].contains(problem.code) {
                 // The same script also runs without a turn.

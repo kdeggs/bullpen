@@ -317,7 +317,8 @@ final class EndToEndTests: Sendable {
                 == 0)
         let asked = try await bullpen("cancel", "1", "--as", "Codex", "--why", "It uses the old scene")
         #expect(asked.code == 4 && asked.output.isEmpty)
-        #expect(asked.aside.contains("Request 1 waits for them") && asked.aside.contains("bullpen requests"))
+        #expect(
+            asked.aside.contains("Request 1 waits for approval") && asked.aside.contains("bullpen requests"))
         let json = try await bullpen("pause", "1", "--as", "Codex", "--json")
         #expect(json.code == 4)
         #expect(try json.json(Problem.self).request == 2)
@@ -461,7 +462,7 @@ final class EndToEndTests: Sendable {
         defer { next.terminate() }
         try await Task.sleep(for: .seconds(1))
         let result = try await bullpen("wait", "1", "--timeout", "30s")
-        #expect(result.code == 1 && result.output.contains("nobody knows how it ended"), "\(result)")
+        #expect(result.code == 1 && result.output.contains("its result isn't known"), "\(result)")
     }
 
     @Test("Frames from an earlier render aren't taken for the one that runs now")
@@ -554,7 +555,7 @@ final class EndToEndTests: Sendable {
         let same = try await bullpen(
             "add", "--frames", "1", "--to", "out", "--copy-to", "out/", "--", "./render.sh", "{frame}",
             "{into}")
-        #expect(same.code == 2 && same.aside.contains("another folder"), "\(same.aside)")
+        #expect(same.code == 2 && same.aside.contains("different folder"), "\(same.aside)")
     }
 
     @Test("Checking a folder names what somebody should look at, changes nothing, and needs no service")
@@ -582,7 +583,7 @@ final class EndToEndTests: Sendable {
         try data.prefix(data.count / 2).write(to: cut)
         try FileManager.default.removeItem(at: shot.appending(path: "a_0005.png"))
         let text = try await bullpen("check", "shot", variables: nowhere)
-        #expect(text.code == 1 && text.output.contains("5 frames") && text.output.contains("3 passed"))
+        #expect(text.code == 1 && text.output.contains("5 frames") && text.output.contains("3 without flags"))
         #expect(text.output.contains("Damaged file") && text.output.contains("Cut short"), "\(text.output)")
         #expect(text.output.contains("Not there"))
         for frame in [2, 4] {
@@ -590,7 +591,7 @@ final class EndToEndTests: Sendable {
         }
         // Nothing is wrong with the others, but three are missing in between.
         let gaps = try await bullpen("check", "shot", variables: nowhere)
-        #expect(gaps.code == 1 && gaps.output.contains("3 passed") && gaps.output.contains("2,4-5"))
+        #expect(gaps.code == 1 && gaps.output.contains("3 without flags") && gaps.output.contains("2,4-5"))
         try FileManager.default.moveItem(
             at: shot.appending(path: "a_0006.png"), to: shot.appending(path: "a_0005.png"))
         // Not a frame number.
@@ -630,7 +631,7 @@ final class EndToEndTests: Sendable {
         #expect(try await bullpen("mark", "1", "3").code == 0)
         let again = try await bullpen("rerender", "1", "--marked")
         #expect(
-            again.code == 0 && again.output.contains("Frames 2-3 will render again"),
+            again.code == 0 && again.output.contains("Frames 2-3 will be re-rendered"),
             "\(again.output)\(again.aside)")
         #expect(try await bullpen("wait", "1", "--timeout", "30s").code == 0)
         let two = try made()
@@ -716,7 +717,7 @@ final class EndToEndTests: Sendable {
     @Test("A new version is shown when somebody asks, and a copy that was built from source stays as it is")
     func update() async throws {
         let none = try await bullpen("update")
-        #expect(none.code == 1 && none.output.contains("GitHub can't be reached"), "\(none.output)")
+        #expect(none.code == 1 && none.output.contains("The update check failed"), "\(none.output)")
         try FileManager.default.createDirectory(
             at: folder.appending(path: "feed"), withIntermediateDirectories: true)
         try Data(
@@ -798,11 +799,11 @@ final class EndToEndTests: Sendable {
         #expect(try await export("--fps", "24", "--format", "avi").code == 2)
         #expect(try await export("--fps", "24", "--audio", "shot/a_0001.png").aside.contains("has no audio"))
         let done = try await export("--fps", "24", "--missing", "repeat", "--format", "h264, prores:720p")
-        #expect(done.code == 0 && done.output.contains("stands in for 4"), "\(done.aside)")
+        #expect(done.code == 0 && done.output.contains("filled by repeats: 4"), "\(done.aside)")
         #expect(
             done.output.contains("H.264, 160 × 90, 6 frames, 0.2 s") && done.output.contains("1280 × 720"))
         #expect(FileManager.default.fileExists(atPath: folder.appending(path: "shot-prores-720p.mov").path))
-        #expect(try await export("--fps", "24", "--frames", "1-3").aside.contains("is there already"))
+        #expect(try await export("--fps", "24", "--frames", "1-3").aside.contains("exists already"))
         let made = try await export(
             "--fps", "24", "--frames", "1-3", "--to", "videos", "--name", "x", "--json")
         #expect(
@@ -884,7 +885,7 @@ final class EndToEndTests: Sendable {
     func plugin() async throws {
         try saveScene(last: 5, seconds: 0.8)
         let whole = try await bullpen("add", "--cpu", "--frames", "1-3", "--", "sampler", "scene.json")
-        #expect(whole.code == 2 && whole.aside.contains("runs as one piece"), "\(whole.aside)")
+        #expect(whole.code == 2 && whole.aside.contains("runs as a whole command"), "\(whole.aside)")
 
         #expect(try await bullpen("plugins").output.hasPrefix("No plug-ins yet."))
         let agent = try await bullpen("plugins", "add", Self.sample.path, "--as", "Codex")

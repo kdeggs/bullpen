@@ -215,7 +215,7 @@ struct JobNumbers: View {
         }
         .background(palette.panel)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Numbers of this job")
+        .accessibilityLabel("Job progress and render settings")
     }
 
     private func timeLeft(_ left: TimeLeft) -> some View {
@@ -313,7 +313,7 @@ struct NoRenders: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("No renders yet").font(.text(24, .semibold)).accessibilityAddTraits(.isHeader)
-            Text("Start one here or in Terminal, or let an AI agent do it. It appears here right away.")
+            Text("Choose New render, or add a job in Terminal.")
                 .foregroundStyle(palette.quiet)
             Seam(part: nil)
             Button("New render") { queue.screen = .new }.buttonStyle(PlainButton(isOn: true))

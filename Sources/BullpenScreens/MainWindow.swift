@@ -173,7 +173,7 @@ struct Updating: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Installing version \(queue.coming)")
                 .font(.text(24, .semibold)).accessibilityAddTraits(.isHeader)
-            Text("This takes less than a minute. The queue and all finished frames stay as they are.")
+            Text("The queue and all finished frames are kept.")
                 .foregroundStyle(palette.quiet)
             Spacer()
         }
@@ -194,7 +194,7 @@ struct NotConnected: View {
                 .font(.text(24, .semibold)).accessibilityAddTraits(.isHeader)
             Text(
                 reason
-                    ?? "It keeps the queue and runs your renders. To install or start it, run this in Terminal:"
+                    ?? "The service runs your jobs. To install or start it, run this in Terminal:"
             )
             .foregroundStyle(palette.quiet)
             if reason == nil { CommandBox(command: "bullpen service install") }

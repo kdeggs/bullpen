@@ -452,7 +452,7 @@ struct WaitReasonTests {
             (.mac(.someoneIsUsingIt), "Waiting until the Mac is idle"),
             (.mac(.recoveringFromGPUReset(until: .distantFuture)), "Waiting after a GPU reset"),
             (.mac(.queuePaused), "The queue is paused"),
-            (.setHours, "Waiting for its set hours"),
+            (.setHours, "Waiting for the hours set for long renders"),
             (.jobs([JobID(3), JobID(4)]), "Waiting for job 3 and job 4"),
             (
                 .disk(free: 9_500_000_000, lowest: 50_000_000_000),
@@ -460,7 +460,7 @@ struct WaitReasonTests {
             ),
             (
                 .tooBig(needs: 60 * gb, most: 56 * gb),
-                "Needs 60 GB of memory. Renders on this Mac can use up to 56 GB"
+                "Can't start. Needs 60 GB of memory. The current limit is 56 GB"
             ),
             (.turn(after: one), "Queued behind job 1"),
             (.outsideRender, "Waiting for a render started outside Bullpen"),

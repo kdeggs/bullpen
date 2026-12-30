@@ -68,7 +68,7 @@ public struct BullpenCommand: AsyncParsableCommand {
         case let problem as Problem:
             let isRefused = problem.code == .needsApproval
             let isWrong = problem.code == .badRequest || problem.code == .noSuchJob
-            Out.aside(isRefused ? "\(style.warn("Needs approval.")) \(problem.message)" : problem.message)
+            Out.aside(isRefused ? "\(style.warn("Not allowed.")) \(problem.message)" : problem.message)
             return (isRefused ? ExitCode.needsApproval : isWrong ? .usage : .failed).rawValue
         case let unreachable as Client.Unreachable:
             Out.aside(Service.explain(unreachable))

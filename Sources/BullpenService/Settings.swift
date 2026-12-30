@@ -212,7 +212,7 @@ extension Settings {
                 return true
             }),
         Key(
-            name: "in-use", title: "While using the Mac", hint: "no-limits, one-job or pause",
+            name: "in-use", title: "While you use the Mac", hint: "no-limits, one-job or pause",
             typed: { $0.whileInUse.rawValue },
             shown: {
                 switch $0.whileInUse {
@@ -229,7 +229,10 @@ extension Settings {
         Key(
             name: "hours", title: "Hours for long renders", hint: "off, or a range such as 22:00-07:00",
             typed: { $0.hours.map(Amount.text) ?? "off" },
-            shown: { $0.hours.map { "\(Amount.text($0)), for renders over 1 h" } ?? "Any time" },
+            shown: {
+                $0.hours.map { "\(Amount.text($0)), for renders with over 1 h left or no estimate" }
+                    ?? "Any time"
+            },
             set: { settings, text in
                 if text == "off" {
                     settings.hours = nil
@@ -274,7 +277,7 @@ extension Settings {
             },
             shown: {
                 switch $0.place {
-                case .scene: "As the scene says"
+                case .scene: "As set in the scene"
                 case .project: "Renders, next to the project"
                 case .folder(let path): (path as NSString).abbreviatingWithTildeInPath
                 }
@@ -306,7 +309,7 @@ extension Settings {
                 return true
             }),
         Key(
-            name: "rerender-flagged", title: "Render flagged frames again", hint: "on or off",
+            name: "rerender-flagged", title: "Re-render flagged frames", hint: "on or off",
             typed: { $0.rerendersFlagged ? "on" : "off" }, shown: { $0.rerendersFlagged ? "Once" : "Off" },
             set: { settings, text in
                 guard ["on", "off"].contains(text) else { return false }
@@ -314,7 +317,7 @@ extension Settings {
                 return true
             }),
         Key(
-            name: "keep-replaced", title: "Keep replaced versions of frames",
+            name: "keep-replaced", title: "Keep previous versions of frames",
             hint: "always, or up to 365d, such as 14d",
             typed: { $0.keepsReplacedDays.map { "\($0)d" } ?? "always" },
             shown: { $0.keepsReplacedDays.map { Words.count($0, "day") } ?? "Always" },
@@ -341,7 +344,7 @@ extension Settings {
                 return true
             }),
         Key(
-            name: "look-for-updates", title: "Look for new versions", hint: "on or off",
+            name: "look-for-updates", title: "Check for updates daily", hint: "on or off",
             typed: { $0.looksForUpdates ? "on" : "off" },
             shown: { $0.looksForUpdates ? "Once a day" : "Off" },
             set: { settings, text in
@@ -397,7 +400,7 @@ extension Settings {
         guard let key = keys.first(where: { $0.name == name }) else {
             throw Problem(
                 .badRequest,
-                "There is no setting \"\(name)\". The settings are \(keys.map(\.name).joined(separator: ", "))"
+                "There is no setting \"\(name)\". To see them all:  bullpen settings"
             )
         }
         return key

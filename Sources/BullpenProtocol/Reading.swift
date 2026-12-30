@@ -24,6 +24,26 @@ public enum Reading {
             ? Words.count(total, "frame") : "\(done) of \(total)"
     }
 
+    /// Test frames that failed on every retry, so that nobody can look at them. Approving a job leaves them out.
+    public static func failedTests(_ job: JobReport) -> FrameSet? {
+        guard let tests = job.details?.testFrames,
+            let failed = job.details?.framesFailed?.intersection(tests),
+            !failed.isEmpty
+        else { return nil }
+        return failed
+    }
+    /// What approving a job would render: everything but the test frames, which can lie outside the range.
+    public static func framesLeft(_ job: JobReport) -> Int {
+        if let frames = job.details?.frames, let tests = job.details?.testFrames {
+            return frames.subtracting(tests).count
+        }
+        return max(
+            0, (job.framesTotal ?? 0) - (job.framesDone ?? 0) - (job.details?.framesFailed?.count ?? 0))
+    }
+
+    /// At the start of a sentence.
+    public static func upper(_ words: String) -> String { words.prefix(1).uppercased() + words.dropFirst() }
+
     public static func basis(_ basis: TimeLeft.Basis) -> String {
         switch basis {
         case .recentFrames: "based on recent frames"

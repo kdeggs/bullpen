@@ -157,7 +157,7 @@ struct LogSheet: View {
             if let problem, !lines.isEmpty { Text(problem).foregroundStyle(palette.amber) }
             HStack(spacing: 8) {
                 if let file = job.log, FileManager.default.fileExists(atPath: file) {
-                    Button("Open what the program printed") {
+                    Button("Open program log") {
                         NSWorkspace.shared.open(URL(filePath: file))
                     }
                     .buttonStyle(PlainButton())

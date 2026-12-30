@@ -263,7 +263,7 @@ func busyQueue(frames folder: URL? = nil, now: Date = Date()) throws -> PretendS
         ($0.framesDone, $0.framesTotal, $0.timeLeft) = (96, 240, left(9900, 10800))
         ($0.program, $0.engine, $0.width, $0.height) = ("Blender 5.2.3", "CYCLES", 3840, 2160)
         ($0.workload, $0.memoryNeeded, $0.folder) = (.gpu, 14 << 30, "/Volumes/Renders/opening")
-        $0.latestFrame = .init(frame: 96, file: try picture("opening", 0.62), seconds: 72, at: now)
+        $0.latestFrame = .init(frame: 96, file: try picture("opening", 0.62), seconds: 79, at: now)
     }
     let logo = pretendJob(13, "Logo, still", .waiting) {
         ($0.reason, $0.submittedBy) = ("Runs after the current frame of Opening shot", "Codex")

@@ -15,7 +15,10 @@ struct SettingsTests {
             ("disk-free", "1.5TB", "1500GB", "1.5 TB"), ("disk-free", "0GB", "0GB", "0 bytes"),
             ("disk-free", "1234GB", "1234GB", "1.2 TB"), ("memory-free", "12.4GB", "12697.6MB", "12 GB"),
             ("memory-free", "0gb", "0GB", "0 bytes"), ("in-use", "pause", "pause", "Pause between frames"),
-            ("hours", "22:00-7:00", "22:00-07:00", "22:00-07:00, for renders over 1 h"),
+            (
+                "hours", "22:00-7:00", "22:00-07:00",
+                "22:00-07:00, for renders with over 1 h left or no estimate"
+            ),
             ("hours", "off", "off", "Any time"),
             ("battery", "35", "35%", "35%"), ("battery", "off", "off", "Never"), ("retries", "0", "0", "0"),
             ("order", "Manual", "manual", "Manual"), ("quick-job", "1m30s", "1m30s", "2 min"),

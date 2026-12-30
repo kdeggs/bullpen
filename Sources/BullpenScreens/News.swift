@@ -50,7 +50,7 @@ public struct News: Hashable, Sendable {
             case .paused, .waiting:
                 // Somebody who pauses a job knows that they did. A reason means that something else did.
                 if job.needsAnswer == true, last?.needsAnswer != true, let reason = job.reason {
-                    add(.needsYou, "\(job.name) can't go on", reason)
+                    add(.needsYou, "\(job.name) needs attention", reason)
                 }
             default: break
             }

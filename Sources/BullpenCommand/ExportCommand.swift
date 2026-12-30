@@ -7,15 +7,15 @@ import Foundation
 
 struct ExportCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "export", abstract: "Make videos from finished frames.",
+        commandName: "export", abstract: "Export video from an image sequence.",
         discussion: """
-            Works with any folder of frames, whoever rendered them, and uses the encoders that are built into macOS. Each
-            video is opened again and counted before it gets its name.
+            Works with any numbered image sequence, and uses the encoders built into macOS. Each video is opened again to
+            check its frame count and size.
 
               bullpen export ~/Renders/opening --fps 24 --format h264:1080p,prores
 
-            Formats: h264, hevc (10-bit color) and prores (422 HQ). Sizes: 4k, 1080p or 720p after a colon. Without one, the
-            video is as large as the frames.
+            Formats: h264, hevc (10-bit color) and prores (422 HQ). Add :4k, :1080p or :720p for
+            that size. Without one, the video is as large as the frames.
             """)
     enum Missing: String, ExpressibleByArgument, CaseIterable { case `repeat` }
 
@@ -24,19 +24,23 @@ struct ExportCommand: AsyncParsableCommand {
         name: .long, help: "The frames of the video, such as 1-240. Otherwise from the first to the last one."
     )
     var frames: String?
-    @Option(name: .long, help: "Frames per second, such as 24 or 23.976. Known for frames from Blender.")
+    @Option(
+        name: .long, help: "Frame rate, such as 24 or 23.976. Required if Bullpen has no scene frame rate.")
     var fps: Double?
-    @Option(name: .long, help: "What stands in for missing frames: repeat holds the frame before.")
+    @Option(
+        name: .long,
+        help: "Use repeat to hold the previous frame across gaps. Leading gaps use the first available frame."
+    )
     var missing: Missing?
     @Option(name: .long, help: "An audio file. It starts with the first frame.") var audio: String?
-    @Flag(name: .long, help: "If the audio is longer, it stops with the last frame.") var trimAudio = false
-    @Flag(name: .long, help: "If the audio is longer, the last frame stays until it ends.")
+    @Flag(name: .long, help: "Cut longer audio at the last frame.") var trimAudio = false
+    @Flag(name: .long, help: "Hold the last frame until the audio ends.")
     var holdLastFrame = false
     @Option(name: .long, help: "One or more formats, with a comma in between.") var format = "h264"
-    @Option(name: .long, help: "Where the videos go. Otherwise next to the folder with the frames.") var to:
+    @Option(name: .long, help: "Output folder. Defaults to the parent of the frames folder.") var to: String?
+    @Option(name: .long, help: "Base filename. Bullpen adds the format and any selected size.") var name:
         String?
-    @Option(name: .long, help: "What they are called. Format and size are added.") var name: String?
-    @Option(name: .long, help: "Which frames, if the folder has several sequences, such as shot_####.png.")
+    @Option(name: .long, help: "Select an image sequence by filename pattern, such as shot_####.png.")
     var sequence: String?
     @Flag(name: .long, help: "Replace videos of the same name.") var replace = false
     @OptionGroup var common: Common
@@ -111,7 +115,7 @@ struct ExportCommand: AsyncParsableCommand {
             )
         }
         guard let perSecond = fps ?? job?.details?.scene?.fps, let rate = FrameRate(perSecond) else {
-            throw Problem(.badRequest, "Say how many frames make a second, such as --fps 24")
+            throw Problem(.badRequest, "Specify a frame rate, such as --fps 24")
         }
         let wanted: [Int]
         if let frames {
@@ -159,7 +163,7 @@ struct ExportCommand: AsyncParsableCommand {
                     "          \(one.format.title), \(one.width) × \(one.height), \(Words.count(one.frames, "frame")), \(Self.seconds(one.seconds))\(sound), \(Words.disk(one.bytes))"
                 )
         }
-        if !repeated.isEmpty { lines.append("The frame before stands in for \(FrameSet(repeated)).") }
+        if !repeated.isEmpty { lines.append("Missing frames filled by repeats: \(FrameSet(repeated)).") }
         return lines.joined(separator: "\n")
     }
     static func seconds(_ seconds: Double) -> String {

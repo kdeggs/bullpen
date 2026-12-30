@@ -199,8 +199,7 @@ private struct CanRun: View {
                 Text(Wording.outside(outside)).foregroundStyle(palette.amber).padding(.top, 8)
             }
             if jobs.isEmpty {
-                let isFree = mac.hold == nil && mac.rendering.isEmpty
-                Text(isFree ? "The queue is empty. A new job starts right away" : "The queue is empty")
+                Text("The queue is empty")
                     .foregroundStyle(palette.quiet).padding(.top, 8)
             } else {
                 Table(
@@ -227,7 +226,7 @@ private struct InUse: View {
     var body: some View {
         Box(title: "In use by", aside: "your account") {
             Table(
-                columns: ["Program", "CPU", "Memory"], items: Array(programs.prefix(6)),
+                columns: ["Program", "CPU, 100% per core", "Memory"], items: Array(programs.prefix(6)),
                 spoken: { program in
                     [
                         program.name, program.cpuPercent.map { "CPU \(Wording.percent($0))" },
@@ -241,7 +240,7 @@ private struct InUse: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .help(Words.count(program.processes, "process", "processes"))
-                Text(program.cpuPercent.map(Wording.percent) ?? "").help("Of one CPU core")
+                Text(program.cpuPercent.map(Wording.percent) ?? "").help("100% is one CPU core")
                 Text(Words.memory(program.memoryBytes))
             }
         }

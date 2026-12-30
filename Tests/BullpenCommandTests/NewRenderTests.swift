@@ -276,7 +276,7 @@ struct NewRenderTests {
             problem {
                 ($0.source, $0.firstPicture, $0.video) = (.ffmpeg, "/tmp/0001.png", "/bin/sh")
             } == "There is a file with the name of the video already. Choose another name")
-        #expect(problem { $0.source = .ffmpeg } == "Choose the first picture of an image sequence")
+        #expect(problem { $0.source = .ffmpeg } == "Choose the first frame of an image sequence")
     }
 
     @Test(

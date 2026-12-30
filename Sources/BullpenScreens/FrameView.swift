@@ -83,12 +83,12 @@ struct FrameView: View {
 
     private var placeholder: String {
         if let chosen {
-            if chosen.file == nil { return "There is no picture of frame \(chosen.frame)" }
+            if chosen.file == nil { return "No image available for frame \(chosen.frame)" }
             return key == unreadable
-                ? "The picture of frame \(chosen.frame) can't be opened" : "Frame \(chosen.frame) is loading"
+                ? "Can't open frame \(chosen.frame)" : "Frame \(chosen.frame) is loading"
         }
         if shownFrame?.file != nil { return "The last frame can't be shown" }
-        return job.framesTotal == nil ? "This job has no frames to show" : "No frame is finished yet"
+        return job.framesTotal == nil ? "This job has no frames to show" : "No finished frames yet"
     }
 
     // MARK: Facts

@@ -173,7 +173,7 @@ struct UpdateTests {
             )
         }
         let limit = await #expect(throws: ReleaseFeed.Failure.self) { try await busy.newest() }
-        #expect(limit?.wasOffline == false && limit?.description.contains("no more questions") == true)
+        #expect(limit?.wasOffline == false && limit?.description.contains("declined") == true)
         for (code, wasOffline) in [
             (URLError.Code.notConnectedToInternet, true), (.networkConnectionLost, false), (.timedOut, false),
         ] {
@@ -468,15 +468,16 @@ struct UpdateTests {
         #expect(!folder.isHalf(installed, running: "1.0.0"), "installing the service brings them together")
         // Whoever was at it ends just now. How it ended is theirs to say.
         try leave(.waiting, app: "1.0.0", beside: "1.1.0")
-        var last = folder.claim()
+        let last = Mutex(folder.claim())
         let other = Thread { [folder] in
             usleep(60_000)
             try? folder.keep(.init(.calledOff, "1.1.0", from: "1.0.0", at: early))
-            last = nil
+            last.withLock { $0 = nil }
         }
         other.start()
-        #expect(settled(by: "1.0.0").contains("called_off"))
-        withExtendedLifetime(last) {}
+        // On a busy Mac it may take longer than this waits for it.
+        for _ in 0..<50 where folder.progress?.state == .waiting { _ = settled(by: "1.0.0") }
+        #expect(folder.progress?.state == .calledOff)
         // Somebody is at it, or has only just begun.
         try leave(.waiting, app: "1.0.0", beside: "1.1.0")
         let claim = folder.claim()

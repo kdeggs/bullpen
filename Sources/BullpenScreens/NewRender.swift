@@ -27,8 +27,8 @@ struct NewRender: Equatable {
         var detail: String {
             switch self {
             case .automatic:
-                "Bullpen picks the best time. It runs alongside other jobs when the GPU and memory allow."
-            case .first: "Starts after the current frame. The render that makes room goes on afterwards."
+                "Bullpen runs it alongside other jobs when the GPU and memory allow."
+            case .first: "Another render may pause after its current frame to let this job run."
             case .background: "Pauses between frames for any other job, and resumes when the Mac is free."
             case .manual: "Stays where you put it. Automatic jobs are scheduled around it."
             }
@@ -264,13 +264,13 @@ struct NewRender: Equatable {
             return (["blender", "-b", scene, "-a"], parent(scene))
         case .ffmpeg:
             guard !firstPicture.isEmpty else {
-                throw Incomplete(sentence: "Choose the first picture of an image sequence")
+                throw Incomplete(sentence: "Choose the first frame of an image sequence")
             }
             guard let (pattern, number) = Self.sequence(Self.whole(firstPicture)) else {
-                throw Incomplete(sentence: "The name of the first picture needs a number, such as 0001.png")
+                throw Incomplete(sentence: "The first frame needs a numbered filename, such as 0001.png")
             }
             guard let rate = Double(frameRate), rate > 0, rate <= 1000 else {
-                throw Incomplete(sentence: "Give the frames per second as a number, such as 24")
+                throw Incomplete(sentence: "Enter a frame rate, such as 24")
             }
             guard !video.isEmpty else { throw Incomplete(sentence: "Choose where to save the video") }
             let video = Self.whole(video)
@@ -340,7 +340,7 @@ struct NewRender: Equatable {
             })
         else { return nil }
         return source == .blender
-            ? "Blender isn't in the Applications folder. Under Other command, you can name its place"
-            : "ffmpeg isn't installed on this Mac"
+            ? "Can't find Blender. Enter its path under Other command"
+            : "Can't find ffmpeg. Enter its path under Other command"
     }
 }

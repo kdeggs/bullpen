@@ -52,8 +52,13 @@ final class VideoExporting {
     var problem: String?
     private var task: Task<Void, Never>?
 
+    /// The folder whose scene says the frame rate, if one does. A wrong rate would only be noticed in the video.
+    private let ratedFolder: String?
+    var knowsRate: Bool { ratedFolder == folder }
+
     init(_ job: JobReport) {
         title = job.name
+        ratedFolder = job.details?.scene?.fps == nil ? nil : Wording.path(job.folder ?? "")
         let path = job.folder ?? ""
         folder = Wording.path(path)
         fps = job.details?.scene?.fps.map { Wording.threshold($0) } ?? "24"
@@ -170,11 +175,11 @@ final class VideoExporting {
         guard let sequence = chosen else {
             throw Incomplete(
                 sentence: sequences?.isEmpty == false
-                    ? "There are frames of several shots in this folder. Choose one"
-                    : "There are no frames with a number in this folder")
+                    ? "This folder has several image sequences. Choose one"
+                    : "No numbered frames in this folder")
         }
         guard let perSecond = Double(fps.replacing(",", with: ".")), let rate = FrameRate(perSecond) else {
-            throw Incomplete(sentence: "Frame rate takes a number such as 24 or 23.976")
+            throw Incomplete(sentence: "Enter a frame rate, such as 24 or 23.976")
         }
         let wanted: FrameSet
         if frames.allSatisfy(\.isWhitespace), let first = sequence.frames.first,
@@ -183,7 +188,7 @@ final class VideoExporting {
             wanted = FrameSet(first...last)
         } else {
             guard let typed = try? FrameSet(parsing: frames), !typed.isEmpty else {
-                throw Incomplete(sentence: "Frames takes numbers such as 1-240")
+                throw Incomplete(sentence: "Enter a frame range, such as 1-240")
             }
             wanted = typed
         }
@@ -258,7 +263,7 @@ final class VideoExporting {
         }
     }
     func cancel() { task?.cancel() }
-    /// For tests.
+    /// Until it has ended and cleaned up after itself.
     func wait() async { await task?.value }
 
     static func words(_ error: any Error) -> String {

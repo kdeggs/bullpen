@@ -469,12 +469,13 @@ public actor Desk {
         let job = try find(ask.job, in: ask.folder, with: ask.frames)
         guard !job.isWhole, !job.request.isTurn else {
             throw Problem(
-                .notPossibleNow, "\(job.request.name) runs as one piece, so single frames can't render again")
+                .notPossibleNow,
+                "\(job.request.name) runs as a whole command, so single frames can't be re-rendered")
         }
         // A marked frame can be gone since.
         let frames = try ask.frames ?? store.marked(of: job.id).intersection(rendered(job.id))
         guard !frames.isEmpty else {
-            throw Problem(.badRequest, "No frames are marked, so say which ones to render again")
+            throw Problem(.badRequest, "No frames are marked, so say which ones to re-render")
         }
         guard ask.sender.owns(job.request.sender) else {
             throw try requests.ask(.rerender, job, frames: frames, by: ask.sender, why: ask.why)
@@ -578,7 +579,7 @@ public actor Desk {
             throw Problem(.badRequest, "There is no command to run")
         }
         guard ask.directory.hasPrefix("/"), ask.folder?.hasPrefix("/") ?? true else {
-            throw Problem(.badRequest, "Folders have to be whole paths, starting with /")
+            throw Problem(.badRequest, "Use absolute folder paths starting with /")
         }
         try check(command: ask.command, name: ask.name, note: ask.note, ask.expectedSeconds, ask.memoryBytes)
         var ask = ask
@@ -614,7 +615,7 @@ public actor Desk {
             ] where value != nil {
                 throw Problem(
                     .badRequest,
-                    "This command runs as one piece, so \(name) can't be used. Give the command for one frame too"
+                    "This runs as a whole command. To use \(name), give the command for one frame too"
                 )
             }
         }
@@ -636,10 +637,10 @@ public actor Desk {
         }
         if let copies = ask.copyTo {
             guard copies.hasPrefix("/") else {
-                throw Problem(.badRequest, "Folders have to be whole paths, starting with /")
+                throw Problem(.badRequest, "Use absolute folder paths starting with /")
             }
             guard copies != ask.folder else {
-                throw Problem(.badRequest, "Copies need another folder than the frames themselves")
+                throw Problem(.badRequest, "Choose a different folder for the frame copies")
             }
             request.copyTo = copies
         }

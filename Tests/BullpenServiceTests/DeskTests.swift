@@ -143,7 +143,7 @@ struct DeskTests {
         #expect(problem?.code == .needsApproval)
         #expect(
             problem?.message
-                == "opening belongs to Claude Code, so the owner of this Mac decides. Request 1 waits for them"
+                == "opening belongs to Claude Code, so the owner of this Mac decides. Request 1 waits for approval"
         )
         #expect(problem?.request == 1)
         #expect(try store.job(job)?.state == .rendering)
@@ -284,7 +284,8 @@ struct DeskTests {
         #expect(after.open.isEmpty && after.answered.map(\.state) == [.expired, .expired])
         await #expect(
             throws: Problem(
-                .notPossibleNow, "Request \(cancel) is over, because a job it was about has ended or gone on")
+                .notPossibleNow,
+                "Request \(cancel) is over, because a job it was about has ended or continued")
         ) {
             _ = try await client.ask(AnswerRequestAsk(request: cancel, allows: true, sender: person))
         }
@@ -309,6 +310,15 @@ struct DeskTests {
         try store.change(job) { $0.state = .needsApproval }
         let results = try #require(try await client.ask(ShowAsk(job: job)).details?.testResults)
         #expect(results.map(\.frame) == [1, 120] && results.map(\.file) == ["/out/1.png", "/out/120.png"])
+        // Nobody may think that they have seen a test frame that was never rendered.
+        #expect(try await client.ask(ShowAsk(job: job)).reason == "The test frames are ready")
+        try store.record(
+            FrameRecord(job: job, frame: 120, state: .failed, files: [], attempts: 4, reason: "x", at: Date())
+        )
+        let half = try await client.ask(ShowAsk(job: job))
+        #expect(half.reason == "Some test frames are ready, but frame 120 failed")
+        #expect(Reading.failedTests(half) == FrameSet([120]) && half.details?.testResults?.count == 1)
+        #expect(Reading.framesLeft(half) == 238, "all but the test frames, also the one that failed")
         let why = "Changes requested: The moon is too bright"
         let ended = try await client.ask(ControlAsk(job: job, action: .cancel, sender: person, why: why))
         #expect(ended.state == .cancelled && ended.reason == why)
@@ -591,7 +601,7 @@ struct DeskTests {
             add(name) { ($0.name, $0.command, $0.frames) = (name, ["Sampler", "x.json"], FrameSet(1...9)) }
         }
         try write("1.0")
-        #expect(await problem(sampler("early"))?.message.contains("runs as one piece") == true)
+        #expect(await problem(sampler("early"))?.message.contains("runs as a whole command") == true)
         for sender in [nil, me, Sender(name: "Script")] {
             let refused = await problem(PluginsAsk(add: mine.path, sender: sender))
             #expect(
@@ -824,14 +834,14 @@ struct DeskTests {
             } catch { return (error as? Problem)?.message }
         }
         #expect(await problem(add("a") { $0.command = [] }) == "There is no command to run")
-        #expect(await problem(add("a") { $0.folder = "frames" })?.contains("whole paths") == true)
+        #expect(await problem(add("a") { $0.folder = "frames" })?.contains("absolute folder paths") == true)
         #expect(await problem(add("a") { $0.command = ["blender", "a.blend", "-f"] }) == "-f needs a value")
         #expect(
             await problem(
                 add("a") {
                     $0.command = ["./export.sh"]
                     $0.frames = FrameSet([1])
-                })?.contains("runs as one piece, so a frame range can't be used") == true)
+                })?.contains("To use a frame range, give the command for one frame too") == true)
         #expect(
             await problem(add("a") { $0.frameCommand = ["render", "{into}"] })?.contains("{frame}") == true)
         #expect(
@@ -1091,7 +1101,7 @@ struct DeskTests {
         var ask = turn("one")
         // The pretend Mac has 128 GB, and 8 of them stay free.
         ask.memoryBytes = 121 << 30
-        let words = "Needs 121 GB of memory. Renders on this Mac can use up to 120 GB"
+        let words = "Can't start. Needs 121 GB of memory. The current limit is 120 GB"
         let (client, big) = (try client(), ask)
         await #expect(throws: Problem(.notPossibleNow, words)) { try await client.ask(big) }
         #expect(try store.queue().isEmpty)

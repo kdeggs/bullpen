@@ -49,7 +49,7 @@ public final class PluginStore: Sendable {
         if let found = all().first(where: { Self.isSame($0.name, name) }) { return found }
         guard let damaged = names().first(where: { Self.isSame($0, name) }) else {
             throw NotThere(
-                sentence: "The plug-in \(name) isn't installed. This job goes on once it is added again")
+                sentence: "The plug-in \(name) isn't installed. This job continues once it is added again")
         }
         do throws(Plugin.Problem) { return try Plugin(folder: place(damaged)) } catch {
             throw NotThere(sentence: "The plug-in \(name) can't be used. \(error.sentence)")
@@ -161,7 +161,7 @@ public final class PluginStore: Sendable {
     /// The folder itself, wherever the path leads.
     private static func source(_ path: String) throws -> URL {
         guard path.hasPrefix("/") else {
-            throw Problem(.badRequest, "Folders have to be whole paths, starting with /")
+            throw Problem(.badRequest, "Use absolute folder paths starting with /")
         }
         var info = stat()
         guard stat(path, &info) == 0, let real = realpath(path) else {

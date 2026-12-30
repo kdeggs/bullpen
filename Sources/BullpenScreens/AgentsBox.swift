@@ -63,12 +63,12 @@ struct AgentsBox: View {
 
     static func words(_ state: AgentGuide.State) -> String {
         switch state {
-        case .off: "New sessions don't know Bullpen"
-        case .on: "New sessions know how to use Bullpen"
-        case .byHand: "On, with a guide that was added by hand"
-        case .outdated: "On, with the guide of another version"
-        case .edited: "On, with your changes to the guide"
-        case .foreign: "There is a guide already, not from Bullpen"
+        case .off: "Guide not installed"
+        case .on: "Guide installed"
+        case .byHand: "Guide added by hand"
+        case .outdated: "Guide from another version of Bullpen"
+        case .edited: "Guide edited"
+        case .foreign: "Another guide already exists at this path"
         }
     }
 
@@ -137,10 +137,10 @@ struct GuideSheet: View {
         ask.turnsOn ? "Add the guide for \(ask.agent.title)?" : "Remove the guide you changed?"
     }
     private var detail: String {
-        guard ask.turnsOn else { return "Your changes to this file go with it." }
+        guard ask.turnsOn else { return "Removing the guide also deletes your changes." }
         return replaces
-            ? "This text replaces the guide that is there now, which isn't kept."
-            : "New sessions read this text. It is one file, and turning the switch off removes it."
+            ? "This replaces the file that is there now, which isn't kept."
+            : "This adds one file that new sessions can read. Turning the switch off removes it."
     }
     private var action: String {
         ask.turnsOn
