@@ -102,6 +102,7 @@ struct UpdateWords: Equatable {
                         ? "Open Bullpen again once your video is exported, to use the new version here."
                         : "Open Bullpen again to use the new version here."
                     actions = isExporting ? [] : [.reopen]
+                    note = report.problem.map(Reading.sentence)
                     return
                 }
                 let resumes =
@@ -115,6 +116,7 @@ struct UpdateWords: Equatable {
                         Reading.upper(Reading.day(progress.at, now: now)) + resumes + "."
                     )
                     (isGood, hasSwitch) = (true, true)
+                    note = report.problem.map(Reading.sentence)
                     actions = [.notes(Self.page(progress.version))]
                     return
                 }
@@ -165,6 +167,10 @@ struct UpdateWords: Equatable {
                     note =
                         "\(Reading.list(pausing)) pause after the current frame and resume after the update."
                 }
+            }
+            // It may be old news.
+            if let problem = report.problem {
+                note = [Reading.sentence(problem), note].compactMap(\.self).joined(separator: " ")
             }
             return
         }
@@ -240,6 +246,11 @@ struct UpdateWords: Equatable {
     static func page(_ version: String) -> String {
         "https://github.com/kdeggs/bullpen/releases/tag/v\(version)"
     }
+}
+
+extension UpdateReport {
+    /// Whether an update is under way, or the parts of Bullpen don't belong together. Both matter more than a new version.
+    var isBusy: Bool { progress?.state.isUnderWay == true || movedFrom != nil || appVersion != nil }
 }
 
 /// New versions, in Settings.

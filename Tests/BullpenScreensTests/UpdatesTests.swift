@@ -1,3 +1,4 @@
+import AppKit
 import BullpenCore
 import BullpenProtocol
 import Foundation
@@ -96,6 +97,133 @@ struct UpdatesTests {
         #expect(words("source").command == "git pull && make install\nbullpen service install")
         #expect(!words("source").actions.contains(.install("1.1.0")))
         #expect(words("offline").isGood == false && words("offline").actions == [.look])
+    }
+
+    /// What the menu would ask about each state.
+    private static func question(_ name: String, problem: String? = nil) -> Question {
+        var report = states.first { $0.name == name }!.report
+        report.problem = problem ?? report.problem
+        return Question(UpdateWords(report, now: now), problem: report.isBusy ? nil : report.problem)
+    }
+
+    @Test("What the menu found is said in full, and leads to Settings only if there is something to do")
+    func questions() {
+        #expect(Self.question("newest").title == "Version 1.0.0 is the newest")
+        for name in ["newest", "updated", "installing", "offline"] {
+            #expect(Self.question(name).buttons == ["OK"], "\(name)")
+        }
+        for name in ["available", "source", "blocked", "undone", "failed", "waiting", "downloading"] {
+            let question = Self.question(name)
+            #expect(question.buttons == ["Show in Settings", "Close"], "\(name): Return goes on")
+            #expect(question.detail.hasSuffix("."), "\(name)")
+        }
+        // A command can't be copied from there.
+        #expect(Self.question("source").detail == "Settings shows what to do.")
+    }
+
+    @Test("A look that failed never seems to have worked, whatever was known before")
+    func failedLook() {
+        for name in ["newest", "available", "source", "blocked", "undone", "failed", "updated", "offline"] {
+            let question = Self.question(name, problem: "GitHub can't be reached")
+            #expect(question.title == "Bullpen couldn't check for updates", "\(name)")
+            #expect(question.detail.hasPrefix("GitHub can't be reached."), "\(name)")
+        }
+        #expect(
+            Self.question("available", problem: "GitHub can't be reached").detail
+                == "GitHub can't be reached. Version 1.1.0 is available.")
+        let words = UpdateWords(
+            Self.report(problem: "GitHub can't be reached"), rendering: [Self.render], now: Self.now)
+        #expect(words.note?.hasPrefix("GitHub can't be reached. Opening shot pauses") == true)
+        #expect(Self.question("installing", problem: "GitHub can't be reached").title.hasPrefix("Installing"))
+    }
+
+    @Test("The menu looks once at a time, and Settings then shows the box for updates")
+    func checking() async throws {
+        let service = try busyQueue()
+        let queue = Queue(service)
+        var questions: [Question] = []
+        queue.confirms = {
+            questions.append($0)
+            return $0.yes != nil
+        }
+        service.state.withLock {
+            ($0.updates, $0.delays[UpdatesAsk.name]) = (Self.report(newest: nil), .milliseconds(300))
+        }
+        async let first = queue.checkForUpdates()
+        async let second = queue.checkForUpdates()
+        let went = await [first, second]
+        #expect(went == [false, false] && questions.count == 1 && queue.screen == .live)
+        #expect(service.state.withLock { $0.changes } == ["look for updates"])
+        service.state.withLock { ($0.updates, $0.delays) = (Self.report(), [:]) }
+        queue.problem = "Job 12 can't be moved"
+        #expect(await queue.checkForUpdates() && queue.screen == .settings && queue.showsUpdates)
+        #expect(queue.problem == "Job 12 can't be moved", "that is about something else")
+    }
+
+    @Test("Why the menu couldn't look stands in its answer, and what is on screen stays there")
+    func refusedLook() async throws {
+        let service = try busyQueue()
+        let queue = Queue(service)
+        var questions: [Question] = []
+        queue.confirms = {
+            questions.append($0)
+            return false
+        }
+        queue.problem = "Job 12 can't be moved"
+        service.state.withLock { $0.refusal = Problem(.notPossibleNow, "Try again later") }
+        #expect(await !queue.checkForUpdates())
+        #expect(questions.last == Question(noUpdateCheck: "Try again later."))
+        service.state.withLock { ($0.refusal, $0.unreachable) = (nil, .notRunning) }
+        #expect(await !queue.checkForUpdates())
+        #expect(questions.last == Question(noUpdateCheck: "The Bullpen service can't be reached."))
+        #expect(queue.problem == "Job 12 can't be moved")
+        // It is only gone because it is being replaced.
+        service.state.withLock {
+            ($0.unreachable, $0.updates) = (nil, Self.report(at: Self.progress(.installing)))
+        }
+        _ = await queue.checkForUpdates()
+        service.state.withLock { $0.unreachable = .notRunning }
+        _ = await queue.checkForUpdates()
+        #expect(
+            questions.last?.detail == "Version 1.1.0 is being installed. Check again in a moment.")
+    }
+
+    @Test("Settings scrolls to the box for updates once")
+    func scrolling() async throws {
+        let queue = Queue(try busyQueue())
+        await queue.look()
+        let view = NSHostingView(rootView: SettingsScreen(queue: queue))
+        let window = NSWindow(
+            contentRect: CGRect(x: -9000, y: -9000, width: 1200, height: 420), styleMask: [.borderless],
+            backing: .buffered, defer: false)
+        window.contentView = view
+        view.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(300))
+        func scrolled() -> CGFloat? {
+            func find(_ view: NSView) -> NSScrollView? {
+                view as? NSScrollView ?? view.subviews.lazy.compactMap(find).first
+            }
+            return find(view)?.contentView.bounds.minY
+        }
+        let before = try #require(scrolled())
+        queue.showsUpdates = true
+        for _ in 0..<40 where scrolled() == before {
+            view.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(try #require(scrolled()) > before + 50 && !queue.showsUpdates)
+    }
+
+    @Test("Before something is lost, Return keeps it, and the button that loses it is red")
+    func questionButtons() {
+        let cancel = Question(cancelling: "Shot", "")
+        #expect(cancel.buttons == ["Keep Job", "Cancel Job"] && cancel.meansYes == .alertSecondButtonReturn)
+        #expect(cancel.alert.buttons.map(\.hasDestructiveAction) == [false, true])
+        #expect(Question(removing: 3, olderThan: 30).buttons == ["Keep Jobs", "Remove 3 Jobs"])
+        let update = Self.question("available")
+        #expect(update.meansYes == .alertFirstButtonReturn)
+        #expect(update.alert.buttons.map(\.hasDestructiveAction) == [false, false])
+        #expect(Self.question("newest").meansYes == nil, "there is nothing to say yes to")
     }
 
     @Test("What is over is over: a day later, or once there is something newer")

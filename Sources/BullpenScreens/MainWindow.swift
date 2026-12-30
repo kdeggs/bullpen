@@ -195,17 +195,31 @@ struct NotConnected: View {
 /// The menus of the app that belong to the queue.
 public struct QueueCommands: Commands {
     private let queue: Queue
+    /// Opens the window, or brings it to the front.
+    private let open: () -> Void
     @AppStorage("plainHeadings") private var hasPlainHeadings = false
 
-    public init(queue: Queue) { self.queue = queue }
+    public init(queue: Queue, open: @escaping () -> Void) { (self.queue, self.open) = (queue, open) }
 
     public var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            Button(queue.isCheckingForUpdates ? "Checking for Updates…" : "Check for Updates…") {
+                Task { if await queue.checkForUpdates() { open() } }
+            }
+            .disabled(queue.isCheckingForUpdates)
+        }
+        CommandGroup(replacing: .appSettings) {
+            Button("Settings…") {
+                queue.screen = .settings
+                open()
+            }
+            .keyboardShortcut(",")
+        }
         CommandGroup(before: .toolbar) {
             Button("Live") { queue.screen = .live }.keyboardShortcut("1")
             Button("Frames") { queue.screen = .frames }.keyboardShortcut("2")
             Button("History") { queue.screen = .history }.keyboardShortcut("3")
             Button("Mac") { queue.screen = .mac }.keyboardShortcut("4")
-            Button("Settings") { queue.screen = .settings }.keyboardShortcut(",")
             Button("New Render") { queue.screen = .new }.keyboardShortcut("n")
             Divider()
             Toggle("Plain Queue Headings", isOn: $hasPlainHeadings)

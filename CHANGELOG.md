@@ -37,6 +37,7 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 - Several frames at once: choose them with Command or Shift, and mark them together.
 - Placeholders while something loads, in the size of what comes, and screens that somebody has seen are there at once.
 - The menu bar panel shows every render that runs, and any of them large.
+- Check for Updates in the menu of the app, and Settings in its usual place there.
 - History: every job that has ended, by day, with filters, in the app and with `bullpen history`. Jobs can be taken off the lists, and their frames stay.
 - The search field says what it finds.
 - Bullpen's own data stops growing with old jobs: two weeks after one has ended, it forgets the small pictures that its checks compare.
