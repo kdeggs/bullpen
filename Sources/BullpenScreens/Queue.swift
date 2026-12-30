@@ -43,6 +43,8 @@ public final class Queue {
     }
     /// The frames of the job that is shown, on the Frames screen.
     var frames = FrameList()
+    /// What was on screen for the jobs that somebody looked at last, so that going back to one shows it at once.
+    @ObservationIgnored private var seen = Seen()
     /// The videos that somebody makes from the frames of a job, on the Frames screen.
     private var exports: [JobID: VideoExporting] = [:]
     let playback = Playback()
@@ -110,6 +112,8 @@ public final class Queue {
             guard screen != oldValue else { return }
             macReadAt = nil
             if oldValue == .frames { playback.close() }
+            // Not only with the next regular look, which can be a second away.
+            lookNow()
             // Elsewhere the app goes on with whatever renders.
             if oldValue == .frames, isHeldByFrames { (picked, isHeldByFrames) = (nil, false) }
         }
@@ -137,6 +141,40 @@ public final class Queue {
         var last: Date?
         init(_ report: JobReport) {
             (job, done, last) = (report.job, report.framesDone, report.latestFrame?.at)
+        }
+    }
+    /// The last few jobs that were on screen.
+    struct Seen {
+        static let most = 8
+        private var jobs: [JobID: (report: JobReport, times: [JobReport.Details.FrameTime])] = [:]
+        private var lists: [JobID: FrameList] = [:]
+        /// The newest at the end.
+        private var order: [JobID] = []
+
+        func job(_ job: JobID) -> (report: JobReport, times: [JobReport.Details.FrameTime])? { jobs[job] }
+        func has(_ job: JobID) -> Bool { lists[job] != nil }
+        /// An empty list if nobody has looked at them yet.
+        func frames(of job: JobID, order: FrameList.Order) -> FrameList {
+            var list = lists[job] ?? FrameList(order: order)
+            (list.filter, list.order) = (.all, order)
+            return list
+        }
+        mutating func keep(_ report: JobReport, _ times: [JobReport.Details.FrameTime]) {
+            jobs[report.job] = (report, times)
+            use(report.job)
+        }
+        mutating func keep(_ list: FrameList) {
+            guard let job = list.job else { return }
+            lists[job] = list
+            use(job)
+        }
+        private mutating func use(_ job: JobID) {
+            order.removeAll { $0 == job }
+            order.append(job)
+            while order.count > Self.most {
+                let old = order.removeFirst()
+                (jobs[old], lists[old]) = (nil, nil)
+            }
         }
     }
     /// The pause between two looks.
@@ -244,13 +282,16 @@ public final class Queue {
         // Whoever picks the render that is running wants to go on with the next one afterwards.
         (picked, isHeldByFrames) = (job == rendering.first?.job ? nil : job, false)
         if frames.job != job {
-            frames = FrameList(order: frames.order)
+            frames = seen.frames(of: job, order: frames.order)
             playback.close()
         }
         if shown?.job != job {
-            shown = everyJob.first { $0.job == job } ?? found?.jobs.first { $0.job == job }
-            frameTimes = []
-            timesFor = nil
+            let now = everyJob.first { $0.job == job } ?? found?.jobs.first { $0.job == job }
+            let before = seen.job(job)
+            shown = now
+            // The rest is a moment old, and the answer is on its way.
+            shown?.details = now?.details ?? before?.report.details
+            (frameTimes, timesFor) = (before?.times ?? [], nil)
         }
         lookNow()
     }
@@ -315,7 +356,8 @@ public final class Queue {
                 if isReplaced, !isInUse { onReplaced?() }
             }
             if screen == .new, isDue { presets = try await service.ask(PresetsAsk()).presets }
-            if screen == .settings || screen == .new, isDue || settings.isEmpty {
+            // Once also before somebody opens Settings, so that nothing has to come in while they look.
+            if settings.isEmpty || isDue && (screen == .settings || screen == .new) {
                 keep(try await service.ask(SettingsAsk()))
                 let hasPlace = settings["frames-go-to"].map { $0.value != "scene" } ?? false
                 if draft.hasUsualPlace != hasPlace { draft.hasUsualPlace = hasPlace }
@@ -351,12 +393,17 @@ public final class Queue {
     private func lookAtFrames() async throws {
         guard let job = current else { return }
         if picked == nil { (picked, isHeldByFrames) = (job, true) }
+        if frames.job != job, seen.has(job) {
+            playback.close()
+            frames = seen.frames(of: job, order: frames.order)
+        }
         let since = frames.job == job ? frames.version : nil
         let answer = try await service.ask(FramesAsk(job: job, since: since))
         guard current == job else { return }
         // The next render has started, and its name stands above the picture now.
         if frames.job != job { playback.close() }
         frames.take(answer, of: job)
+        seen.keep(frames)
     }
 
     /// Beside everything else, because it looks at folders on every drive, and one that doesn't answer takes a while.
@@ -386,18 +433,39 @@ public final class Queue {
         }
         return words
     }
-    func mark(_ frame: Int, _ isMarked: Bool) async {
+    func mark(_ frame: Int, _ isMarked: Bool) async { await mark(FrameSet([frame]), isMarked) }
+    func mark(_ some: FrameSet, _ isMarked: Bool) async {
         guard let job = frames.job else { return }
-        frames.mark(frame, isMarked)
+        // Those that change, so that a refusal takes back no other mark.
+        let changed = some.subtracting(isMarked ? frames.marked : some.subtracting(frames.marked))
+        guard !changed.isEmpty else { return }
+        for frame in changed.frames { frames.mark(frame, isMarked) }
         await tell {
             do {
                 _ = try await $0.ask(
-                    MarkAsk(job: job, frames: FrameSet([frame]), isMarked: isMarked, sender: Self.person))
+                    MarkAsk(job: job, frames: changed, isMarked: isMarked, sender: Self.person))
             } catch {
-                if frames.job == job { frames.mark(frame, !isMarked) }
+                if frames.job == job { for frame in changed.frames { frames.mark(frame, !isMarked) } }
                 throw error
             }
         }
+    }
+
+    /// Shows one frame of a job on the Live screen, until somebody goes back to the newest one.
+    func show(frame number: Int, of job: JobID) async {
+        if shown?.latestFrame?.frame == number { return showNewestFrame() }
+        if !seen.has(job)
+            || seen.frames(of: job, order: .number).all.first(where: { $0.frame == number }) == nil
+        {
+            guard let answer = try? await service.ask(FramesAsk(job: job)) else { return }
+            var list = seen.frames(of: job, order: frames.order)
+            list.take(answer, of: job)
+            seen.keep(list)
+        }
+        guard current == job, let shown,
+            let frame = seen.frames(of: job, order: .number).all.first(where: { $0.frame == number })
+        else { return }
+        (picked, pickedFound) = (job, .init(job: job, name: shown.name, frame: FramesScreen.latest(frame)))
     }
 
     /// Other versions of a frame of the job on the Frames screen.
@@ -473,6 +541,7 @@ public final class Queue {
                 frameTimes = (report.details?.frameTimes ?? []).sorted { $0.frame < $1.frame }
                 timesFor = Times(report)
             }
+            seen.keep(report, frameTimes)
         } catch let refusal as Problem where refusal.code == .noSuchJob {
             (shown, picked) = (nil, nil)
         }

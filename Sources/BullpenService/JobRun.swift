@@ -228,7 +228,9 @@ public actor JobRun {
                 return .failed("\(what). \(last ?? "The log says why")")
             case .ended(let setAside):
                 if !setAside.isEmpty {
-                    return .failed(Self.sentence(setAside.union(again?.failed ?? FrameSet())))
+                    return .failed(
+                        Self.sentence(
+                            setAside.union(again?.failed ?? FrameSet()), isAll: have(.done).isEmpty))
                 }
                 return again?.failed.map { .failed(Self.sentence(again: $0, there: have(.done))) }
                     ?? .finished
@@ -261,8 +263,13 @@ public actor JobRun {
 
     private static func folder(_ path: String) -> URL { URL(filePath: path, directoryHint: .isDirectory) }
 
-    private static func sentence(_ setAside: FrameSet) -> String {
-        setAside.count == 1
+    /// - Parameter isAll: Whether no other frame is there.
+    private static func sentence(_ setAside: FrameSet, isAll: Bool) -> String {
+        if isAll {
+            return setAside.count == 1
+                ? "Frame \(setAside) failed" : "All \(setAside.count) frames failed"
+        }
+        return setAside.count == 1
             ? "Frame \(setAside) failed. All other frames finished"
             : "Frames \(setAside) failed. All other frames finished"
     }
@@ -600,9 +607,13 @@ public actor JobRun {
     private func waitForRetry() async throws {
         await rest.begin(rules.pauseBeforeRetry).value
         try goOn()
+        if await asksToPause() { throw Stop(outcome: .paused) }
+    }
+    /// Before something is tried again. It doesn't count as another frame.
+    private func asksToPause() async -> Bool {
         retrying.withLock { $0 = true }
         defer { retrying.withLock { $0 = false } }
-        if await shouldPause() { throw Stop(outcome: .paused) }
+        return await shouldPause()
     }
 
     /// Afterwards the frame is in place, or set aside.
@@ -612,7 +623,11 @@ public actor JobRun {
         var reason: String?
         let before = min(try store.job(id)?.findings.failedTries?[frame] ?? 0, rules.retries)
         for attempt in (before + 1)...(rules.retries + 1) {
-            if attempt > before + 1 { try await waitForRetry() }
+            if attempt > before + 1 {
+                // A render that made room for this one, such as for a trial frame, doesn't stand still while it waits.
+                if await asksToPause() { throw Stop(outcome: .paused) }
+                try await waitForRetry()
+            }
             try goOn()
             if !isOpen { _ = try await open() }
             let began = clock()

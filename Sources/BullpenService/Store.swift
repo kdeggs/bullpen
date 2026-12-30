@@ -884,8 +884,15 @@ public final class Store: @unchecked Sendable {
         }
     }
 
+    /// It renders, and not only a trial frame, so nobody has to let it go ahead any more.
+    func endRequestsToStart(_ job: JobID) throws {
+        for request in try openRequests() where request.job == job && request.kind == .move {
+            guard request.placement == .first || request.placement == .byHand(.next) else { continue }
+            _ = try change(request: request.id, from: .open, to: .expired, at: Date())
+        }
+    }
+
     /// Nobody has to decide about a version any more that is there already, or that isn't offered any more.
-    ///
     public func endUpdateRequests(
         running: String = Bullpen.version, offers: @Sendable (String) async -> Bool = { _ in true }
     ) async throws {

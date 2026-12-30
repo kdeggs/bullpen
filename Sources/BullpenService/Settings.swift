@@ -154,6 +154,10 @@ extension Settings {
     }
 
     /// Keeps every job from starting, and pauses those that render after their frame.
+    /// How many GPU jobs this Mac may be asked to run at once: one for each 10 GPU cores, at least 2 and at most 8. Several
+    /// share one GPU, and a small one stops responding sooner.
+    static func mostGPUJobs(cores: Int?) -> Int { cores.map { min(8, max(2, $0 / 10)) } ?? 8 }
+
     func hold(_ reading: MacReading) -> MacHold? {
         if let hold = reading.hold { return hold }
         if let power = reading.power, power.isOnBattery, let percent = power.percent, let battery,

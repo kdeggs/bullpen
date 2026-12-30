@@ -1,3 +1,4 @@
+import AppKit
 import BullpenCore
 import BullpenProtocol
 import SwiftUI
@@ -95,6 +96,14 @@ struct ContactSheet: View {
 
     private func mark(_ number: Int) {
         guard let frame = list.all.first(where: { $0.frame == number }) else { return }
+        // With the Shift key, everything from the last one to this one.
+        if NSEvent.modifierFlags.contains(.shift) {
+            let some = list.between(number)
+            queue.frames.pick(number)
+            isFocused = true
+            Task { await queue.mark(some, frame.isMarked != true) }
+            return
+        }
         queue.frames.pick(number)
         isFocused = true
         Task { await queue.mark(number, frame.isMarked != true) }
@@ -109,6 +118,8 @@ struct SheetFrame: View {
     let mark: () -> Void
     let open: () -> Void
     @State private var picture: Pictures.Picture?
+    /// It can't be read.
+    @State private var isGone = false
     @Environment(\.palette) private var palette
 
     private var key: Pictures.Key? {
@@ -120,9 +131,8 @@ struct SheetFrame: View {
         VStack(spacing: 3) {
             Color.hex(0x101111).aspectRatio(16 / 9, contentMode: .fit)
                 .overlay {
-                    if let picture = picture ?? key.flatMap(Pictures.shared.known) {
-                        Image(decorative: picture.image, scale: 1).resizable().scaledToFit()
-                    }
+                    SmallPicture(
+                        picture: picture ?? key.flatMap(Pictures.shared.known), isGone: isGone, fills: false)
                 }
                 .clipped()
                 .overlay(alignment: .bottomLeading) {
@@ -147,7 +157,15 @@ struct SheetFrame: View {
         }
         .contentShape(.rect)
         .gesture(TapGesture(count: 2).onEnded(open).exclusively(before: TapGesture().onEnded(mark)))
-        .task(id: key) { if let key, let new = await Pictures.shared.picture(key) { picture = new } }
+        .task(id: key) {
+            guard let key else {
+                isGone = true
+                return
+            }
+            let new = await Pictures.shared.picture(key)
+            guard !Task.isCancelled else { return }
+            (picture, isGone) = (new ?? picture, new == nil)
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(StripFrame.words(frame))
         .accessibilityAddTraits(isPicked ? [.isButton, .isSelected] : .isButton)

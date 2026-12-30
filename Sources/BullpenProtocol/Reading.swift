@@ -44,6 +44,9 @@ public enum Reading {
     /// At the start of a sentence.
     public static func upper(_ words: String) -> String { words.prefix(1).uppercased() + words.dropFirst() }
 
+    /// Not from a person or a plain script, so somebody can answer it with a wish.
+    public static func isFromAgent(_ job: JobReport) -> Bool { !["You", "Script"].contains(job.submittedBy) }
+
     public static func basis(_ basis: TimeLeft.Basis) -> String {
         switch basis {
         case .recentFrames: "based on recent frames"

@@ -50,6 +50,32 @@ struct ScreenshotTests {
         await queue.look()
         try await draw("live-\(look)", queue, isDark: isDark)
         try await draw(
+            "loading-\(look)", LiveLoading().modifier(Looks()), isDark: isDark,
+            size: CGSize(width: 1360, height: 800))
+        for isSheet in [false, true] {
+            try await draw(
+                "loading-\(isSheet ? "sheet" : "frames")-\(look)",
+                FramesLoading(isSheet: isSheet) { Text("Opening shot").font(Font.text(19, .semibold)) }
+                    .modifier(Looks()),
+                isDark: isDark, size: CGSize(width: 1360, height: 800))
+        }
+        // More than one at a time.
+        let several = try busyQueue(frames: pictures)
+        try several.state.withLock { state in
+            for (number, name, done) in [(41, "Closing shot", 61), (42, "Export", 118)] {
+                var job = try pretendJob(number, name, .rendering) { _ in }
+                (job.framesTotal, job.framesDone) = (120, done)
+                (job.program, job.latestFrame) = ("Blender 5.2.3", state.status.rendering.first?.latestFrame)
+                job.timeLeft = TimeLeft(leastSeconds: 600, mostSeconds: 840, basedOn: .recentFrames)
+                state.status.rendering.append(job)
+            }
+        }
+        let busy = Queue(several)
+        await busy.look()
+        try await draw(
+            "menu-several-\(look)", MenuContent(queue: busy) {}.modifier(Looks()).frame(width: 380),
+            isDark: isDark, size: CGSize(width: 380, height: 720))
+        try await draw(
             "menu-\(look)", MenuPanel(queue: queue) {}.frame(maxHeight: .infinity, alignment: .top),
             isDark: isDark,
             size: CGSize(width: 380, height: 760))

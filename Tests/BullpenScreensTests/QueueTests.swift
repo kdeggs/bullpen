@@ -34,6 +34,89 @@ struct QueueTests {
         #expect(queue.current == JobID(13))
     }
 
+    @Test("Going back to a job shows at once what was there, and another screen asks right away")
+    func seen() async throws {
+        let service = try busyQueue()
+        let frame = FramesAsk.Frame(frame: 7, file: nil, seconds: 1, at: Date())
+        service.state.withLock { $0.frames = [frame] }
+        let queue = Queue(service)
+        await queue.look()
+        #expect(queue.settings.count > 0, "Settings has nothing to wait for")
+        queue.screen = .frames
+        await queue.look()
+        let details = try #require(queue.shown?.details)
+        #expect(queue.frames.all.count == 1)
+        queue.pick(JobID(15))
+        #expect(queue.frames.all.isEmpty && queue.shown?.job == JobID(15), "nothing of the other one")
+        queue.pick(JobID(12))
+        #expect(queue.frames.job == JobID(12) && queue.frames.all.count == 1)
+        #expect(queue.shown?.details == details && !queue.frameTimes.isEmpty)
+
+        var seen = Queue.Seen()
+        for number in 1...20 { seen.keep(try pretendJob(number, "Shot", .finished) { _ in }, []) }
+        #expect(seen.job(JobID(1)) == nil && seen.job(JobID(20)) != nil, "a night of jobs doesn't pile up")
+    }
+
+    @Test("A click on a frame time shows that frame, and the newest one comes back")
+    func showFrame() async throws {
+        let service = try busyQueue()
+        let frames = [7, 8].map { FramesAsk.Frame(frame: $0, file: "/x/\($0).png", seconds: 1, at: Date()) }
+        service.state.withLock { $0.frames = frames }
+        let queue = Queue(service)
+        await queue.look()
+        await queue.show(frame: 7, of: JobID(12))
+        #expect(queue.pickedOlderFrame?.frame == 7 && queue.pickedOlderFrame?.file == "/x/7.png")
+        await queue.show(frame: 5, of: JobID(12))
+        #expect(queue.pickedOlderFrame?.frame == 7, "nobody has that one")
+        queue.showNewestFrame()
+        #expect(queue.pickedOlderFrame == nil && queue.picked == nil)
+    }
+
+    @Test("Several marks go to the service at once, and a refusal takes back only what was new")
+    func markSeveral() async throws {
+        let service = try busyQueue()
+        service.state.withLock { state in
+            state.frames = (1...5).map { FramesAsk.Frame(frame: $0, file: nil, seconds: 1, at: Date()) }
+            state.frames[1].isMarked = true
+        }
+        let queue = Queue(service)
+        queue.screen = .frames
+        await queue.look()
+        service.state.withLock { $0.refusal = Problem(.badRequest, "No") }
+        await queue.mark(FrameSet(1...3), true)
+        #expect(queue.frames.marked == FrameSet([2]))
+        service.state.withLock { $0.refusal = nil }
+        await queue.mark(FrameSet(1...3), true)
+        #expect(queue.frames.marked == FrameSet(1...3))
+    }
+
+    @Test("Only an agent's job takes a wish, and a job that renders frames again says so")
+    func wishes() throws {
+        let mine = try pretendJob(1, "Mine", .rendering) { ($0.submittedBy, $0.framesDone) = ("You", 3) }
+        let theirs = try pretendJob(2, "Theirs", .rendering) { ($0.framesDone, $0.rerenders) = (3, 2) }
+        #expect(!Reading.isFromAgent(mine) && Reading.isFromAgent(theirs))
+        #expect(Wording.rerenders(theirs) == "Re-rendering 2 frames" && Wording.rerenders(mine) == nil)
+        #expect(ChangesForm.words(theirs).contains("Claude Code reads this when it looks at the job"))
+        let paused = try pretendJob(3, "Still", .paused) { ($0.framesDone, $0.framesTotal) = (39, 240) }
+        #expect(WhichJob.state(paused) == "Paused, 39 of 240")
+    }
+
+    @Test("Several renders: one is large, a click changes places, and the menu bar says how many")
+    func several() async throws {
+        let service = try busyQueue()
+        let second = try pretendJob(41, "Closing shot", .rendering) { _ in }
+        service.state.withLock { $0.status.rendering.append(second) }
+        let queue = Queue(service)
+        await queue.look()
+        let first = MenuContent.split(queue.rendering, picked: nil)
+        #expect(first.main?.job == JobID(12) && first.others.map(\.job) == [JobID(41)])
+        let other = MenuContent.split(queue.rendering, picked: JobID(41))
+        #expect(other.main?.job == JobID(41) && other.others.map(\.job) == [JobID(12)])
+        #expect(MenuContent.split(queue.rendering, picked: JobID(99)).main?.job == JobID(12), "it has ended")
+        #expect(MenuLabel.words(for: queue) == "40% +1")
+        #expect(MenuLabel.spoken(for: queue).hasPrefix("Bullpen, 2 renders running"))
+    }
+
     @Test("All frame times are asked for only when there are new ones")
     func frameTimes() async throws {
         let service = try busyQueue()
@@ -473,6 +556,7 @@ struct TimingTests {
         let timing = Timing(
             frames: FrameSet(1...20), times: (1...4).map { .init(frame: $0, seconds: 10) }, rendering: 5,
             done: 4)
+        #expect(timing.inningFrames.first == 1...(timing.inningFrames[1].lowerBound - 1))
         #expect(timing.innings == [10, 10] + Array(repeating: nil, count: 7))
         #expect(timing.inning == 2)
         #expect(Timing(frames: FrameSet(1...8), times: [], rendering: 1, done: 0).innings.isEmpty)

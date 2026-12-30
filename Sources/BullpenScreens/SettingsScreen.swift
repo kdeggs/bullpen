@@ -7,12 +7,15 @@ enum Theme: String, CaseIterable {
     var title: String {
         self == .system ? "Same as macOS" : rawValue.prefix(1).uppercased() + rawValue.dropFirst()
     }
-    var scheme: ColorScheme? {
-        switch self {
-        case .system: nil
-        case .dark: .dark
-        case .light: .light
-        }
+    /// For every window of the app and the menu bar panel. SwiftUI's own way keeps the last look when the choice goes back
+    /// to the one of macOS.
+    @MainActor func apply(to app: NSApplication = .shared) {
+        app.appearance =
+            switch self {
+            case .system: nil
+            case .dark: NSAppearance(named: .darkAqua)
+            case .light: NSAppearance(named: .aqua)
+            }
     }
 }
 
@@ -25,6 +28,7 @@ struct SettingsScreen: View {
     @AppStorage(Notifications.key(.finished)) private var tellsFinished = true
     @AppStorage(Notifications.key(.needsYou)) private var tellsNeeds = true
     @AppStorage(Notifications.key(.firstFrames)) private var tellsFrames = true
+    @State private var asksForMore = false
     @Environment(\.palette) private var palette
 
     var body: some View {
@@ -61,10 +65,8 @@ struct SettingsScreen: View {
 
     private var together: some View {
         SettingsBox(title: "Running jobs together") {
-            number(
-                .count("gpu-jobs", in: 1...8), "GPU jobs at once",
-                queue.mac?.gpuResetAt.map { "The GPU was reset last \(Reading.day($0))" }
-                    ?? "Several at once can be faster, or cause a GPU reset")
+            if queue.settings.isEmpty { AfterAMoment { VStack(spacing: 0) { SkeletonLines(count: 3) } } }
+            gpuJobs
             number(
                 .gigabytes("memory-free", step: 1, 1024), "Free memory to keep",
                 "Jobs wait if starting them would leave less")
@@ -74,8 +76,60 @@ struct SettingsScreen: View {
         }
     }
 
+    /// How many this Mac allows.
+    private var mostGPUJobs: Int { queue.settings["gpu-jobs"]?.most.flatMap(Int.init) ?? 8 }
+
+    @ViewBuilder private var gpuJobs: some View {
+        if let setting = queue.settings["gpu-jobs"] {
+            SettingsLine(title: "GPU jobs at once", detail: Self.gpuWords(queue.mac, most: mostGPUJobs)) {
+                Stepping(
+                    title: "GPU jobs at once", kind: .count("gpu-jobs", in: 1...Double(mostGPUJobs)),
+                    setting: setting
+                ) { next in
+                    // The step from one to several is the one with a price.
+                    if setting.value == "1", next != "1" {
+                        asksForMore = true
+                    } else {
+                        change("gpu-jobs", next)
+                    }
+                }
+            }
+            .alert("Run 2 GPU jobs at once?", isPresented: $asksForMore) {
+                Button("Keep One at a Time", role: .cancel) {}
+                Button("Allow 2 at Once") { change("gpu-jobs", "2") }
+            } message: {
+                Text(Self.priceOfMore(resetWait: queue.settings["reset-wait"]?.value))
+            }
+            if setting.value != "1" {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Light(kind: .look)
+                    Text(
+                        "Heavy scenes together can overload the GPU. If macOS resets it, Bullpen goes back to one job."
+                    )
+                    .font(.small).fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.bottom, 10)
+            }
+        }
+    }
+
+    static func gpuWords(_ mac: MacReport?, most: Int) -> String {
+        let limit = mac?.gpuCores.map { "Up to \(most) on this Mac, for its \($0) GPU cores" }
+        let reset = mac?.gpuResetAt.map { "The GPU was reset last \(Reading.day($0))" }
+        return [limit, reset].compactMap(\.self).joined(separator: ". ")
+    }
+    static func priceOfMore(resetWait: String?) -> String {
+        let wait =
+            resetWait.flatMap { $0 == "off" ? nil : TypedAmount.seconds($0) }.map {
+                "waits \(Words.length($0)) and "
+            } ?? ""
+        return
+            "They share one GPU, so each of them gets slower. If the GPU is overloaded, macOS resets it. The screen can freeze for a moment, and the frames that were rendering are lost. Bullpen then \(wait)goes back to one GPU job at a time, and renders those frames again."
+    }
+
     private var activity: some View {
         SettingsBox(title: "Battery and activity") {
+            if queue.settings.isEmpty { AfterAMoment { VStack(spacing: 0) { SkeletonLines(count: 2) } } }
             if let battery = queue.settings["battery"] {
                 line("Pause on battery", "Resumes when plugged in") {
                     Switch(title: "Pause on battery", isOn: battery.value != "off") { isOn in
@@ -101,6 +155,7 @@ struct SettingsScreen: View {
 
     private var output: some View {
         SettingsBox(title: "Output") {
+            if queue.settings.isEmpty { AfterAMoment { VStack(spacing: 0) { SkeletonLines(count: 1) } } }
             choice(
                 "frames-go-to", "Frames go to", "For a job that names no folder",
                 [
@@ -120,6 +175,7 @@ struct SettingsScreen: View {
 
     private var order: some View {
         SettingsBox(title: "Queue") {
+            if queue.settings.isEmpty { AfterAMoment { VStack(spacing: 0) { SkeletonLines(count: 4) } } }
             choice(
                 "order", "Order", nil,
                 [("automatic", "Automatic"), ("as-added", "As added"), ("manual", "Manual")])
@@ -135,6 +191,7 @@ struct SettingsScreen: View {
 
     private var recovery: some View {
         SettingsBox(title: "Recovery") {
+            if queue.settings.isEmpty { AfterAMoment { VStack(spacing: 0) { SkeletonLines(count: 4) } } }
             number(
                 .count("retries", in: 0...20), "Retries for a failed frame",
                 "Then the frame is set aside. Three failed frames in a row end the job")
@@ -389,7 +446,7 @@ private struct Stepping: View {
     var body: some View {
         HStack(spacing: 6) {
             button("minus", up: false)
-            Flap(text: shown, size: 26, height: 36, width: 46)
+            Flap(text: shown, size: 26, height: 36, width: 46, turns: true)
             button("plus", up: true)
             if !kind.unit.isEmpty { Text(kind.unit).foregroundStyle(palette.quiet) }
         }

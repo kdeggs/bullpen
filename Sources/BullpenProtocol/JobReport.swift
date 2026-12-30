@@ -58,6 +58,8 @@ public struct JobReport: Codable, Hashable, Sendable {
     /// It goes on only when somebody does something: approves it, or resumes it. Anything else it waits for, such as
     /// power, a drive or its hours, ends by itself.
     public var needsAnswer: Bool?
+    /// How many finished frames will be rendered again. That is why a job that had ended is in the queue once more.
+    public var rerenders: Int?
     /// The request that waits for the owner, right after a job was added that wants to go ahead of somebody else's.
     public var request: Int?
     /// The jobs that have to end or take a break before this one can start. Only in the answer to `show`.
@@ -143,7 +145,8 @@ extension JobReport {
             public var changedAt: Date?
             /// Finished frames from an older version of the scene.
             public var olderFrames: FrameSet?
-            /// `false` if Bullpen couldn't read the scene file, so nobody can say which version a frame is from.
+            /// `false` if Bullpen couldn't read the scene file, so nobody can say which version a frame is from. `nil` for a
+            /// command without a scene file.
             public var isVersionKnown: Bool?
             /// Linked files that couldn't be read, so a change in them goes unnoticed.
             public var uncheckedFiles: Int?

@@ -65,9 +65,7 @@ struct FramesTests {
         #expect(list.picked == 4)
         list.mark(1, true)
         list.filter = .marked
-        #expect(list.picked == 4, "the picture doesn't change under somebody's eyes")
-        list.move(by: -1)
-        #expect(list.picked == 1)
+        #expect(list.picked == 1, "whoever filters wants to see one of those")
         list.pick(99)
         #expect(list.picked == 1)
         // Taking a mark away goes on from there.
@@ -287,6 +285,30 @@ struct FramesTests {
             SheetFrame.label(frame(1) { ($0.isMarked, $0.flags) = (true, [.init(.jump)]) }) == "Marked, Jump")
     }
 
+    @Test("A filter goes to its first frame, and several can be chosen to mark them together")
+    func several() {
+        var list = FrameList()
+        let frames = (1...9).map { number in
+            frame(number) { if number == 4 || number == 7 { $0.flags = [.init(.slow, "1:41")] } }
+        }
+        list.take(.init(version: "1", frames: frames, framesLeft: 0), of: JobID(1))
+        #expect(list.picked == 9)
+        list.filter = .slow
+        #expect(list.picked == 4 && list.shown.map(\.frame) == [4, 7])
+        list.filter = .all
+        #expect(list.picked == 4, "that one is still there")
+        list.toggle(6)
+        list.toggle(8)
+        #expect(list.selected == FrameSet([4, 6, 8]))
+        list.toggle(6)
+        list.toggle(8)
+        #expect(list.selected.isEmpty && list.picked == 4, "one alone is the one on screen")
+        list.extend(to: 2)
+        #expect(list.selected == FrameSet(2...4))
+        list.move(by: 1)
+        #expect(list.selected.isEmpty && list.picked == 5)
+    }
+
     @Test("The button says which frames its command is for")
     func command() {
         #expect(FrameFacts.copies(91, FrameSet()) == "Copy re-render command")
@@ -296,9 +318,15 @@ struct FramesTests {
 
     @Test("A check that nobody has made yet doesn't pass")
     func checks() {
-        let job = JobReport(
+        var job = JobReport(
             job: JobID(1), name: "Shot", state: .finished, submittedBy: "You", addedAt: Date(), command: ["x"]
         )
+        let plain = FrameFacts.checks(frame(1), job, isSeen: true).map(\.name)
+        #expect(!plain.contains("Scene version"), "a plain command has no scene")
+        var details = JobReport.Details()
+        details.scene = .init()
+        details.scene?.isVersionKnown = true
+        job.details = details
         func results(_ frame: FramesAsk.Frame, isSeen: Bool = true) -> [String: Bool?] {
             Dictionary(
                 uniqueKeysWithValues: FrameFacts.checks(frame, job, isSeen: isSeen).map {

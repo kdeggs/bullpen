@@ -50,6 +50,8 @@ final class EndToEndTests: Sendable {
             "BULLPEN_HOME": home, "PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory(),
             // No test asks GitHub.
             "BULLPEN_TEST_FEED": folder.appending(path: "feed").absoluteString,
+            // Room for several, whatever Mac this is.
+            "BULLPEN_TEST_GPU_CORES": "80",
         ].merging(more) { $1 }
     }
     private func start(_ process: Process) throws {
@@ -280,7 +282,7 @@ final class EndToEndTests: Sendable {
         arguments: [true, false])
     func stepOutlives(_ isRestart: Bool) async throws {
         // More places than other renders on this Mac could take, so the steps wait only for each other.
-        #expect(try await bullpen("settings", "gpu-jobs", "8").code == 0)
+        #expect(try await asOwner("settings", "gpu-jobs", "8").code == 0)
         let bullpen = products.appending(path: "bullpen").path
         let step =
             "'\(bullpen)' turn --gpu -- /bin/sh -c 'echo start $0 >> steps; sleep 4; echo end $0 >> steps'"
@@ -329,13 +331,15 @@ final class EndToEndTests: Sendable {
         #expect(try await bullpen("requests", "--json").json(RequestsAsk.Answer.self).open.count == 2)
         // The one it belongs to doesn't have to ask.
         #expect(try await bullpen("cancel", "1").code == 0)
-        #expect(try await bullpen("requests").output.contains("Over, because a job has ended"))
+        #expect(
+            try await bullpen("requests").output.contains(
+                "Over, because a job has started, continued or ended"))
     }
 
     @Test("A script that waits for a job behind its own is told so, and doesn't wait forever")
     func circle() async throws {
         let bullpen = products.appending(path: "bullpen").path
-        #expect(try await self.bullpen("settings", "gpu-jobs", "8").code == 0)
+        #expect(try await asOwner("settings", "gpu-jobs", "8").code == 0)
         let result = try await self.bullpen(
             "turn", "--gpu", "--memory", "1GB", "--", "/bin/sh", "-c",
             "'\(bullpen)' run --cpu --memory 1GB -- /bin/echo beside && '\(bullpen)' run --after $BULLPEN_JOB -- /bin/echo never; echo $?"
@@ -953,7 +957,7 @@ final class EndToEndTests: Sendable {
         // As many places as other renders on this Mac take, and one for these two.
         let rendering = try await bullpen("mac", "--json").json(MacReport.self).rendering.count
         try #require(rendering < 8)
-        #expect(try await bullpen("settings", "gpu-jobs", "\(rendering + 1)").code == 0)
+        #expect(try await asOwner("settings", "gpu-jobs", "\(rendering + 1)").code == 0)
         func add(_ estimate: String, _ command: String...) async throws -> Int32 {
             try await bullpen(
                 all: ["add", "--memory", "1MB", "--gpu", "--estimate", estimate, "--"] + command

@@ -301,6 +301,31 @@ struct GPUResetWaitTests {
         for id in [host.id, trial.id] { try await engine.cancel(id) }
     }
 
+    @Test("While the trial frame of a broken job waits to be tried again, the long render goes on")
+    func brokenTrial() async throws {
+        defer { remove() }
+        let long = PretendJob("long", frames: 50, isHeld: true, counter: counter)
+        let worker = PretendWorker()
+        for frame in 1...3 { await worker.always(frame, .crash) }
+        let engine = try Engine(store: store, mac: mac, clock: clock) { [store] job in
+            if job.request.name == "long" { return long }
+            var rules = JobRun.Rules()
+            // Far longer than this test takes.
+            rules.pauseBeforeRetry = .seconds(600)
+            return JobRun(job.id, store: store, worker: worker, rules: rules)
+        }
+        let host = try await engine.add(request("long"))
+        await long.frameBegins()
+        let trial = try await engine.add(request("unknown") { $0.expectedSeconds = nil })
+        for _ in 0..<400 where try store.job(trial.id)?.state != .failed {
+            if try await state(host.id, engine) == .rendering { await long.finishFrame() }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(try store.job(trial.id)?.reason == "All 3 frames failed")
+        #expect(await worker.rendered.count == 12, "each frame had all of its tries")
+        for id in [host.id, trial.id] { try await engine.cancel(id) }
+    }
+
     @Test("A trial whose program starts at the second try is still measured in the same break")
     func trialThatStartsLate() async throws {
         defer { remove() }

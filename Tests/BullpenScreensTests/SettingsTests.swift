@@ -11,7 +11,7 @@ struct SettingsTests {
         let service = try busyQueue()
         let queue = Queue(service)
         await queue.look()
-        #expect(queue.settings.isEmpty, "nobody looks at them")
+        #expect(!queue.settings.isEmpty, "there already when somebody opens them")
         queue.screen = .settings
         await queue.look()
         #expect(queue.settings.count == 16 && queue.settings["gpu-jobs"]?.value == "1")
@@ -20,6 +20,11 @@ struct SettingsTests {
         service.state.withLock { $0.refusal = Problem(.badRequest, "gpu-jobs takes a number from 1 to 8") }
         await queue.set("gpu-jobs", to: "9")
         #expect(queue.settings["gpu-jobs"]?.value == "2")
+        var mac = MacReport(system: "", memoryTotalBytes: 1, memoryAvailableBytes: 1)
+        mac.gpuCores = 20
+        #expect(SettingsScreen.gpuWords(mac, most: 2) == "Up to 2 on this Mac, for its 20 GPU cores")
+        #expect(SettingsScreen.priceOfMore(resetWait: "2m").contains("waits 2 min and goes back to one"))
+        #expect(SettingsScreen.priceOfMore(resetWait: "off").contains("then goes back to one"))
         #expect(queue.problem == "gpu-jobs takes a number from 1 to 8")
     }
 

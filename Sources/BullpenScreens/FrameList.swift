@@ -45,7 +45,16 @@ struct FrameList: Equatable {
     private(set) var left = 0
     /// What the filter lets through, in the chosen order.
     private(set) var shown: [FramesAsk.Frame] = []
-    var filter = Filter.all { didSet { if filter != oldValue { arrange() } } }
+    var filter = Filter.all {
+        didSet {
+            guard filter != oldValue else { return }
+            arrange()
+            // Whoever asks for the slow ones wants to see one, and not what was on screen before.
+            if !shown.contains(where: { $0.frame == picked }), let first = shown.first { pick(first.frame) }
+        }
+    }
+    /// Several at once, to mark them together. Empty while there is only the one on screen.
+    private(set) var selected = FrameSet()
     var order = Order.number { didSet { if order != oldValue { arrange() } } }
     /// The number of the frame that somebody looks at.
     private(set) var picked: Int?
@@ -89,8 +98,27 @@ struct FrameList: Equatable {
 
     mutating func pick(_ frame: Int) {
         guard all.contains(where: { $0.frame == frame }) else { return }
-        picked = frame
+        (picked, selected) = (frame, FrameSet())
         findPlace()
+    }
+    /// With the Command key: adds one to the others, or takes it away.
+    mutating func toggle(_ frame: Int) {
+        guard let picked, all.contains(where: { $0.frame == frame }) else { return pick(frame) }
+        let now = selected.isEmpty ? FrameSet([picked]) : selected
+        let new = now.contains(frame) ? now.subtracting(FrameSet([frame])) : now.union(FrameSet([frame]))
+        selected = new.count > 1 ? new : FrameSet()
+        if new.count == 1, let last = new.first { pick(last) }
+    }
+    /// With the Shift key: everything that is shown from the one on screen to this one.
+    mutating func extend(to frame: Int) {
+        let some = between(frame)
+        selected = some.count > 1 ? some : FrameSet()
+    }
+    func between(_ frame: Int) -> FrameSet {
+        guard let start = shown.firstIndex(where: { $0.frame == picked }),
+            let end = shown.firstIndex(where: { $0.frame == frame })
+        else { return FrameSet([frame]) }
+        return FrameSet(shown[min(start, end)...max(start, end)].map(\.frame))
     }
 
     /// Goes to the next one that is shown, also from a frame that the filter leaves out.
@@ -102,6 +130,7 @@ struct FrameList: Equatable {
             let after = order == .number ? shown.firstIndex { $0.frame > picked } ?? shown.count : place
             next = step > 0 ? after : after - 1
         }
+        selected = FrameSet()
         place = min(shown.count - 1, max(0, next))
         self.picked = shown[place].frame
     }

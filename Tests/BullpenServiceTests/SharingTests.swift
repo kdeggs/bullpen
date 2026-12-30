@@ -55,6 +55,25 @@ struct SharingTests {
         await engine.state(of: try #require(try store.job(id)))
     }
 
+    @Test("A request to go first is over once the job renders anyway")
+    func requestIsOver() async throws {
+        defer { remove() }
+        let engine = try engine()
+        mac.state.withLock { $0.hold = .queuePaused }
+        let job = try await engine.add(request("shot"))
+        let sender = Sender(name: "Codex", project: "/one")
+        for placement in [Placement.first, .background] {
+            _ = try store.add(
+                .init(kind: .move, job: job.id, placement: placement, sender: sender, at: Date()))
+        }
+        mac.state.withLock { $0.hold = nil }
+        await engine.decide()
+        _ = try await running("shot")
+        #expect(
+            try store.openRequests().map(\.placement) == [.background], "that one still changes something")
+        try await engine.cancel(job.id)
+    }
+
     @Test("Stop ends a job after its frame, and resume takes it up again")
     func stop() async throws {
         defer { remove() }

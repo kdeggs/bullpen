@@ -72,7 +72,13 @@ public actor Engine {
     let clock: @Sendable () -> Date
     private let stopLeftOver: @Sendable (ProcessIdentity) async -> Void
     public private(set) var settings: Settings
-    private var limits: Limits { settings.limits }
+    private var limits: Limits {
+        var limits = settings.limits
+        limits.graphicsJobs = min(limits.graphicsJobs, mostGPUJobs)
+        return limits
+    }
+    /// What this Mac allows, also if the queue came from a larger one.
+    var mostGPUJobs: Int { Settings.mostGPUJobs(cores: mac.gpuCores) }
     private let awake = KeepAwake()
     private(set) var isKeptAwake = false
     /// What keeps every job from rendering, as of the last look at the Mac.
@@ -644,6 +650,7 @@ public actor Engine {
         if job.request.isTurn { one.program.identity = started.findings.program }
         active[id] = one
         Task { await drive(started) }
+        if !isTrial { try? store.endRequestsToStart(id) }
         if isTrial { stopTrial(of: id, began: one.program, after: limits.quickJob) }
     }
 
@@ -1417,6 +1424,15 @@ public actor Engine {
     func set(_ name: String, to text: String) async throws {
         var changed = settings
         try changed.set(name, to: text)
+        guard
+            changed.limits.graphicsJobs == settings.limits.graphicsJobs
+                || changed.limits.graphicsJobs <= mostGPUJobs
+        else {
+            throw Problem(
+                .badRequest,
+                "This Mac has \(mac.gpuCores ?? 0) GPU cores, so up to \(mostGPUJobs) GPU jobs can run at once"
+            )
+        }
         try store.set(name, to: try Settings.key(name).typed(changed))
         settings = changed
         await decide()
@@ -1851,6 +1867,7 @@ public actor Engine {
             report.timeLeft?.latestFinish = finish?.upperBound
         }
         if job.placement != .automatic { report.placement = job.placement }
+        report.rerenders = job.framesAgain?.count
         if job.state.hasEnded, job.findings.wentOn != true, let start = job.startedAt, let end = job.endedAt {
             report.took = end.timeIntervalSince(start)
         }
@@ -1939,7 +1956,7 @@ public actor Engine {
             scene.shutter = facts.shutter
             scene.color = facts.color ?? facts.lookName
             scene.uncheckedFiles = job.findings.uncheckedFiles.flatMap { $0.isEmpty ? nil : $0.count }
-            scene.isVersionKnown = job.findings.version != nil
+            scene.isVersionKnown = facts.files.isEmpty ? nil : job.findings.version != nil
             if let now = job.findings.version {
                 scene.olderFrames = try store.frames(of: job.id, .fromOtherScene(than: now))
             }

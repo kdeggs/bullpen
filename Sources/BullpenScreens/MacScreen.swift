@@ -15,25 +15,57 @@ struct MacScreen: View {
                     HStack(spacing: 12) { charts(mac) }.fixedSize(horizontal: false, vertical: true)
                     HStack(alignment: .top, spacing: 12) {
                         CanRun(queue: queue, mac: mac)
-                        if let programs = mac.programs { InUse(programs: programs) }
+                        if let programs = mac.programs {
+                            InUse(programs: programs)
+                        } else {
+                            coming("In use by", 3)
+                        }
                     }
                     .fixedSize(horizontal: false, vertical: true)
                     HStack(alignment: .top, spacing: 12) {
                         History(jobs: queue.ended)
-                        if let issues = queue.issues { Issues(answer: issues, queue: queue) }
+                        if let issues = queue.issues {
+                            Issues(answer: issues, queue: queue)
+                        } else {
+                            coming("Recent issues", 2)
+                        }
                     }
                     .fixedSize(horizontal: false, vertical: true)
                     HStack(alignment: .top, spacing: 12) {
-                        if let space = queue.space { DiskBox(answer: space, queue: queue) }
+                        if let space = queue.space {
+                            DiskBox(answer: space, queue: queue)
+                        } else {
+                            coming("Disk", 4)
+                        }
                         Readings(mac: mac)
                     }
                     .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 18).padding(.vertical, 14)
+            } else {
+                AfterAMoment {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Skeleton(width: 220, height: 20)
+                        HStack(spacing: 12) {
+                            ForEach(0..<4, id: \.self) { _ in Skeleton(height: 182, radius: 0) }
+                        }
+                        ForEach(0..<2, id: \.self) { _ in
+                            HStack(spacing: 12) {
+                                ForEach(0..<2, id: \.self) { _ in Skeleton(height: 190, radius: 0) }
+                            }
+                        }
+                    }
                 }
                 .padding(.horizontal, 18).padding(.vertical, 14)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { Stripes() }
+    }
+
+    /// Keeps the place of a box whose answer takes longer, so that the others don't move.
+    private func coming(_ title: String, _ rows: Int) -> some View {
+        Box(title: title) { AfterAMoment { SkeletonRows(count: rows) }.padding(.top, 8) }
     }
 
     private func title(_ mac: MacReport) -> some View {

@@ -88,6 +88,16 @@ enum Wording {
         return "Rendering outside Bullpen: \(names)"
     }
 
+    static func rerenders(_ job: JobReport) -> String? {
+        job.rerenders.map { "Re-rendering \(Words.count($0, "frame"))" }
+    }
+
+    /// The time left in the queue. A wide range would cut off the name beside it, and then its end says enough.
+    static func rowTime(_ left: TimeLeft) -> String {
+        let range = shortRange(left.leastSeconds, left.mostSeconds)
+        return range.count <= 13 ? range : "up to \(Words.length(left.mostSeconds))"
+    }
+
     /// The two answers to a request, each saying what it does.
     static func allows(_ request: ChangeRequest) -> String {
         switch request.kind.action {

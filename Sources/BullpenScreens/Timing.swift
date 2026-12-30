@@ -16,6 +16,8 @@ struct Timing: Equatable {
     var part: Double?
     /// The job in nine innings, with the average time per frame in each.
     var innings: [Double?] = []
+    /// The first and the last frame of each.
+    var inningFrames: [ClosedRange<Int>] = []
     /// The inning that is being rendered.
     var inning: Int?
 
@@ -45,6 +47,7 @@ struct Timing: Equatable {
         guard all.count >= 9 else { return }
         let nine = cut(into: 9)
         innings = nine.map(average)
+        inningFrames = nine.map { $0.first!...$0.last! }
         inning = rendering.flatMap { frame in nine.firstIndex { $0.contains(frame) } }
     }
 
@@ -64,15 +67,17 @@ struct Timing: Equatable {
 struct TimingView: View {
     let job: JobReport
     let timing: Timing
-    /// The bar somebody picked. Otherwise the newest frame.
-    @State private var picked: Int?
+    /// The frame that somebody looks at instead of the newest one.
+    let picked: Int?
+    let pick: (Int) -> Void
     @Environment(\.palette) private var palette
     @FocusState private var isFocused: Bool
 
     private var newest: Int? {
-        job.latestFrame.flatMap { last in timing.bars.firstIndex { $0.frames.contains(last.frame) } }
+        job.latestFrame.flatMap { bar(of: $0.frame) }
     }
-    private var index: Int? { picked ?? newest }
+    private func bar(of frame: Int) -> Int? { timing.bars.firstIndex { $0.frames.contains(frame) } }
+    private var index: Int? { picked.flatMap(bar) ?? newest }
     private var words: String { index.flatMap(timing.words) ?? "No frame times yet" }
 
     var body: some View {
@@ -84,23 +89,22 @@ struct TimingView: View {
                     Text(words).font(.small)
                 }
                 .lineLimit(1)
-                chart.frame(height: 78).padding(.top, 6)
+                chart.frame(height: 78).padding(.top, 6).help("Click a bar to see its frame")
                 Seam(part: timing.part ?? 0)
                     .accessibilityHidden(false).spoken(
                         "\(job.framesDone ?? 0) of \(job.framesTotal ?? 0) frames finished")
                 if !timing.innings.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 6) {
                         innings
-                        Text("Average per frame, by ninth of the job").font(.small)
-                            .foregroundStyle(palette.quiet).lineLimit(1).accessibilityHidden(true)
+                        Text("The job in nine parts, with the average time per frame in each").font(.small)
+                            .foregroundStyle(palette.quietOnStage).lineLimit(1).accessibilityHidden(true)
                     }
                     .padding(.top, 4)
                 }
             }
             // In line with the boxes beside it, and not with the words below them.
-            counts.frame(width: 236).padding(.bottom, timing.innings.isEmpty ? 0 : 20)
+            counts.frame(width: 236).padding(.bottom, timing.innings.isEmpty ? 0 : 40)
         }
-        .onChange(of: job.job) { picked = nil }
     }
 
     private var chart: some View {
@@ -125,7 +129,7 @@ struct TimingView: View {
             GeometryReader { place in
                 Color.clear.contentShape(.rect).gesture(
                     DragGesture(minimumDistance: 0).onChanged { drag in
-                        pick(Int(drag.location.x / max(1, place.size.width) * Double(timing.bars.count)))
+                        go(to: Int(drag.location.x / max(1, place.size.width) * Double(timing.bars.count)))
                     })
             }
         }
@@ -137,34 +141,50 @@ struct TimingView: View {
         }
         .onMoveCommand { direction in
             switch direction {
-            case .left: pick((index ?? 0) - 1)
-            case .right: pick((index ?? -1) + 1)
+            case .left: go(to: (index ?? 0) - 1)
+            case .right: go(to: (index ?? -1) + 1)
             default: break
             }
         }
         .accessibilityElement()
         .accessibilityLabel("Time per frame")
         .accessibilityValue(words)
-        .accessibilityAdjustableAction { direction in pick((index ?? 0) + (direction == .increment ? 1 : -1))
+        .accessibilityAdjustableAction { direction in
+            go(to: (index ?? 0) + (direction == .increment ? 1 : -1))
         }
     }
 
-    private func pick(_ index: Int) {
+    /// Shows the frame of a bar, or the first of several.
+    private func go(to index: Int) {
         guard !timing.bars.isEmpty else { return }
-        picked = min(timing.bars.count - 1, max(0, index))
+        let bar = timing.bars[min(timing.bars.count - 1, max(0, index))]
+        // Nothing to see there yet.
+        guard bar.seconds != nil, bar.frames.lowerBound != picked else { return }
+        pick(bar.frames.lowerBound)
     }
 
     private var innings: some View {
         HStack(spacing: 4) {
             ForEach(Array(timing.innings.enumerated()), id: \.offset) { index, seconds in
-                Flap(text: seconds.map(Self.short) ?? "", isLit: index == timing.inning)
+                VStack(spacing: 3) {
+                    Flap(
+                        text: seconds.map(Self.short) ?? "", isLit: index == timing.inning, turns: true)
+                    Text(Self.frames(timing.inningFrames[index])).font(.small).lineLimit(1)
+                        .minimumScaleFactor(0.7).foregroundStyle(palette.quietOnStage)
+                }
             }
         }
         .spoken(
-            "Average time per frame in each ninth of the job: "
-                + timing.innings.compactMap { $0.map(Words.clock) }.joined(separator: ", ")
+            "The job in nine parts, with the average time per frame: "
+                + zip(timing.inningFrames, timing.innings).compactMap { frames, seconds in
+                    seconds.map { "frames \(frames.lowerBound) to \(frames.upperBound), \(Words.clock($0))" }
+                }.joined(separator: "; ")
         )
-        .help("Average time per frame in each ninth of the job")
+        .help(
+            "A part that is slower than the others shows where the scene gets heavy. The red one renders now")
+    }
+    private static func frames(_ range: ClosedRange<Int>) -> String {
+        range.count == 1 ? "\(range.lowerBound)" : "\(range.lowerBound)-\(range.upperBound)"
     }
 
     /// A flap has room for four digits.
@@ -183,7 +203,7 @@ struct TimingView: View {
     private func count(_ name: String, _ number: Int) -> some View {
         VStack(spacing: 4) {
             Text(name).font(.small).foregroundStyle(palette.quietOnStage).lineLimit(1)
-            Flap(text: number.formatted())
+            Flap(text: number.formatted(), turns: true)
         }
         .spoken("\(name), \(number)")
     }
