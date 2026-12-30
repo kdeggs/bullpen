@@ -116,18 +116,19 @@ The menu bar shows what is rendering, when it should finish and what comes next.
 
 ## Commands
 
-| To | Run |
+| Command | What it does |
 | --- | --- |
-| Run your own script in this terminal, once the Mac has room | `bullpen turn -- ./render.sh` |
-| Queue a command and follow its progress and log | `bullpen run -- <command>` |
-| Put a job in the queue | `bullpen add -- <command>` |
-| Follow a render that's already running | `bullpen watch <folder>` |
-| See the queue, or one job | `bullpen status`, `bullpen show <job>` |
-| Wait for a job in a script | `bullpen wait <job> --timeout 9m` |
-| Export a video from an image sequence | `bullpen export <folder> --fps 24 --format h264:1080p` |
-| See how the Mac is doing | `bullpen mac` |
-| See the limits, or change one | `bullpen settings`, `bullpen settings memory-free 4GB` |
-| Check for updates | `bullpen update` |
+| `bullpen add -- <command>` | Add a job to the queue |
+| `bullpen run -- <command>` | Add a job, and follow its progress and log |
+| `bullpen turn -- ./render.sh` | Run your own script in this terminal, once the Mac has room |
+| `bullpen status` | Show the queue |
+| `bullpen show <job>` | Show one job: its command, output, log and progress |
+| `bullpen wait <job> --timeout 9m` | Wait until a job ends or needs attention, for use in scripts |
+| `bullpen watch <folder>` | Follow a render that is already running |
+| `bullpen export <folder> --fps 24 --format h264:1080p` | Export a video from an image sequence |
+| `bullpen mac` | Show GPU, CPU, memory, temperature and power |
+| `bullpen settings` | Show the limits. `bullpen settings memory-free 4GB` changes one |
+| `bullpen update` | Check for a new version |
 
 `bullpen --help` lists all commands, and `bullpen <command> --help` lists the options of one. Most commands take `--json`.
 
