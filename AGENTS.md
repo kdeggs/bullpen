@@ -9,7 +9,7 @@ Instructions for AI agents and people changing this repository. To *use* Bullpen
 - `make format` formats Swift code.
 - `BULLPEN_NIGHTS=4000 make test` tries far more simulated nights. Run it after changing the scheduler.
 - `make app` builds the Mac app into `.build`, and says where. Don't copy it to a folder that Spotlight reads.
-- `BULLPEN_SCREENSHOTS=<folder> make test` draws every screen of the app into files. Look at them after changing one.
+- `BULLPEN_SCREENSHOTS=<folder> make test` draws every screen of the app into files. Look at them after changing one. The pictures in `docs/images` come from there, scaled to 1600 pixels.
 - `BULLPEN_TRY_INSTALL=$PWD/.build/debug/bullpend make test` also installs a second, separate service with launchd for a minute. Run it after changing how the service is installed.
 
 The Makefile finds Xcode by itself. Don't run `xcode-select`.
