@@ -150,7 +150,14 @@ struct FramesScreen: View {
         }
         .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow], phases: [.down, .repeat]) {
             press in
-            guard isFull, press.modifiers.contains(.shift) else { return .ignored }
+            guard press.modifiers.contains(.shift) else { return .ignored }
+            guard isFull else {
+                guard !queue.playback.isOpen, press.key == .leftArrow || press.key == .rightArrow else {
+                    return .ignored
+                }
+                queue.frames.extend(by: press.key == .leftArrow ? -1 : 1)
+                return .handled
+            }
             switch press.key {
             case .leftArrow: steps.x -= 1
             case .rightArrow: steps.x += 1
@@ -264,7 +271,10 @@ struct FramesScreen: View {
             if !list.selected.isEmpty {
                 let isMarked = list.selected.subtracting(list.marked).isEmpty
                 Button("\(isMarked ? "Unmark" : "Mark") \(list.selected.count) frames") {
-                    Task { await queue.mark(list.selected, !isMarked) }
+                    // Looked up now, because a shortcut can keep what the button said for earlier frames.
+                    let now = queue.frames
+                    guard !now.selected.isEmpty else { return }
+                    Task { await queue.mark(now.selected, !now.selected.subtracting(now.marked).isEmpty) }
                 }
                 .buttonStyle(PlainButton(isOn: true)).keyboardShortcut("m", modifiers: [])
             } else if let frame = list.current {
@@ -329,7 +339,7 @@ struct FramesScreen: View {
         return panel.runModal() == .OK ? panel.url?.path(percentEncoded: false) : nil
     }
 
-    private var strip: some View {
+    var strip: some View {
         ScrollView(.horizontal) {
             LazyHStack(spacing: 6) {
                 ForEach(list.shown) { frame in
@@ -349,10 +359,16 @@ struct FramesScreen: View {
                         isFocused = true
                     }
                     .help("Hold Command or Shift to select several")
+                    .accessibilityAction(
+                        named: list.selected.contains(frame.frame)
+                            ? "Take out of selection" : "Add to selection"
+                    ) { queue.frames.toggle(frame.frame) }
                 }
             }
             .scrollTargetLayout()
             .padding(2)
+            // Frames of another job have the same numbers, and other pictures.
+            .id(list.job)
         }
         .scrollPosition($stripPlace, anchor: .center)
         .frame(height: 76)
@@ -372,6 +388,7 @@ struct FramesScreen: View {
                         palette.quietOnStage)
             }
         }
+        .onChange(of: list.end) { if let end = list.end { stripPlace.scrollTo(id: end) } }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Frames")
     }

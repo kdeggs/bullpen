@@ -38,6 +38,8 @@ public actor Engine {
         var guestOf: JobID?
         /// It may render one frame, to learn how long the job takes.
         var isTrial = false
+        /// Its trial frame failed and has tries left.
+        var triesAgain = false
         var framesStarted = 0
         /// Its script ended, and only its task still has to find out.
         var isOver = false
@@ -650,7 +652,8 @@ public actor Engine {
         if job.request.isTurn { one.program.identity = started.findings.program }
         active[id] = one
         Task { await drive(started) }
-        if !isTrial { try? store.endRequestsToStart(id) }
+        // A job of single frames may still find its drive missing. See `shouldPause`.
+        if host == nil, !job.canSplit { try? store.endRequestsToStart(id) }
         if isTrial { stopTrial(of: id, began: one.program, after: limits.quickJob) }
     }
 
@@ -706,6 +709,9 @@ public actor Engine {
         }
     }
 
+    /// The pause before a trial frame is tried again, in seconds.
+    static let beforeNextTrial: TimeInterval = 10
+
     // MARK: The one task of a job
 
     /// Everything that happens to the program of a job, one step after the other.
@@ -732,6 +738,13 @@ public actor Engine {
             outcome = .blocked(missing.sentence)
         } catch {
             outcome = .failed("\(error)")
+        }
+        if outcome == .paused, active[id]!.triesAgain {
+            // Whatever went wrong may pass, and a GPU reset is noticed by then.
+            blocked[id] = (
+                "The trial frame failed and will be tried again",
+                clock().addingTimeInterval(Self.beforeNextTrial)
+            )
         }
         active[id] = nil
         changes += 1
@@ -883,7 +896,11 @@ public actor Engine {
             _ = try? store.change(id) { $0.findings.overranAt = clock() }
             return true
         }
-        if job.breakFor != nil || (job.isTrial && job.framesStarted > 0) { return true }
+        if job.isTrial, job.framesStarted > 0 {
+            active[id]!.triesAgain = isRetrying
+            return true
+        }
+        if job.breakFor != nil { return true }
         // The scheduler lets it go on once there is room again.
         if let free = freeSpace(job.folder), free < limits.lowestDiskSpace { return true }
         // An update doesn't touch the script of a turn, so there is nothing to wait for.
@@ -901,7 +918,16 @@ public actor Engine {
         {
             return true
         }
-        if !isRetrying { active[id]!.framesStarted += 1 }
+        if !isRetrying {
+            active[id]!.framesStarted += 1
+            // Now it has all it needs to render. Early frames, a trial frame or a gap between two frames of another job
+            // don't bring the rest forward, so somebody may still have to decide about that.
+            if job.framesStarted == 0, !job.isTrial, job.guestOf == nil, let record = try? store.job(id),
+                record.request.testFrames == nil || record.isApproved
+            {
+                try? store.endRequestsToStart(id)
+            }
+        }
         return false
     }
 
@@ -1421,17 +1447,21 @@ public actor Engine {
     }
 
     /// Changes one setting and saves it. Nothing waits in between, so two changes at once both count.
-    func set(_ name: String, to text: String) async throws {
+    func set(_ name: String, to text: String, isOwner: Bool = true) async throws {
         var changed = settings
         try changed.set(name, to: text)
-        guard
-            changed.limits.graphicsJobs == settings.limits.graphicsJobs
-                || changed.limits.graphicsJobs <= mostGPUJobs
-        else {
+        let (new, old) = (changed.limits.graphicsJobs, settings.limits.graphicsJobs)
+        // It can cost every render on the GPU, also those of others.
+        guard new <= old || isOwner else {
             throw Problem(
-                .badRequest,
-                "This Mac has \(mac.gpuCores ?? 0) GPU cores, so up to \(mostGPUJobs) GPU jobs can run at once"
+                .needsApproval,
+                "Only the owner of this Mac raises the number of GPU jobs at once, because too many can reset the GPU. They can do it in Settings of the app"
             )
+        }
+        guard new == old || new <= mostGPUJobs else {
+            let why =
+                mac.gpuCores.map { "This Mac has \($0) GPU cores" } ?? "The number of GPU cores isn't known"
+            throw Problem(.badRequest, "\(why), so up to \(mostGPUJobs) GPU jobs can run at once")
         }
         try store.set(name, to: try Settings.key(name).typed(changed))
         settings = changed

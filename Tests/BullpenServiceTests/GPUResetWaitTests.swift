@@ -304,7 +304,7 @@ struct GPUResetWaitTests {
     @Test("While the trial frame of a broken job waits to be tried again, the long render goes on")
     func brokenTrial() async throws {
         defer { remove() }
-        let long = PretendJob("long", frames: 50, isHeld: true, counter: counter)
+        let long = PretendJob("long", frames: 500, isHeld: true, counter: counter)
         let worker = PretendWorker()
         for frame in 1...3 { await worker.always(frame, .crash) }
         let engine = try Engine(store: store, mac: mac, clock: clock) { [store] job in
@@ -317,12 +317,30 @@ struct GPUResetWaitTests {
         let host = try await engine.add(request("long"))
         await long.frameBegins()
         let trial = try await engine.add(request("unknown") { $0.expectedSeconds = nil })
-        for _ in 0..<400 where try store.job(trial.id)?.state != .failed {
+        /// How many tries there were at each pause.
+        var pauses: Set<Int> = []
+        for _ in 0..<800 where try store.job(trial.id)?.state != .failed {
+            let now = await engine.state(of: try #require(try store.job(trial.id)))
+            let tries = await worker.rendered.count
+            if now == (.paused, "The trial frame failed and will be tried again"), !pauses.contains(tries) {
+                pauses.insert(tries)
+                for _ in 1...2 {
+                    try await waitUntil("the long render goes on") {
+                        await engine.isRendering
+                    }
+                    await long.finishFrame()
+                    await engine.decide()
+                }
+                #expect(await worker.rendered.count == tries, "not right away")
+                pass(Engine.beforeNextTrial + 1)
+                await engine.decide()
+            }
             if try await state(host.id, engine) == .rendering { await long.finishFrame() }
             try await Task.sleep(for: .milliseconds(5))
         }
         #expect(try store.job(trial.id)?.reason == "All 3 frames failed")
         #expect(await worker.rendered.count == 12, "each frame had all of its tries")
+        #expect(pauses.count == 9, "one before every further try")
         for id in [host.id, trial.id] { try await engine.cancel(id) }
     }
 

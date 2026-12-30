@@ -56,6 +56,8 @@ struct ContactSheet: View {
                             }
                         }
                         .padding(4)
+                        // Frames of another job have the same numbers, and other pictures.
+                        .id(list.job)
                     }
                     .onChange(of: list.picked) { if let picked = list.picked { reader.scrollTo(picked) } }
                 }

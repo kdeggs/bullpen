@@ -851,15 +851,7 @@ public actor Desk {
                         "Only the owner of this Mac decides whether Bullpen asks GitHub for new versions. They can turn it on in Settings of the app"
                     )
                 }
-                // It can cost every render on the GPU, also those of others.
-                let now = await engine.settings.limits.graphicsJobs
-                guard name != "gpu-jobs" || (Int(value) ?? 0) <= now || ask.sender?.isPerson == true else {
-                    throw Problem(
-                        .needsApproval,
-                        "Only the owner of this Mac raises the number of GPU jobs at once, because too many can reset the GPU. They can do it in Settings of the app"
-                    )
-                }
-                try await engine.set(name, to: value)
+                try await engine.set(name, to: value, isOwner: ask.sender?.isPerson == true)
             }
         } else if await !engine.hasBattery() {
             keys.removeAll { $0.name == "battery" }

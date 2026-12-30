@@ -880,6 +880,11 @@ struct DeskTests {
         // It can cost the renders of everybody else.
         let refused = await #expect(throws: Problem.self) { try await gpuJobs("2", by: codex) }
         #expect(refused?.code == .needsApproval)
+        let spaced = await #expect(throws: Problem.self) { try await gpuJobs(" 2", by: codex) }
+        #expect(spaced?.code == .needsApproval, "a space around it changes nothing")
+        let unknown = await #expect(throws: Problem.self) { try await gpuJobs("3", by: person) }
+        #expect(unknown?.message.hasPrefix("The number of GPU cores isn't known, so up to 2") == true)
+        mac.state.withLock { $0.gpuCores = 80 }
         let answer = try await gpuJobs("2", by: person)
         #expect(
             answer == [.init(name: "gpu-jobs", title: "GPU jobs at once", value: "2", text: "2", most: "8")])

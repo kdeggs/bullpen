@@ -17,7 +17,10 @@ struct Skeleton: View {
             .frame(width: width, height: height)
             .onAppear {
                 guard !keepsStill else { return }
-                withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { isBright = true }
+                // An answer that never comes keeps nothing moving.
+                withAnimation(.easeInOut(duration: 0.9).repeatCount(21, autoreverses: true)) {
+                    isBright = true
+                }
             }
             .accessibilityHidden(true)
     }

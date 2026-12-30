@@ -89,7 +89,7 @@ enum Wording {
     }
 
     static func rerenders(_ job: JobReport) -> String? {
-        job.rerenders.map { "Re-rendering \(Words.count($0, "frame"))" }
+        job.rerenders.map { "Re-render of \(Words.count($0, "frame"))" }
     }
 
     /// The time left in the queue. A wide range would cut off the name beside it, and then its end says enough.

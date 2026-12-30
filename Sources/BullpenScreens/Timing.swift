@@ -10,6 +10,8 @@ struct Timing: Equatable {
         /// On average, `nil` while none of them is finished.
         var seconds: Double?
         var isSlow = false
+        /// The first of them that is finished.
+        var finished: Int?
     }
     var bars: [Bar] = []
     /// From 0 to 1.
@@ -41,7 +43,10 @@ struct Timing: Equatable {
         let slow = times.count >= 5 ? 1.5 * sorted[sorted.count / 2] : .infinity
         for some in cut(into: min(all.count, Self.mostBars)) {
             let took = average(some)
-            bars.append(Bar(frames: some.first!...some.last!, seconds: took, isSlow: (took ?? 0) > slow))
+            bars.append(
+                Bar(
+                    frames: some.first!...some.last!, seconds: took, isSlow: (took ?? 0) > slow,
+                    finished: some.first { seconds[$0] != nil }))
         }
         part = done.map { Double($0) / Double(all.count) }
         guard all.count >= 9 else { return }
@@ -49,6 +54,14 @@ struct Timing: Equatable {
         innings = nine.map(average)
         inningFrames = nine.map { $0.first!...$0.last! }
         inning = rendering.flatMap { frame in nine.firstIndex { $0.contains(frame) } }
+    }
+
+    /// The next bar with something to see, in one direction. Unfinished ones are left out.
+    func next(from index: Int?, by step: Int) -> Int? {
+        let start = index.map { $0 + step } ?? (step > 0 ? 0 : bars.count - 1)
+        return stride(from: start, through: step > 0 ? bars.count - 1 : 0, by: step).first {
+            bars.indices.contains($0) && bars[$0].finished != nil
+        }
     }
 
     /// What the frame or frames of a bar took, in words.
@@ -89,7 +102,9 @@ struct TimingView: View {
                     Text(words).font(.small)
                 }
                 .lineLimit(1)
-                chart.frame(height: 78).padding(.top, 6).help("Click a bar to see its frame")
+                chart.frame(height: 78).padding(.top, 6).help(
+                    timing.bars.contains { $0.frames.count > 1 }
+                        ? "Click a bar to see its first finished frame" : "Click a bar to see its frame")
                 Seam(part: timing.part ?? 0)
                     .accessibilityHidden(false).spoken(
                         "\(job.framesDone ?? 0) of \(job.framesTotal ?? 0) frames finished")
@@ -141,8 +156,8 @@ struct TimingView: View {
         }
         .onMoveCommand { direction in
             switch direction {
-            case .left: go(to: (index ?? 0) - 1)
-            case .right: go(to: (index ?? -1) + 1)
+            case .left: step(by: -1)
+            case .right: step(by: 1)
             default: break
             }
         }
@@ -150,17 +165,20 @@ struct TimingView: View {
         .accessibilityLabel("Time per frame")
         .accessibilityValue(words)
         .accessibilityAdjustableAction { direction in
-            go(to: (index ?? 0) + (direction == .increment ? 1 : -1))
+            step(by: direction == .increment ? 1 : -1)
         }
     }
 
-    /// Shows the frame of a bar, or the first of several.
+    private func step(by step: Int) {
+        if let next = timing.next(from: index, by: step) { go(to: next) }
+    }
+    /// Shows the frame of a bar, or the first finished one of several.
     private func go(to index: Int) {
         guard !timing.bars.isEmpty else { return }
         let bar = timing.bars[min(timing.bars.count - 1, max(0, index))]
         // Nothing to see there yet.
-        guard bar.seconds != nil, bar.frames.lowerBound != picked else { return }
-        pick(bar.frames.lowerBound)
+        guard let frame = bar.finished, frame != picked else { return }
+        pick(frame)
     }
 
     private var innings: some View {

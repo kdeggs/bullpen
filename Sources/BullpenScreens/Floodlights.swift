@@ -5,7 +5,7 @@ import SwiftUI
 /// The light over the field while something renders. Two lamps move a little, as in warm air, and cool down slowly when
 /// the last render ends.
 ///
-/// The layers are animated by macOS itself. The app does nothing for it, so it costs a render no time.
+/// The layers are animated by macOS itself, slowly and only while they are lit, so that a render keeps the GPU.
 struct Floodlights: NSViewRepresentable {
     let isLit: Bool
     let isDark: Bool
@@ -68,8 +68,10 @@ struct Floodlights: NSViewRepresentable {
             CATransaction.commit()
             let isNew = self.keepsStill != keepsStill
             self.keepsStill = keepsStill
-            if isNew { move() }
-            guard self.isLit != isLit else { return }
+            guard self.isLit != isLit else {
+                if isNew { move() }
+                return
+            }
             // On the first look they are simply on or off.
             let isFirst = self.isLit == nil
             self.isLit = isLit
@@ -78,6 +80,7 @@ struct Floodlights: NSViewRepresentable {
             CATransaction.setDisableActions(true)
             light.opacity = isLit ? 1 : 0
             CATransaction.commit()
+            if isLit || isFirst { move() }
             guard !isFirst else { return }
             let change = CAKeyframeAnimation(keyPath: "opacity")
             if keepsStill {
@@ -91,14 +94,23 @@ struct Floodlights: NSViewRepresentable {
                 change.keyTimes = [0, 0.25, 0.6, 1]
                 change.duration = Floodlights.fall
             }
+            CATransaction.begin()
+            // Once it is dark, unless somebody has started a render meanwhile.
+            CATransaction.setCompletionBlock { [weak self] in
+                MainActor.assumeIsolated { if self?.isLit == false { self?.move() } }
+            }
             light.add(change, forKey: "light")
+            CATransaction.commit()
         }
 
-        /// A few points to the side and back, each lamp at its own pace.
+        /// How many of its lamps move.
+        var moving: Int { lamps.count { !($0.animationKeys() ?? []).isEmpty } }
+
+        /// A few points to the side and back, each lamp at its own pace. Lamps that are off stand still.
         private func move() {
             for (lamp, pace) in zip(lamps, [7.0, 9.5]) {
                 lamp.removeAllAnimations()
-                guard !keepsStill, bounds.width > 0 else { continue }
+                guard isLit == true, !keepsStill, bounds.width > 0 else { continue }
                 let drift = CABasicAnimation(keyPath: "position.x")
                 (drift.fromValue, drift.toValue) = (
                     lamp.position.x - bounds.width * 0.02, lamp.position.x + bounds.width * 0.02
@@ -107,6 +119,8 @@ struct Floodlights: NSViewRepresentable {
                 (shimmer.fromValue, shimmer.toValue) = (1, 0.72)
                 for (key, animation, length) in [("drift", drift, pace), ("shimmer", shimmer, pace * 0.6)] {
                     animation.duration = length
+                    // Nobody sees more steps in something this slow.
+                    animation.preferredFrameRateRange = .init(minimum: 8, maximum: 24, preferred: 15)
                     animation.autoreverses = true
                     animation.repeatCount = .infinity
                     animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)

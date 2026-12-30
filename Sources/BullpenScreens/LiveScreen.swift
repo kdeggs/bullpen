@@ -220,7 +220,9 @@ struct JobNumbers: View {
                 if Self.takesChanges(job) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Not what you wanted?").font(.strong).accessibilityAddTraits(.isHeader)
-                        Text("Tell \(job.submittedBy) what should change.").foregroundStyle(palette.quiet)
+                        Text(
+                            "Tell \(job.submittedBy) what should change. That ends the job, and its finished frames stay."
+                        ).foregroundStyle(palette.quiet)
                         RequestChanges(job: job, queue: queue)
                     }
                     .padding(.top, 18)

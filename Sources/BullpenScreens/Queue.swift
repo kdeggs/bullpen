@@ -178,7 +178,10 @@ public final class Queue {
         }
     }
     /// The pause between two looks.
-    private var nap: Task<Void, Never>?
+    @ObservationIgnored private var nap: Task<Void, Never>?
+    @ObservationIgnored private var isLooking = false
+    /// Something changed during a look, which may have asked for the old screen.
+    @ObservationIgnored private var looksAgain = false
 
     public init(_ service: any Answering) { self.service = service }
 
@@ -312,7 +315,13 @@ public final class Queue {
     /// Runs for as long as the app does. Without a window it still keeps the menu bar item and notifications up to date.
     public func follow() async {
         while !Task.isCancelled {
+            isLooking = true
             await look()
+            isLooking = false
+            if looksAgain {
+                looksAgain = false
+                continue
+            }
             let length = Duration.seconds(viewers == 0 ? 10 : connection == .connected ? 1 : 2)
             let nap = Task { _ = try? await Task.sleep(for: length) }
             self.nap = nap
@@ -325,7 +334,9 @@ public final class Queue {
     }
 
     /// Looks again right away, and then goes on at the usual pace.
-    private func lookNow() { nap?.cancel() }
+    private func lookNow() {
+        if isLooking { looksAgain = true } else { nap?.cancel() }
+    }
 
     /// Asks for everything that is on screen once.
     func look() async {
@@ -439,30 +450,34 @@ public final class Queue {
         // Those that change, so that a refusal takes back no other mark.
         let changed = some.subtracting(isMarked ? frames.marked : some.subtracting(frames.marked))
         guard !changed.isEmpty else { return }
-        for frame in changed.frames { frames.mark(frame, isMarked) }
+        frames.mark(changed, isMarked)
         await tell {
             do {
                 _ = try await $0.ask(
                     MarkAsk(job: job, frames: changed, isMarked: isMarked, sender: Self.person))
             } catch {
-                if frames.job == job { for frame in changed.frames { frames.mark(frame, !isMarked) } }
+                if frames.job == job { frames.mark(changed, !isMarked) }
                 throw error
             }
         }
     }
 
+    /// The last one that somebody clicked, while the answers for others are still on their way.
+    @ObservationIgnored private var wantedFrame: Int?
     /// Shows one frame of a job on the Live screen, until somebody goes back to the newest one.
     func show(frame number: Int, of job: JobID) async {
-        if shown?.latestFrame?.frame == number { return showNewestFrame() }
-        if !seen.has(job)
-            || seen.frames(of: job, order: .number).all.first(where: { $0.frame == number }) == nil
-        {
-            guard let answer = try? await service.ask(FramesAsk(job: job)) else { return }
-            var list = seen.frames(of: job, order: frames.order)
-            list.take(answer, of: job)
-            seen.keep(list)
+        if shown?.latestFrame?.frame == number {
+            wantedFrame = nil
+            return showNewestFrame()
         }
-        guard current == job, let shown,
+        wantedFrame = number
+        // A frame may have been rendered again since the list was read. Without news, the answer is short.
+        let since = seen.has(job) ? seen.frames(of: job, order: frames.order).version : nil
+        guard let answer = try? await service.ask(FramesAsk(job: job, since: since)) else { return }
+        var list = seen.frames(of: job, order: frames.order)
+        list.take(answer, of: job)
+        seen.keep(list)
+        guard current == job, wantedFrame == number, let shown,
             let frame = seen.frames(of: job, order: .number).all.first(where: { $0.frame == number })
         else { return }
         (picked, pickedFound) = (job, .init(job: job, name: shown.name, frame: FramesScreen.latest(frame)))
@@ -625,7 +640,7 @@ public final class Queue {
 
     /// Changes one setting. A value that the service refuses changes nothing, and the reason is shown.
     func set(_ name: String, to value: String) async {
-        await tell { keep(try await $0.ask(SettingsAsk(name: name, value: value))) }
+        await tell { keep(try await $0.ask(SettingsAsk(name: name, value: value, sender: Self.person))) }
     }
 
     private func keep(_ answer: SettingsAsk.Answer) {

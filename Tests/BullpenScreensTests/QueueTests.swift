@@ -68,6 +68,10 @@ struct QueueTests {
         #expect(queue.pickedOlderFrame?.frame == 7 && queue.pickedOlderFrame?.file == "/x/7.png")
         await queue.show(frame: 5, of: JobID(12))
         #expect(queue.pickedOlderFrame?.frame == 7, "nobody has that one")
+        // Rendered again since the list was read.
+        service.state.withLock { $0.frames[0].file = "/x/new.png" }
+        await queue.show(frame: 7, of: JobID(12))
+        #expect(queue.pickedOlderFrame?.file == "/x/new.png")
         queue.showNewestFrame()
         #expect(queue.pickedOlderFrame == nil && queue.picked == nil)
     }
@@ -95,7 +99,7 @@ struct QueueTests {
         let mine = try pretendJob(1, "Mine", .rendering) { ($0.submittedBy, $0.framesDone) = ("You", 3) }
         let theirs = try pretendJob(2, "Theirs", .rendering) { ($0.framesDone, $0.rerenders) = (3, 2) }
         #expect(!Reading.isFromAgent(mine) && Reading.isFromAgent(theirs))
-        #expect(Wording.rerenders(theirs) == "Re-rendering 2 frames" && Wording.rerenders(mine) == nil)
+        #expect(Wording.rerenders(theirs) == "Re-render of 2 frames" && Wording.rerenders(mine) == nil)
         #expect(ChangesForm.words(theirs).contains("Claude Code reads this when it looks at the job"))
         let paused = try pretendJob(3, "Still", .paused) { ($0.framesDone, $0.framesTotal) = (39, 240) }
         #expect(WhichJob.state(paused) == "Paused, 39 of 240")
@@ -113,7 +117,7 @@ struct QueueTests {
         let other = MenuContent.split(queue.rendering, picked: JobID(41))
         #expect(other.main?.job == JobID(41) && other.others.map(\.job) == [JobID(12)])
         #expect(MenuContent.split(queue.rendering, picked: JobID(99)).main?.job == JobID(12), "it has ended")
-        #expect(MenuLabel.words(for: queue) == "40% +1")
+        #expect(MenuLabel.words(for: queue) == "40%, 1 more")
         #expect(MenuLabel.spoken(for: queue).hasPrefix("Bullpen, 2 renders running"))
     }
 
@@ -549,6 +553,18 @@ struct TimingTests {
             rendering: 11, done: 10)
         #expect(timing.bars.count == Timing.mostBars)
         #expect(timing.words(for: 0) == "Frames 1 to 10: 5.5 s per frame")
+    }
+
+    @Test("A bar shows its first finished frame, and the arrow keys pass those without one")
+    func finishedBars() {
+        let timing = Timing(
+            frames: FrameSet(1...480), times: times([2: 10, 240: 11, 480: 12]), rendering: 3, done: 3)
+        let there = timing.bars.indices.filter { timing.bars[$0].finished != nil }
+        #expect(there.map { timing.bars[$0].finished } == [2, 240, 480])
+        #expect(
+            timing.next(from: there[0], by: 1) == there[1] && timing.next(from: there[2], by: -1) == there[1])
+        #expect(timing.next(from: nil, by: 1) == there[0] && timing.next(from: nil, by: -1) == there[2])
+        #expect(timing.next(from: there[2], by: 1) == nil && timing.next(from: there[0], by: -1) == nil)
     }
 
     @Test("Nine innings cover every frame once, and a job with fewer frames has none")

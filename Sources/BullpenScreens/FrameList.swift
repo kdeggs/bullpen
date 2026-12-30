@@ -55,6 +55,8 @@ struct FrameList: Equatable {
     }
     /// Several at once, to mark them together. Empty while there is only the one on screen.
     private(set) var selected = FrameSet()
+    /// Where the selection ends that the Shift key makes. It begins at the frame on screen.
+    private(set) var end: Int?
     var order = Order.number { didSet { if order != oldValue { arrange() } } }
     /// The number of the frame that somebody looks at.
     private(set) var picked: Int?
@@ -90,7 +92,13 @@ struct FrameList: Equatable {
         if picked == nil || !all.contains(where: { $0.frame == picked }) {
             picked = (order == .number ? shown.last : shown.first)?.frame ?? all.last?.frame
         }
+        // A command is only for what somebody can see.
+        if !selected.isEmpty { select(selected.intersection(FrameSet(shown.map(\.frame)))) }
         findPlace()
+    }
+    private mutating func select(_ some: FrameSet) {
+        selected = some.count > 1 ? some : FrameSet()
+        if selected.isEmpty { end = nil }
     }
     private mutating func findPlace() {
         if let now = shown.firstIndex(where: { $0.frame == picked }) { place = now }
@@ -98,7 +106,7 @@ struct FrameList: Equatable {
 
     mutating func pick(_ frame: Int) {
         guard all.contains(where: { $0.frame == frame }) else { return }
-        (picked, selected) = (frame, FrameSet())
+        (picked, selected, end) = (frame, FrameSet(), nil)
         findPlace()
     }
     /// With the Command key: adds one to the others, or takes it away.
@@ -106,13 +114,23 @@ struct FrameList: Equatable {
         guard let picked, all.contains(where: { $0.frame == frame }) else { return pick(frame) }
         let now = selected.isEmpty ? FrameSet([picked]) : selected
         let new = now.contains(frame) ? now.subtracting(FrameSet([frame])) : now.union(FrameSet([frame]))
-        selected = new.count > 1 ? new : FrameSet()
-        if new.count == 1, let last = new.first { pick(last) }
+        end = nil
+        // The one on screen is always one of them.
+        if !new.contains(picked), let near = new.frames.min(by: { abs($0 - picked) < abs($1 - picked) }) {
+            self.picked = near
+            findPlace()
+        }
+        select(new)
     }
     /// With the Shift key: everything that is shown from the one on screen to this one.
     mutating func extend(to frame: Int) {
-        let some = between(frame)
-        selected = some.count > 1 ? some : FrameSet()
+        end = frame
+        select(between(frame))
+    }
+    /// The same with the arrow keys, one frame further or back.
+    mutating func extend(by step: Int) {
+        guard let from = shown.firstIndex(where: { $0.frame == end ?? picked }) else { return }
+        extend(to: shown[min(shown.count - 1, max(0, from + step))].frame)
     }
     func between(_ frame: Int) -> FrameSet {
         guard let start = shown.firstIndex(where: { $0.frame == picked }),
@@ -130,15 +148,20 @@ struct FrameList: Equatable {
             let after = order == .number ? shown.firstIndex { $0.frame > picked } ?? shown.count : place
             next = step > 0 ? after : after - 1
         }
-        selected = FrameSet()
+        (selected, end) = (FrameSet(), nil)
         place = min(shown.count - 1, max(0, next))
         self.picked = shown[place].frame
     }
 
     /// Before the service has answered, so that a click shows at once.
-    mutating func mark(_ frame: Int, _ isMarked: Bool) {
-        guard let place = all.firstIndex(where: { $0.frame == frame }) else { return }
-        all[place].isMarked = isMarked ? true : nil
+    mutating func mark(_ frame: Int, _ isMarked: Bool) { mark(FrameSet([frame]), isMarked) }
+    mutating func mark(_ some: FrameSet, _ isMarked: Bool) {
+        let chosen = Set(some.frames)
+        var new = all
+        for place in new.indices where chosen.contains(new[place].frame) {
+            new[place].isMarked = isMarked ? true : nil
+        }
+        all = new
         let keeps = picked
         arrange()
         picked = keeps

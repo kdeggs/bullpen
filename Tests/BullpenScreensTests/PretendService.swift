@@ -76,6 +76,9 @@ final class PretendService: Answering {
             case is IssuesAsk: answer = state.issues
             case let ask as SettingsAsk:
                 if let refusal = state.refusal { throw refusal }
+                if ask.name == "gpu-jobs", ask.sender?.isPerson != true {
+                    throw Problem(.needsApproval, "Only the owner raises it")
+                }
                 if let name = ask.name, let value = ask.value {
                     let index = state.settings.firstIndex { $0.name == name }!
                     (state.settings[index].value, state.settings[index].text) = (value, value)

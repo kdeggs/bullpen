@@ -33,7 +33,7 @@ public struct MenuLabel: View {
         guard let job = queue.rendering.first, let total = job.framesTotal, total > 0 else { return nil }
         let percent = Wording.percent(Double(job.framesDone ?? 0) / Double(total) * 100)
         // The others are in the panel.
-        return queue.rendering.count > 1 ? "\(percent) +\(queue.rendering.count - 1)" : percent
+        return queue.rendering.count > 1 ? "\(percent), \(queue.rendering.count - 1) more" : percent
     }
 }
 

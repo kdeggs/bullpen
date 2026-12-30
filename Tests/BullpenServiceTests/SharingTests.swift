@@ -74,6 +74,44 @@ struct SharingTests {
         try await engine.cancel(job.id)
     }
 
+    @Test("A request to go first stays as long as the job hasn't really begun")
+    func requestStays() async throws {
+        defer { remove() }
+        // Neither has room for its frames, so each is started and stands in line again.
+        let engine = try Engine(store: store, mac: mac) { [store] job in
+            JobRun(job.id, store: store, worker: PretendWorker())
+        }
+        func ask(_ job: JobID) throws {
+            _ = try store.add(
+                .init(kind: .move, job: job, placement: .first, sender: Sender(name: "Codex"), at: Date()))
+        }
+        mac.state.withLock { $0.hold = .queuePaused }
+        let away = try await engine.add(request("away") { $0.folder = "/Volumes/no such drive/frames" })
+        try ask(away.id)
+        mac.state.withLock { $0.hold = nil }
+        await engine.decide()
+        try await waitUntil("it has looked for the drive") {
+            try store.job(away.id)?.startedAt != nil && store.job(away.id)?.state == .waiting
+        }
+        #expect(try store.openRequests().map(\.job) == [away.id])
+        try await engine.cancel(away.id)
+    }
+
+    @Test("Test frames in front leave a request to go first open, because the rest still has to wait")
+    func requestStaysForTests() async throws {
+        defer { remove() }
+        let engine = try engine()
+        mac.state.withLock { $0.hold = .queuePaused }
+        let job = try await engine.add(request("shot") { $0.testFrames = FrameSet([1]) })
+        _ = try store.add(
+            .init(kind: .move, job: job.id, placement: .first, sender: Sender(name: "Codex"), at: Date()))
+        mac.state.withLock { $0.hold = nil }
+        await engine.decide()
+        _ = try await running("shot")
+        #expect(try store.openRequests().count == 1)
+        try await engine.cancel(job.id)
+    }
+
     @Test("Stop ends a job after its frame, and resume takes it up again")
     func stop() async throws {
         defer { remove() }
