@@ -126,7 +126,7 @@ public struct UpdateFolder: Sendable {
         func look() -> (progress: UpdateReport.Progress, isHalf: Bool)? {
             // What couldn't be finished before is tried again, such as when a drive is back.
             let isHalf = release.map { self.isHalf($0, running: running) } == true
-            guard let progress, progress.state.isUnderWay || isHalf,
+            guard let progress = self.progress, progress.state.isUnderWay || isHalf,
                 now.timeIntervalSince(progress.at) > 15 || now < progress.at
             else { return nil }
             return (progress, isHalf)
@@ -135,7 +135,8 @@ public struct UpdateFolder: Sendable {
         // counts is how it looks from here on.
         guard look() != nil, let claim = claim() else { return }
         defer { withExtendedLifetime(claim) {} }
-        guard var (progress, isHalf) = look() else { return }
+        guard let (last, isHalf) = look() else { return }
+        var progress = last
         let wasInstalling = progress.state == .installing
         (progress.state, progress.reason) = (.failed, "The update was cut short")
         if let release, isHalf || wasInstalling {

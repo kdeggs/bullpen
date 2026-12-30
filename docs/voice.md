@@ -4,13 +4,14 @@ For every word a person sees: the app, the command, notifications, errors and do
 
 ## The short version
 
-- **Use the field's words.** Explain what is particular to Bullpen, and nothing else.
+- **Use the field's words.** Explain what is particular to Bullpen, and nothing else. A technical term is right when it is the shortest accurate one: image sequence, view transform, frame rate, absolute path.
 - **Say the state, then stop.** One sentence is usually enough. Don't follow it with a second that explains it and a third that reassures.
 - **Jobs don't have feelings.** They are queued, paused or waiting for memory. They don't want, rest or take turns.
 - **Buttons say what they do.** A verb, and what it acts on: *Stop after this frame*, *Move ahead*. Never *Not now* or *OK* for a real decision.
 - **Reassure only when something is at stake:** files, interrupted renders, anything that becomes public. "All 97 finished frames are kept" earns its place.
 - **No absolute promises.** Not "plays anywhere" or "never collide".
 - **Label estimates,** and say what they are based on.
+- **Say what was really checked.** *Passed*, *Not checked* and *Can't be checked* are three different things.
 - **Plain isn't stiff.** Prefer *Needs approval* to *Approval required*, and *Skipped. You can set it up in Settings* to *Skipped · Available in Settings*. If you wouldn't say it to someone at the next desk, rewrite it.
 
 ## Words
@@ -31,6 +32,11 @@ For every word a person sees: the app, the command, notifications, errors and do
 | the renderer's own label, such as *Noise Threshold* in Cycles | noise limit |
 | estimated, based on | likely, going by |
 | adjacent frames | neighbors |
+| image, frame | picture |
+| previous version | the version before, the old one |
+| unmark | take the mark away |
+| absolute path | whole path |
+| guide installed | the agent knows Bullpen |
 
 Command names are typed exactly as they are, even where the sentence around them uses another word: `bullpen turn` waits for room.
 
@@ -63,6 +69,6 @@ The name and the look carry the theme. In words it stays in three queue headings
 | On the mound | Running |
 | On deck | Next |
 | Waiting | Waiting |
-| In the books | Completed |
+| In the books | Recent jobs |
 
 A setting switches the headings to the plain words. Everything else is literal, and so are the terminal, logs and errors. A theme word never stands for something a person has to act on or could misread. That is why *Waiting* has no theme word: people look there to see what a job needs.

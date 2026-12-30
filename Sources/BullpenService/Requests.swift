@@ -25,7 +25,7 @@ struct Requests: Sendable {
         return Problem(
             .needsApproval,
             "\(whose.request.name) belongs to \(whose.request.sender.name), so the owner of this Mac decides. "
-                + "Request \(request.id) waits for them", request: request.id)
+                + "Request \(request.id) waits for approval", request: request.id)
     }
 
     /// The same for a new version of Bullpen.
@@ -40,7 +40,7 @@ struct Requests: Sendable {
                 .init(kind: .update, job: .noJob, version: version, sender: sender, why: why, at: Date()))
         return Problem(
             .needsApproval,
-            "Only the owner of this Mac installs a new version. Request \(request.id) waits for them",
+            "Only the owner of this Mac can install an update. Request \(request.id) waits for approval",
             request: request.id)
     }
 
@@ -121,7 +121,7 @@ struct Requests: Sendable {
                     ? "Request \(request.id) is over, because "
                         + (request.kind == .update
                             ? "that version is installed, or isn't offered any more"
-                            : "a job it was about has ended or gone on")
+                            : "a job it was about has ended or continued")
                     : "Request \(request.id) was \(request.state.rawValue) already")
         }
         // The change comes first. If the service stops in between, the request is still open, and allowing it once more

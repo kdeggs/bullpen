@@ -8,13 +8,15 @@ struct CheckCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "check", abstract: "Check rendered frames for problems.",
         discussion: """
-            Reads every frame in a folder in full, whoever rendered it, and changes nothing. The service isn't needed.
-            It finds damaged files, wrong sizes, empty or solid frames, sudden jumps and slow frames. Whether one of them
-            is wrong is for you to say.
+            Reads every frame of the numbered image sequences in a folder, and changes nothing. The service isn't needed.
+            It flags damaged files, wrong sizes, transparent or solid frames, sudden jumps and slow frames. Whether one of
+            them is wrong is for you to say.
+
+            It looks for gaps between the first and the last frame it finds. It can't know which frames should be there.
 
               bullpen check ~/Renders/opening
 
-            Exit codes: 0 nothing found, 1 something to look at, or frames that are missing in between.
+            Exit codes: 0 nothing found, 1 flagged or missing frames.
             """)
     @Argument(help: "The folder with the frames.") var folder: String
     @OptionGroup var common: Common
@@ -133,7 +135,7 @@ struct CheckCommand: AsyncParsableCommand {
                     + style.dim("\(size)\(depth)\(one.format ?? "")\(title)")
             ]
             let passed = one.frames.count - one.found.count
-            if passed > 0 { lines.append(style.good("\(passed) passed")) }
+            if passed > 0 { lines.append(style.good("\(passed) without flags")) }
             let kinds = Dictionary(grouping: one.found.flatMap(\.flags), by: \.title).mapValues(\.count)
             for found in one.found {
                 for flag in found.flags {

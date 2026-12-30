@@ -51,14 +51,16 @@ struct OldFrames: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Old frames").font(.title).accessibilityAddTraits(.isHeader)
-            Text("Frames go to the Trash, where you can still get them back. The jobs stay in the history.")
-                .foregroundStyle(palette.quiet)
+            Text(
+                "Frames and previous versions go to the Trash, where you can still get them back. Jobs stay in the history."
+            )
+            .foregroundStyle(palette.quiet)
             if let problem = queue.problem { Notice(text: problem) { queue.problem = nil } }
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(jobs, id: \.job) { one in row(one) }
                     if jobs.isEmpty {
-                        Text("There are no frames of jobs that have ended.").foregroundStyle(palette.quiet)
+                        Text("No frames from past jobs.").foregroundStyle(palette.quiet)
                             .padding(16)
                     }
                 }
@@ -93,7 +95,7 @@ struct OldFrames: View {
         } message: { one in
             Text(
                 "\(Words.count(one.frames, "frame")), \(Words.disk(one.bytes))"
-                    + (one.replacedBytes.map { ", and \(Words.disk($0)) of replaced versions" } ?? "")
+                    + (one.replacedBytes.map { ", plus \(Words.disk($0)) of previous versions" } ?? "")
                     + ". Files that have changed since they were rendered stay.")
         }
     }
@@ -106,7 +108,7 @@ struct OldFrames: View {
                     Text(
                         [
                             Words.count(one.frames, "frame"), Words.disk(one.bytes),
-                            one.replacedBytes.map { "\(Words.disk($0)) of replaced versions" },
+                            one.replacedBytes.map { "plus \(Words.disk($0)) of previous versions" },
                             one.endedAt.map { "ended \(Reading.day($0))" },
                         ].compactMap(\.self).joined(separator: ", ")
                     )
@@ -114,7 +116,7 @@ struct OldFrames: View {
                 }
                 .accessibilityElement(children: .combine)
                 Spacer()
-                Button("Look at frames") {
+                Button("View frames") {
                     queue.pick(one.job)
                     queue.screen = .frames
                     close()

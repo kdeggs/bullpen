@@ -24,7 +24,9 @@ struct ContactSheet: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(
-                    [rendered, "Click to mark a frame", "Double-click to open it"].compactMap(\.self).joined(
+                    [rendered, "Click to mark a frame for re-render", "Double-click to open it"].compactMap(
+                        \.self
+                    ).joined(
                         separator: ". ")
                 ).foregroundStyle(palette.quietOnStage)
                 Spacer()
@@ -62,7 +64,7 @@ struct ContactSheet: View {
             }
             .overlay {
                 if list.shown.isEmpty {
-                    Text(list.all.isEmpty ? "No frame is finished yet" : "No frames here")
+                    Text(list.all.isEmpty ? "No finished frames yet" : "No frames match this filter")
                         .foregroundStyle(palette.quietOnStage)
                 }
             }
@@ -99,7 +101,7 @@ struct ContactSheet: View {
     }
 }
 
-private struct SheetFrame: View {
+struct SheetFrame: View {
     let frame: FramesAsk.Frame
     let isPicked: Bool
     let side: Int
@@ -114,7 +116,7 @@ private struct SheetFrame: View {
     }
 
     var body: some View {
-        let label = frame.isMarked == true ? "Marked" : frame.flags?.first?.short
+        let label = Self.label(frame)
         VStack(spacing: 3) {
             Color.hex(0x101111).aspectRatio(16 / 9, contentMode: .fit)
                 .overlay {
@@ -151,8 +153,13 @@ private struct SheetFrame: View {
         .accessibilityAddTraits(isPicked ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction(.default, open)
         .accessibilityAction(
-            named: frame.isMarked == true ? "Take the mark away" : "Mark for re-render", mark)
+            named: frame.isMarked == true ? "Unmark frame" : "Mark for re-render", mark)
     }
 
+    /// What a person decided, and what a check has found.
+    static func label(_ frame: FramesAsk.Frame) -> String? {
+        let words = [frame.isMarked == true ? "Marked" : nil, frame.flags?.first?.short].compactMap(\.self)
+        return words.isEmpty ? nil : words.joined(separator: ", ")
+    }
     private var isSlow: Bool { frame.flags?.contains { $0.kind == .slow } == true }
 }

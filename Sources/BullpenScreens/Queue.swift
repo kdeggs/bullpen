@@ -80,6 +80,13 @@ public final class Queue {
     }
     /// Videos are made in this app, so they end with it.
     var isExporting: Bool { exports.values.contains(where: \.isRunning) }
+    /// Returns once nothing unfinished is left on the drives.
+    func cancelExports() async {
+        for export in exports.values where export.isRunning {
+            export.cancel()
+            await export.wait()
+        }
+    }
     /// How many places are on screen in which somebody fills something in.
     @ObservationIgnored var openForms = 0
     /// Whether opening this app again would bring the version that the service has.
@@ -597,7 +604,7 @@ public final class Queue {
         } catch let refusal as Problem {
             problem = refusal.message
         } catch {
-            problem = "The Bullpen service can't be reached, so nothing was changed."
+            problem = "The Bullpen service can't be reached. Look at the queue before you try again."
         }
         lookNow()
     }

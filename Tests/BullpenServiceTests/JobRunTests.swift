@@ -231,7 +231,7 @@ struct JobRunTests {
         defer { remove() }
         let job = try add { $0.frames = FrameSet([1]) }
         let worker = commandWorker("/bin/sh", "-c", "ln -s nowhere \"$0/$1.png\"", "{into}", "{frame}")
-        #expect(await run(job, worker) == .failed("Frame 1 failed on every retry. The rest is finished"))
+        #expect(await run(job, worker) == .failed("Frame 1 failed. All other frames finished"))
         #expect(try store.frames(of: job).first?.reason == "1.png is in the way. It isn't an ordinary file")
     }
 
@@ -369,7 +369,7 @@ struct JobRunTests {
         let job = try add()
         let worker = PretendWorker()
         await worker.always(2, .crash)
-        #expect(await run(job, worker) == .failed("Frame 2 failed on every retry. The rest is finished"))
+        #expect(await run(job, worker) == .failed("Frame 2 failed. All other frames finished"))
         #expect(await worker.rendered.filter { $0 == 2 }.count == 4)
         #expect(files == ["1.png", "3.png"])
     }
@@ -772,6 +772,33 @@ struct JobRunTests {
         try store.change(job) { $0.isApproved = true }
         #expect(await run(job, worker) == .finished)
         #expect(await worker.rendered == [2, 1, 3])
+    }
+
+    @Test("If no test frame is there to look at, or the job would end anyway, nobody is asked")
+    func nothingToApprove() async throws {
+        defer { remove() }
+        let bad = PretendWorker()
+        await bad.always(2, .crash)
+        let job = try add { $0.testFrames = try FrameSet(parsing: "2") }
+        let end = await run(job, bad)
+        guard case .failed(let reason) = end else {
+            Issue.record("\(end)")
+            return
+        }
+        #expect(reason.hasPrefix("All test frames failed. "))
+        #expect(await !bad.rendered.contains(1), "the rest doesn't start")
+        // Frame 1 is fine, and then three in a row aren't.
+        for frame in 2...4 { await bad.always(frame, .crash) }
+        let other = try add {
+            ($0.frames, $0.testFrames) = (FrameSet(1...9), FrameSet(1...4))
+            $0.folder = output.appending(path: "b").path
+        }
+        let last = await run(other, bad)
+        guard case .failed(let why) = last else {
+            Issue.record("\(last)")
+            return
+        }
+        #expect(why.hasPrefix("The last 3 frames all failed. "))
     }
 
     @Test("A program that can't open the scene is tried again, and one that never can isn't")

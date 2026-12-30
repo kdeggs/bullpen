@@ -9,7 +9,7 @@ struct GuideCommand: ParsableCommand {
         discussion: """
             The same text is the skill for Claude Code and Codex. To add it there:
 
-              bullpen agents
+              bullpen agents on codex
             """)
     @Flag(name: .long, help: "Print the whole skill file, with the part that tells an agent when to use it.")
     var skill = false
@@ -28,10 +28,10 @@ struct GuideCommand: ParsableCommand {
 
 struct AgentsCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "agents", abstract: "Show or change which AI agents know the guide.",
+        commandName: "agents", abstract: "Show, install or remove agent guides.",
         discussion: """
-            The guide tells new sessions how to use Bullpen. It is one file in your home folder, and turning it off removes
-            exactly what was added.
+            The guide tells an agent how to use Bullpen. It is one file in your home folder that new sessions can read, and
+            turning it off removes that file.
 
               bullpen agents on claude-code
               bullpen agents off codex
@@ -53,7 +53,7 @@ struct AgentsCommand: AsyncParsableCommand {
     struct Entries: Codable, Sendable { var agents: [Entry] }
 
     struct List: AsyncParsableCommand {
-        static let configuration = CommandConfiguration(abstract: "Show which agents know the guide.")
+        static let configuration = CommandConfiguration(abstract: "Show which agent guides are installed.")
         @OptionGroup var common: Common
         func run() async throws {
             let entries = AgentGuide.Agent.allCases.map {
@@ -82,7 +82,8 @@ struct AgentsCommand: AsyncParsableCommand {
             let file = guide.file(for: agent).path(percentEncoded: false).tilde
             if !yes, ![.on, .byHand].contains(guide.state(of: agent)) {
                 guard isatty(STDIN_FILENO) == 1 else {
-                    throw ValidationError("Nobody is here to ask. To add \(file) anyway, use --yes")
+                    throw ValidationError(
+                        "Nobody is here to confirm it. To add \(file) without asking, use --yes")
                 }
                 Out.line(AgentGuide.text)
                 Out.write("Save this as \(file)? [y/N] ", to: STDOUT_FILENO)

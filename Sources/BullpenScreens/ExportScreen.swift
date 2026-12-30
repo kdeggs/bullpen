@@ -71,17 +71,21 @@ struct ExportScreen: View {
                     }
                 VStack(alignment: .leading, spacing: 12) {
                     FileField(
-                        title: "Folder", text: $export.folder,
+                        title: "Frames folder", text: $export.folder,
                         kind: .folder("Choose the folder with the frames"))
                     HStack(alignment: .top, spacing: 14) {
-                        Field(title: "Frames", text: $export.frames, hint: "All of them")
+                        Field(title: "Frames", text: $export.frames, hint: "All frames")
                         Field(title: "Frame rate", text: $export.fps, hint: "24")
+                    }
+                    if !export.knowsRate {
+                        Text("The frame rate of the scene isn't known, so check it.").font(.small)
+                            .foregroundStyle(palette.amber)
                     }
                     if let all = export.sequences, all.count > 1 {
                         HStack {
-                            Text("Shot").foregroundStyle(palette.quiet).accessibilityHidden(true)
+                            Text("Sequence").foregroundStyle(palette.quiet).accessibilityHidden(true)
                             Choice(
-                                title: "Shot", shown: export.chosen?.name ?? "Choose one",
+                                title: "Sequence", shown: export.chosen?.name ?? "Choose one",
                                 options: all.map {
                                     ($0.name, "\($0.name), \(Words.count($0.files.count, "frame"))")
                                 }
@@ -93,7 +97,7 @@ struct ExportScreen: View {
                     if let size = export.frameSize {
                         Text(Wording.size(size.width, size.height) ?? "").foregroundStyle(palette.quiet)
                     } else if export.sequences?.isEmpty == true {
-                        Text("There are no frames with a number in this folder").foregroundStyle(
+                        Text("No numbered frames in this folder").foregroundStyle(
                             palette.amber)
                     }
                 }
@@ -109,12 +113,15 @@ struct ExportScreen: View {
                         .font(.strong)
                         Text("\(plan.wanted.count - missing.count) of \(plan.wanted.count) frames found")
                             .foregroundStyle(palette.quiet)
+                        if export.repeatsMissing {
+                            Text(Self.held(plan)).fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     Spacer()
                     Choice(
                         title: "Missing frames",
-                        shown: export.repeatsMissing ? "Repeat the frame before" : "Render them first",
-                        options: [("repeat", "Repeat the frame before"), ("render", "Render them first")]
+                        shown: export.repeatsMissing ? "Repeat frames" : "Require all frames",
+                        options: [("repeat", "Repeat frames"), ("render", "Require all frames")]
                     ) { export.repeatsMissing = $0 == "repeat" }
                 }
                 .padding(14)
@@ -128,7 +135,8 @@ struct ExportScreen: View {
         aside("Audio", export.audioFacts.map(Self.audio)) {
             HStack(alignment: .bottom, spacing: 16) {
                 FileField(
-                    title: "File", text: $export.audio, hint: "None", kind: .file("Choose an audio file"))
+                    title: "Audio file", text: $export.audio, hint: "None",
+                    kind: .file("Choose an audio file"))
                 if let excess = plan?.audioExcess {
                     VStack(alignment: .leading, spacing: 5) {
                         Text("Audio is \(Self.seconds(excess)) longer than the video").foregroundStyle(
@@ -150,6 +158,18 @@ struct ExportScreen: View {
                 Lengths(plan: plan, facts: facts, levels: export.levels)
             }
         }
+    }
+
+    /// What somebody would see in the video in place of the missing frames.
+    static func held(_ plan: ExportPlan) -> String {
+        let held = plan.repeats
+        guard !held.isEmpty else { return "None of the frames in this range is in the folder." }
+        guard held.count <= 3 else {
+            return
+                "Repeats fill in for \(Words.count(plan.missing.count, "missing frame")): the previous frame, or the first one at the start."
+        }
+        let words = held.map { "frame \($0.frame) for \($0.for)" }
+        return "The video repeats \(Reading.list(words))."
     }
 
     static func audio(_ facts: AudioFacts) -> String {
@@ -213,10 +233,11 @@ struct ExportScreen: View {
     private var output: some View {
         FormSection(title: "Output") {
             HStack(alignment: .top, spacing: 16) {
-                FileField(title: "Folder", text: $export.target, kind: .folder("Choose where the videos go"))
+                FileField(
+                    title: "Output folder", text: $export.target, kind: .folder("Choose where the videos go"))
                 VStack(alignment: .leading, spacing: 5) {
                     Field(title: "File name", text: $export.name)
-                    Text("Format and size are added to the name").font(.small).foregroundStyle(palette.quiet)
+                    Text("Format and any selected size are added").font(.small).foregroundStyle(palette.quiet)
                 }
             }
             HStack {
@@ -241,7 +262,7 @@ struct ExportScreen: View {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(typed, forType: .string)
                     }
-                    .buttonStyle(PlainButton()).accessibilityLabel("Copy the command")
+                    .buttonStyle(PlainButton()).accessibilityLabel("Copy export command")
                 }
                 Text(typed).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
                     .foregroundStyle(Color.hex(0xededea)).frame(maxWidth: .infinity, alignment: .leading)
@@ -312,7 +333,8 @@ struct ExportScreen: View {
                 Text("Verified")
             }
             .padding(.top, 8)
-            Text("Each file was opened again and counted.").foregroundStyle(palette.quiet).padding(.bottom, 8)
+            Text("The frame count and size of each file were checked.").foregroundStyle(palette.quiet)
+                .padding(.bottom, 8)
             ForEach(export.made, id: \.file) { one in
                 palette.line.frame(height: 1)
                 HStack(alignment: .firstTextBaseline) {
@@ -334,7 +356,7 @@ struct ExportScreen: View {
                 .accessibilityElement(children: .combine)
             }
             palette.line.frame(height: 1)
-            if !export.repeated.isEmpty { Row("Frame before repeated for", "\(FrameSet(export.repeated))") }
+            if !export.repeated.isEmpty { Row("Filled with repeats", "\(FrameSet(export.repeated))") }
             Row("Saved to", Wording.path((export.made[0].file as NSString).deletingLastPathComponent))
         }
     }

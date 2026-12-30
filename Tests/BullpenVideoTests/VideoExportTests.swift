@@ -168,6 +168,8 @@ final class VideoExportTests {
     func missing() async throws {
         var plan = try plan([2, 3, 5], wanted: 1...6)
         #expect(plan.missing == [1, 4, 6])
+        #expect(
+            plan.repeats.map(\.frame) == [2, 3, 5] && plan.repeats.map { "\($0.for)" } == ["1", "4", "6"])
         #expect(throws: VideoExport.Failure.self) { _ = try plan.export() }
         plan.repeatsMissing = true
         let made = try await plan.export().run()

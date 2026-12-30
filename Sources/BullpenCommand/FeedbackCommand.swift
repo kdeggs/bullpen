@@ -18,7 +18,9 @@ struct FeedbackCommand: AsyncParsableCommand {
     @Option(name: .long, help: "What you were trying to do.") var tried: String?
     @Option(name: .long, help: "What was missing or got in the way.") var missing: String?
     @Option(name: .long, help: "What you did instead.") var instead: String?
-    @Option(name: .long, help: "Open a draft as a GitHub issue in the browser, to review and submit there.")
+    @Option(
+        name: .long,
+        help: "Open a draft as a prefilled GitHub issue in the browser. Check it for private details first.")
     var open: Int?
     @Option(name: .long, help: "Throw a draft away.") var discard: Int?
     @OptionGroup var who: AsOption
@@ -55,7 +57,7 @@ struct FeedbackCommand: AsyncParsableCommand {
             Out.line("\n\(saved.text(style, isShort: true))\n")
             Out.line("  \(style.dim("Next".padded(10)))The owner reads it and decides whether to post it")
             Out.line(
-                "  \(style.dim("Note".padded(10)))Names and paths can slip through, and more than needed can be gone. To write it again:  bullpen feedback --discard \(saved.number)"
+                "  \(style.dim("Note".padded(10)))Check it for private details that are left, or words that are missing. To delete it and start over:  bullpen feedback --discard \(saved.number)"
             )
         } else if let open {
             let draft = try box.find(open)

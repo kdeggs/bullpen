@@ -85,19 +85,19 @@ enum Wording {
     /// Renders that Bullpen leaves alone and waits for.
     static func outside(_ names: [String]) -> String {
         let names = names.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))
-        return "GPU jobs wait for \(names), started outside Bullpen"
+        return "Rendering outside Bullpen: \(names)"
     }
 
     /// The two answers to a request, each saying what it does.
     static func allows(_ request: ChangeRequest) -> String {
         switch request.kind.action {
-        case .pause: "Pause it"
-        case .resume: "Resume it"
+        case .pause: "Pause job"
+        case .resume: "Resume job"
         case .resumeReplacing: "Resume and replace"
         case .cancel: "Cancel the job"
         case .stopAfterFrame: "Stop after this frame"
         case .approve: "Approve and render the rest"
-        case nil where request.kind == .rerender: "Render again"
+        case nil where request.kind == .rerender: "Re-render"
         case nil where request.kind == .update: "Install \(request.version ?? "it")"
         case nil where request.kind != .move: "Allow it"
         case nil:
@@ -166,5 +166,5 @@ struct Headings: Equatable {
     var isPlain = false
     var running: String { isPlain ? "Running" : "On the mound" }
     var next: String { isPlain ? "Next" : "On deck" }
-    var completed: String { isPlain ? "Completed" : "In the books" }
+    var completed: String { isPlain ? "Recent jobs" : "In the books" }
 }

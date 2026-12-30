@@ -56,7 +56,7 @@ struct UpdatesTests {
         answer.withLock { $0 = .failure(URLError(.notConnectedToInternet)) }
         await updates().lookIfDue()
         #expect(asked.withLock { $0 } == 2)
-        #expect(await first.report(looksDaily: true).problem?.hasPrefix("GitHub can't be reached") == true)
+        #expect(await first.report(looksDaily: true).problem?.hasPrefix("The update check failed") == true)
         #expect(await first.report(looksDaily: true).newest?.version == "1.1.0", "what was known stays known")
         time.withLock { $0 += 3000 }
         await updates().lookIfDue()

@@ -13,6 +13,7 @@ struct BullpenApp: App {
     init() {
         let queue = Queue(Line())
         _queue = State(initialValue: queue)
+        Delegate.queue = queue
         // After an update, this app still belongs to the version before.
         queue.onReplaced = { Reopening.now() }
         // For as long as the app runs, so that the menu bar item and notifications work without a window.
@@ -48,6 +49,10 @@ struct BullpenApp: App {
 }
 
 /// Without a window, the menu bar item and the notifications go on.
-private final class Delegate: NSObject, NSApplicationDelegate {
+@MainActor private final class Delegate: NSObject, NSApplicationDelegate {
+    static weak var queue: Queue?
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        Self.queue.map(Quitting.answer) ?? .terminateNow
+    }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 }

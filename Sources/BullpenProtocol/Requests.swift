@@ -25,7 +25,7 @@ public struct ChangeRequest: Codable, Hashable, Sendable, Identifiable {
         public static let open = State(rawValue: "open")
         public static let allowed = State(rawValue: "allowed")
         public static let declined = State(rawValue: "declined")
-        /// Nobody has to decide any more, because a job it was about has ended or gone on.
+        /// Nobody has to decide any more, because a job it was about has ended or continued.
         public static let expired = State(rawValue: "expired")
     }
 

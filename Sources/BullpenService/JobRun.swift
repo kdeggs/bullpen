@@ -217,7 +217,15 @@ public actor JobRun {
             // Chosen frames may lie outside the range, such as when the scene has become shorter.
             if case .render = next {} else if let frame = left.first { next = .render(frame) }
             switch next {
-            case .needsApproval: return .needsApproval
+            case .needsApproval:
+                // Without one that somebody could look at, or if approving would end the job at once, there is nothing to
+                // decide.
+                let isNoneThere = have(.done).intersection(job.request.testFrames ?? FrameSet()).isEmpty
+                let failed = Self.failedInARow(known)
+                guard isNoneThere || failed >= rules.hopeless else { return .needsApproval }
+                let last = known.filter { $0.state == .failed }.max { $0.at < $1.at }?.reason
+                let what = isNoneThere ? "All test frames failed" : "The last \(failed) frames all failed"
+                return .failed("\(what). \(last ?? "The log says why")")
             case .ended(let setAside):
                 if !setAside.isEmpty {
                     return .failed(Self.sentence(setAside.union(again?.failed ?? FrameSet())))
@@ -255,8 +263,8 @@ public actor JobRun {
 
     private static func sentence(_ setAside: FrameSet) -> String {
         setAside.count == 1
-            ? "Frame \(setAside) failed on every retry. The rest is finished"
-            : "Frames \(setAside) failed on every retry. The rest is finished"
+            ? "Frame \(setAside) failed. All other frames finished"
+            : "Frames \(setAside) failed. All other frames finished"
     }
 
     /// - Parameter there: Frames that have an earlier version, which one that failed before doesn't.
@@ -265,7 +273,7 @@ public actor JobRun {
         let stays =
             failed.subtracting(there).isEmpty
             ? isOne ? ". The earlier version stays" : ". The earlier versions stay" : ""
-        return "\(isOne ? "Frame" : "Frames") \(failed) failed on every retry\(stays)"
+        return "\(isOne ? "Frame" : "Frames") \(failed) failed\(stays)"
     }
 
     // MARK: Before the first frame
@@ -632,7 +640,7 @@ public actor JobRun {
                 if !isInterrupted {
                     let next =
                         attempt <= rules.retries
-                        ? "Retry \(attempt) of \(rules.retries)" : "No retries are left, so it is set aside"
+                        ? "Retry \(attempt) of \(rules.retries)" : "No retries left. The frame is set aside"
                     note(
                         attempt <= rules.retries ? .retry : .setAside,
                         "Frame \(frame) failed: \(failure.sentence). \(next)")
@@ -763,7 +771,8 @@ public actor JobRun {
             case .exists:
                 throw Stop(
                     outcome: .inTheWay(
-                        "\(problem.description). To replace what is there:  bullpen resume \(id) --replace"))
+                        "\(problem.description). Move the files that are there, then resume. Or replace them, and keep the previous versions:  bullpen resume \(id) --replace"
+                    ))
             case .inTheWay: throw Stop(outcome: .inTheWay(problem.description))
             case .interrupted, .unknownRecord, .system: throw problem
             }

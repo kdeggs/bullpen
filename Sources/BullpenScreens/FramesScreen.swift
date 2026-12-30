@@ -29,6 +29,11 @@ struct FramesScreen: View {
 
     private var list: FrameList { queue.frames }
 
+    static func rendered(_ job: JobReport) -> String? {
+        guard let total = job.framesTotal else { return nil }
+        return "\(job.framesDone ?? 0) of \(Words.count(total, "frame")) rendered"
+    }
+
     var body: some View {
         if let exporting {
             ExportScreen(export: exporting) { self.exporting = nil }.modifier(Typing(queue: queue))
@@ -45,8 +50,7 @@ struct FramesScreen: View {
                 VStack(alignment: .leading, spacing: 10) {
                     head(job)
                     if let problem = queue.problem { Notice(text: problem) { queue.problem = nil } }
-                    ContactSheet(queue: queue, rendered: Reading.frames(job).map { "\($0) frames rendered" })
-                    { isSheet = false }
+                    ContactSheet(queue: queue, rendered: Self.rendered(job)) { isSheet = false }
                     HStack { marked(job) }
                 }
                 .padding(.horizontal, 16).padding(.vertical, 12).background(palette.stage)
@@ -56,7 +60,7 @@ struct FramesScreen: View {
                     palette.line.frame(width: 1)
                     if queue.playback.isPlaying {
                         // The facts are about one frame, and now there is another one at every moment.
-                        Text("Pause to see the facts about a frame").foregroundStyle(palette.quiet)
+                        Text("Pause to inspect a frame").foregroundStyle(palette.quiet)
                             .frame(width: 290).frame(maxHeight: .infinity)
                     } else {
                         FrameFacts(job: job, queue: queue, spot: $spot).frame(width: 290)
@@ -65,8 +69,8 @@ struct FramesScreen: View {
             }
         } else {
             VStack(spacing: 10) {
-                Text(queue.shown == nil ? "No render yet" : "This job runs as one piece").font(.title)
-                Text("Frames of a render appear here as soon as they are finished.").foregroundStyle(
+                Text(queue.shown == nil ? "No render yet" : "No individual frames to display").font(.title)
+                Text("Finished frames from image sequences appear here.").foregroundStyle(
                     palette.quiet)
                 WhichJob(queue: queue)
             }
@@ -93,7 +97,7 @@ struct FramesScreen: View {
                         ),
                         other: (
                             .init(path: file, at: frame.at, side: 2400, look: frame.look ?? job.look),
-                            "This one, \(Reading.day(frame.at))"
+                            "Current version, \(Reading.day(frame.at))"
                         ), wipe: $wipe)
                 } else if comparison != nil, let frame = list.current {
                     Text(
@@ -243,7 +247,7 @@ struct FramesScreen: View {
                 }
             }
             Choice(
-                title: "Order", shown: list.order.title,
+                title: "Frame sort order", shown: list.order.title,
                 options: FrameList.Order.allCases.map { ($0.rawValue, $0.title) }
             ) { queue.frames.order = FrameList.Order(rawValue: $0) ?? .number }
         }
@@ -255,7 +259,7 @@ struct FramesScreen: View {
     private func controls(_ job: JobReport) -> some View {
         HStack(spacing: 8) {
             if let frame = list.current {
-                Button(frame.isMarked == true ? "Take the mark away" : "Mark for re-render") {
+                Button(frame.isMarked == true ? "Unmark frame" : "Mark for re-render") {
                     // Looked up now, because a shortcut can keep what the button said for an earlier frame.
                     guard let now = queue.frames.current else { return }
                     Task { await queue.mark(now.frame, now.isMarked != true) }
@@ -275,7 +279,7 @@ struct FramesScreen: View {
                         Button(choice.title) { (comparison, isFull) = (choice.comparison, false) }
                     }
                     Divider()
-                    Button("Choose a picture") {
+                    Button("Choose image") {
                         if let file = Self.choosePicture() { (comparison, isFull) = (.file(file), false) }
                     }
                 }
@@ -286,7 +290,7 @@ struct FramesScreen: View {
                     "One pixel of the file is one pixel of the screen. Drag to move, or press Shift and an arrow"
                 )
             Button("Play") { play(job) }.buttonStyle(PlainButton()).disabled(list.all.count < 2)
-                .help("Plays the finished frames. Space does the same")
+                .help("Plays the whole sequence, whatever the filter shows. Press Space to play or pause")
             Button("Export video") {
                 queue.playback.close()
                 exporting = queue.export(of: job)
@@ -299,7 +303,7 @@ struct FramesScreen: View {
     @ViewBuilder private func marked(_ job: JobReport) -> some View {
         Spacer()
         if let again = job.details?.framesAgain {
-            Text("\(Words.count(again.count, "frame")) will render again").foregroundStyle(
+            Text("\(Words.count(again.count, "frame")) will be re-rendered").foregroundStyle(
                 palette.quietOnStage)
         }
         let marked = list.marked
@@ -312,7 +316,7 @@ struct FramesScreen: View {
     private static func choosePicture() -> String? {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
-        panel.message = "Choose a picture to compare the frame with"
+        panel.message = "Choose an image to compare with this frame"
         return panel.runModal() == .OK ? panel.url?.path(percentEncoded: false) : nil
     }
 
@@ -340,8 +344,9 @@ struct FramesScreen: View {
         }
         .overlay {
             if list.shown.isEmpty {
-                Text(list.all.isEmpty ? "No frame is finished yet" : "No frames here").foregroundStyle(
-                    palette.quietOnStage)
+                Text(list.all.isEmpty ? "No finished frames yet" : "No frames match this filter")
+                    .foregroundStyle(
+                        palette.quietOnStage)
             }
         }
         .accessibilityElement(children: .contain)
@@ -420,7 +425,7 @@ struct FramesScreen: View {
                 Text("\(first)")
                 Spacer()
                 Text(
-                    "\(scheme == .dark ? "White" : "Black"): this frame. Amber: marked for re-render. Gray: not rendered yet"
+                    "\(scheme == .dark ? "White" : "Black"): this frame. Amber: marked for re-render. Gray: not rendered yet. A dot: flagged or slow"
                 )
                 Spacer()
                 Text("\(last)")
@@ -560,7 +565,7 @@ struct FullFrame: View {
             .accessibilityAddTraits(.isImage)
             .accessibilityLabel(
                 isGone
-                    ? "The picture of frame \(frame) can't be opened"
+                    ? "Can't open frame \(frame)"
                     : image == nil ? "Frame \(frame) is loading" : "Frame \(frame) at 100%"
             )
             .accessibilityAction(named: "Move left") { move(-1, 0, size) }
@@ -576,7 +581,7 @@ struct FullFrame: View {
             if let image {
                 Pixels(image: image, spot: spot, size: size, scale: scale)
             } else if isGone {
-                Text("This picture can't be opened").foregroundStyle(Color.hex(0xc9cecb))
+                Text("Can't open this image").foregroundStyle(Color.hex(0xc9cecb))
             }
         }
     }
@@ -684,7 +689,7 @@ struct FrameFacts: View {
                             Button("Show in Finder") {
                                 NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: file)])
                             }
-                            Button("Copy re-render command") {
+                            Button(Self.copies(frame.frame, queue.frames.marked)) {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(
                                     Self.command(job.job, frame.frame, queue.frames.marked), forType: .string)
@@ -702,6 +707,12 @@ struct FrameFacts: View {
         .accessibilityLabel("About this frame")
     }
 
+    /// Says what it is for, because marked frames can be far from the one on screen.
+    static func copies(_ frame: Int, _ marked: FrameSet) -> String {
+        marked.isEmpty
+            ? "Copy re-render command"
+            : "Copy command for \(marked.count == 1 ? "marked frame \(marked)" : "\(marked.count) marked frames")"
+    }
     /// The marked ones, or this one if none are.
     static func command(_ job: JobID, _ frame: Int, _ marked: FrameSet) -> String {
         "bullpen rerender \(job) \(marked.isEmpty ? "\(frame)" : "\(marked)")"
@@ -743,11 +754,11 @@ struct FrameFacts: View {
         else {
             return scene?.color
         }
-        if frame.look != nil { return "As an earlier version of the scene showed it" }
+        if frame.look != nil { return "View transform of an earlier scene version" }
         if job.look != nil {
-            return scene?.color.map { "\($0), as the scene shows it" } ?? "As the scene shows it"
+            return scene?.color.map { "\($0), view transform of the scene" } ?? "View transform of the scene"
         }
-        return "Plain light, without the view of the scene"
+        return "Without the view transform of the scene"
     }
 
     struct Check: Equatable {
@@ -764,33 +775,39 @@ struct FrameFacts: View {
         /// - Parameter without: What to say if there was nothing to compare with.
         func check(
             _ name: String, _ kinds: [FrameFlag.Kind], needsLook: Bool = false,
-            without: String = "Can't be checked"
+            without: String = "Can't be checked", passed: String = "Passed"
         )
             -> Check
         {
             if let flag = kinds.compactMap({ flags[$0] }).first {
                 return Check(name: name, result: flag.detail ?? flag.title, isGood: false)
             }
-            if needsLook, !isSeen { return Check(name: name, result: "Not looked at yet", isGood: nil) }
+            if needsLook, !isSeen { return Check(name: name, result: "Not checked yet", isGood: nil) }
             // What the picture check says stands for both of its kinds.
             return kinds.contains { frame.notChecked?.contains($0) == true }
                 ? Check(name: name, result: without, isGood: nil)
-                : Check(name: name, result: "Passed", isGood: true)
+                : Check(name: name, result: passed, isGood: true)
         }
         var checks = [
             frame.isChecked
                 ? check("Read back in full", [.damaged])
                 : Check(name: "Read back in full", result: "Can't be checked", isGood: nil),
-            check("Has the right size", [.wrongSize], needsLook: true, without: "No size to compare with"),
-            check("Not empty or a solid color", [.transparent, .oneColor], needsLook: true),
-            check("No sudden jump", [.jump], needsLook: true, without: "Needs a frame on both sides"),
+            check("Frame size", [.wrongSize], needsLook: true, without: "No size to compare with"),
+            check(
+                "Transparent or solid color", [.transparent, .oneColor], needsLook: true, passed: "Neither"),
+            check(
+                "Change from adjacent frames", [.jump], needsLook: true, without: "Needs both adjacent frames"
+            ),
         ]
-        if job.workload != .cpu { checks.append(check("No GPU reset while rendering", [.gpuReset])) }
+        if job.workload != .cpu {
+            checks.append(check("GPU reset while rendering", [.gpuReset], passed: "None seen"))
+        }
         checks.append(
-            check("Rendered from the current scene", [.olderScene], without: "The version isn't known"))
+            check(
+                "Scene version", [.olderScene], without: "Not known", passed: "Current"))
         if frame.seconds != nil {
             checks.append(
-                check("Render time beside adjacent frames", [.slow], without: "Too little to compare with"))
+                check("Render time vs. adjacent frames", [.slow], without: "Too few frame times to compare"))
         }
         return checks
     }

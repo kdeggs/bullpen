@@ -35,13 +35,13 @@ extension WaitReason {
         case .mac(.recoveringFromGPUReset): "Waiting after a GPU reset"
         case .mac(.updating): "Waiting while Bullpen updates"
         case .mac(.queuePaused): "The queue is paused"
-        case .setHours: "Waiting for its set hours"
+        case .setHours: "Waiting for the hours set for long renders"
         case .jobs(let ids):
             "Waiting for \(ids.map(name).formatted(.list(type: .and).locale(Self.english)))"
         case .disk(let free, let lowest):
             "Waiting for disk space. \(Self.disk(free, not: lowest)) is free, at least \(Self.disk(lowest)) must stay free"
         case .tooBig(let needs, let most):
-            "Needs \(Self.memory(needs, not: most)) of memory. Renders on this Mac can use up to \(Self.memory(most))"
+            "Can't start. Needs \(Self.memory(needs, not: most)) of memory. The current limit is \(Self.memory(most))"
         case .turn(let id): "Queued behind \(name(id))"
         case .outsideRender: "Waiting for a render started outside Bullpen"
         case .memory(let needs, let available):

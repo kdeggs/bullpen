@@ -17,11 +17,12 @@ struct SpaceCommand: AsyncParsableCommand {
 
     static func text(_ answer: SpaceAsk.Answer, _ style: Style, now: Date = Date()) -> String {
         guard !answer.jobs.isEmpty else { return "No frames yet." }
+        let width = answer.jobs.map(\.name.count).max() ?? 0
         var lines = answer.jobs.map { one in
-            let ended = one.endedAt.map { Reading.day($0, now: now) } ?? "still going on"
-            let replaced = one.replacedBytes.map { ", and \(Words.disk($0)) of replaced versions" } ?? ""
+            let ended = one.endedAt.map { Reading.day($0, now: now) } ?? "not ended yet"
+            let replaced = one.replacedBytes.map { ", plus \(Words.disk($0)) of previous versions" } ?? ""
             return
-                "  \("\(one.job)".padded(5))\((one.bytes > 0 ? Words.disk(one.bytes) : "unknown").padded(10))\(style.bold(one.name))  "
+                "  \("\(one.job)".padded(5))\((one.bytes > 0 ? Words.disk(one.bytes) : "unknown").padded(10))\(style.bold(one.name.padded(width + 2)))"
                 + style.dim("\(Words.count(one.frames, "frame")), \(ended)\(replaced)")
         }
         if let free = answer.freeBytes {
@@ -42,11 +43,11 @@ struct TrashCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "trash", abstract: "Move the frames of a job that has ended to the Trash.",
         discussion: """
-            Frames that somebody has changed since stay, and so does the job in the history. Versions that newer frames have
-            replaced go too, or alone with --replaced.
+            Files that were changed since the render stay in place, and the job stays in the history. Previous versions of
+            the frames go too. With --replaced, only those go.
             """)
     @OptionGroup var job: JobArgument
-    @Flag(name: .long, help: "Only the versions that newer frames have replaced.") var replaced = false
+    @Flag(name: .long, help: "Move only previous versions to the Trash.") var replaced = false
     @OptionGroup var who: AsOption
     @OptionGroup var common: Common
 

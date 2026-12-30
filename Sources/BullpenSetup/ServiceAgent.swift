@@ -217,7 +217,7 @@ public struct ServiceAgent: Sendable {
         deinit { if folder >= 0 { close(folder) } }
     }
 
-    /// Ends the service and starts it again. Renders finish their frame and go on.
+    /// Ends the service and starts it again. Renders finish their frame first, and resume afterwards.
     public func restart() async throws {
         guard isInstalled else { throw Failure(description: "The service isn't installed") }
         try await unload()

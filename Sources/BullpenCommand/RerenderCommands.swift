@@ -15,10 +15,10 @@ struct JobOrFolder: ParsableArguments {
 
 struct RerenderCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "rerender", abstract: "Render chosen frames again.",
+        commandName: "rerender", abstract: "Re-render selected frames.",
         discussion: """
-            No other frame changes. Each of these stays as it is until its new version is whole, and the one before is kept
-            in the hidden .bullpen folder beside the frames.
+            Each of these frames stays in place until its new version is complete, and the previous version is kept in the
+            hidden .bullpen folder beside the frames.
 
               bullpen rerender ~/Renders/opening 95,143
               bullpen rerender 12 --marked
@@ -32,7 +32,7 @@ struct RerenderCommand: AsyncParsableCommand {
 
     func run() async throws {
         guard (frames != nil) != marked else {
-            throw ValidationError("Say which frames to render again, or use --marked")
+            throw ValidationError("Say which frames to re-render, or use --marked")
         }
         let ask = RerenderAsk(
             job: target.job, folder: target.folder,
@@ -44,13 +44,13 @@ struct RerenderCommand: AsyncParsableCommand {
         let again =
             report.details?.framesAgain.map { "\($0.count == 1 ? "Frame" : "Frames") \($0)" } ?? "The frames"
         Out.line(
-            "\(style.bold(report.name)): \(again) will render again, \(Describe.painted(report, style)).")
+            "\(style.bold(report.name)): \(Describe.painted(report, style)). \(again) will be re-rendered.")
     }
 }
 
 struct MarkCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "mark", abstract: "Mark frames to render again later.",
+        commandName: "mark", abstract: "Mark frames for re-render.",
         discussion: """
               bullpen mark 12 95,143
               bullpen mark 12 95 --off
@@ -58,7 +58,8 @@ struct MarkCommand: AsyncParsableCommand {
             """)
     @OptionGroup var target: JobOrFolder
     @Argument(help: "The frames, such as 95 or 95,140-145.") var frames: String?
-    @Flag(name: .long, help: "Take the marks away, from all frames if none are named.") var off = false
+    @Flag(name: .long, help: "Unmark the specified frames, or all marked frames if none are specified.")
+    var off = false
     @OptionGroup var who: AsOption
     @OptionGroup var common: Common
 

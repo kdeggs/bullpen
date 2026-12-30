@@ -1,4 +1,5 @@
 import AVFoundation
+import AppKit
 import BullpenCore
 import BullpenProtocol
 import BullpenVideo
@@ -43,6 +44,27 @@ final class VideoTests {
         return job
     }
 
+    @Test("Quitting asks first if a video would be lost, and only then")
+    func quit() async throws {
+        _ = try save(Array(1...12))
+        let queue = Queue(PretendService())
+        var hasEnded = false
+        func answer(_ isSure: Bool) -> NSApplication.TerminateReply {
+            Quitting.answer(for: queue, asking: { isSure }, done: { hasEnded = true })
+        }
+        #expect(answer(false) == .terminateNow, "nothing would be lost, so nobody is asked")
+        let export = queue.export(of: job())
+        await export.lookAtFrames()
+        export.start()
+        #expect(queue.isExporting)
+        #expect(answer(false) == .terminateCancel && export.isRunning)
+        #expect(answer(true) == .terminateLater)
+        while !hasEnded { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(!export.isRunning && answer(false) == .terminateNow)
+        let left = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        #expect(left == ["shot"], "no half video, and nothing hidden")
+    }
+
     @Test("What is filled in becomes the videos that it says, and a mistake stands there in words")
     func export() async throws {
         _ = try save(Array(1...12).filter { $0 != 7 })
@@ -51,6 +73,11 @@ final class VideoTests {
         await export.lookAtFrames()
         #expect(export.frameSize?.width == 320 && export.frames == "1-12" && export.name == "shot")
         #expect(try export.plan().missing == [7])
+        #expect(ExportScreen.held(try export.plan()) == "The video repeats frame 6 for 7.")
+        export.frames = "20-30"
+        #expect(ExportScreen.held(try export.plan()) == "None of the frames in this range is in the folder.")
+        export.frames = "1-12"
+        #expect(!export.knowsRate, "nobody has said what it is, so the screen asks to check it")
         export.repeatsMissing = false
         export.start()
         await export.wait()
@@ -68,7 +95,7 @@ final class VideoTests {
         }
         export.start()
         await export.wait()
-        #expect(export.problem?.contains("is there already") == true)
+        #expect(export.problem?.contains("exists already") == true)
         for wrong in ["", "x", "0"] {
             export.fps = wrong
             #expect(throws: (any Error).self) { _ = try export.plan() }

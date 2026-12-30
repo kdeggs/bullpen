@@ -25,7 +25,7 @@ enum Comparison: Hashable {
     static func choices(_ versions: [VersionsAsk.Version]) -> [(comparison: Comparison, title: String)] {
         var choices: [(Comparison, String)] = []
         if let last = versions.first(where: { $0.job == nil }) {
-            choices.append((.replaced, "The version before, replaced \(Reading.day(last.at))"))
+            choices.append((.replaced, "Previous version, replaced \(Reading.day(last.at))"))
         }
         for version in versions {
             guard let job = version.job, let name = version.name else { continue }
@@ -94,7 +94,7 @@ struct CompareView: View {
             Image(decorative: picture.image, scale: 1).resizable().scaledToFit().frame(
                 width: size.width, height: size.height)
         } else {
-            Text(gone.contains(key) ? "This picture can't be opened" : "Loading")
+            Text(gone.contains(key) ? "Can't open this image" : "Loading")
                 .foregroundStyle(Color.hex(0xc9cecb)).frame(width: size.width, height: size.height)
         }
     }

@@ -45,7 +45,7 @@ struct UpdatesTests {
         ("installing", report(at: progress(.installing))),
         ("updated", report("1.1.0", newest: nil, at: progress(.updated, paused: ["Opening shot"]))),
         ("undone", report(at: progress(.undone, reason: "It didn't answer"))),
-        ("failed", report(at: progress(.failed, reason: "The download isn't whole. Try again"))),
+        ("failed", report(at: progress(.failed, reason: "The download size doesn't match. Try again"))),
         (
             "blocked",
             report(
@@ -69,13 +69,13 @@ struct UpdatesTests {
         }
         let off = words("off")
         #expect(
-            off.detail == "This copy has never looked for a new version." && off.actions == [.look]
+            off.detail == "Bullpen hasn't checked for updates yet." && off.actions == [.look]
                 && off.hasSwitch)
         #expect(words("newest").title == "Version 1.0.0 is the newest" && words("newest").isGood == true)
         let new = words("available")
         #expect(new.title == "Version 1.1.0 is available" && new.changes.count == 3)
         #expect(new.actions == [.install("1.1.0"), .notes(Self.newest.page)] && !new.hasSwitch)
-        #expect(new.note == "Opening shot pauses after its frame and resumes by itself.")
+        #expect(new.note == "Opening shot pauses after the current frame and resumes after the update.")
         #expect(words("downloading").actions == [.cancel])
         #expect(
             words("waiting").detail
@@ -85,12 +85,12 @@ struct UpdatesTests {
         let done = words("updated")
         #expect(
             done.title == "Updated to version 1.1.0"
-                && done.detail.hasSuffix("Opening shot resumes by itself."))
+                && done.detail.hasSuffix("Opening shot resumes on its own."))
         #expect(words("undone").title == "Version 1.1.0 didn't start")
         #expect(
             words("undone").actions == [.tryAgain("1.1.0"), .look, .log, .report] && words("undone").hasSwitch
         )
-        #expect(words("failed").detail == "The download isn't whole. Try again.")
+        #expect(words("failed").detail == "The download size doesn't match. Try again.")
         #expect(
             words("blocked").actions == [.showApp, .notes(Self.newest.page)], "it can't be installed here")
         #expect(words("source").command == "git pull && make install\nbullpen service install")
@@ -129,6 +129,7 @@ struct UpdatesTests {
         let words = UpdateWords(report, own: own, now: Self.now)
         #expect(words.command == "'\(own)' service install" && words.title == "The Bullpen app was moved")
         #expect(UpdateWords(report, own: nil, now: Self.now).detail.hasSuffix("Move it back there."))
+        #expect(UpdateWords(menu: report, now: Self.now)?.detail == "Settings shows what to do")
         report = Self.report()
         report.appVersion = "1.1.0"
         let replaced = UpdateWords(report, own: own, now: Self.now)
@@ -158,10 +159,10 @@ struct UpdatesTests {
         #expect(note(whole) == nil && note(still) == nil && note(last) == nil && note() == nil)
         #expect(
             note(whole, Self.render, other)
-                == "Opening shot and Closing shot pause after their frame and resume by themselves.")
+                == "Opening shot and Closing shot pause after the current frame and resume after the update.")
         #expect(detail(whole) == "Installs once nothing would be cut off")
-        #expect(detail() == "Installs in less than a minute")
-        #expect(detail(Self.render) == "Installs after the frame that is rendering")
+        #expect(detail() == "Ready to install")
+        #expect(detail(Self.render) == "Installs after the current frame")
         #expect(detail(Self.render, whole) == "Installs once nothing would be cut off")
         #expect(Reading.sentence("server..") == "server." && Reading.sentence("a") == "a.")
     }
@@ -173,7 +174,7 @@ struct UpdatesTests {
                 menu: Self.states.first { $0.name == name }!.report, rendering: [Self.render], now: Self.now)
         }
         for quiet in ["off", "newest", "updated", "offline"] { #expect(menu(quiet) == nil, "\(quiet)") }
-        #expect(menu("available")?.detail == "Installs after the frame that is rendering")
+        #expect(menu("available")?.detail == "Installs after the current frame")
         #expect(menu("available")?.changes.isEmpty == true)
         #expect(menu("waiting")?.detail == "Waiting for Opening shot to finish its frame and Export to end")
         #expect(menu("waiting")?.actions == [.cancel])
@@ -229,7 +230,8 @@ struct UpdatesTests {
         let status = StatusAsk.Answer(rendering: [render], line: [], ended: [])
         #expect(
             Consequences(request, in: status).steps.map(\.title) == [
-                "Opening shot pauses after its frame", "Version 1.1.0 is tried", "Opening shot resumes",
+                "Opening shot pauses after the current frame", "Bullpen starts version 1.1.0",
+                "Opening shot resumes",
             ])
         #expect(Consequences(request, in: status).steps.first?.detail == "All 97 finished frames are kept.")
         #expect(

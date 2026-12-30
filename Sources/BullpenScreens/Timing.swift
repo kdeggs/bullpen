@@ -73,7 +73,7 @@ struct TimingView: View {
         job.latestFrame.flatMap { last in timing.bars.firstIndex { $0.frames.contains(last.frame) } }
     }
     private var index: Int? { picked ?? newest }
-    private var words: String { index.flatMap(timing.words) ?? "No frame is finished yet" }
+    private var words: String { index.flatMap(timing.words) ?? "No frame times yet" }
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 18) {
@@ -88,9 +88,17 @@ struct TimingView: View {
                 Seam(part: timing.part ?? 0)
                     .accessibilityHidden(false).spoken(
                         "\(job.framesDone ?? 0) of \(job.framesTotal ?? 0) frames finished")
-                if !timing.innings.isEmpty { innings.padding(.top, 4) }
+                if !timing.innings.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        innings
+                        Text("Average per frame, by ninth of the job").font(.small)
+                            .foregroundStyle(palette.quiet).lineLimit(1).accessibilityHidden(true)
+                    }
+                    .padding(.top, 4)
+                }
             }
-            counts.frame(width: 236)
+            // In line with the boxes beside it, and not with the words below them.
+            counts.frame(width: 236).padding(.bottom, timing.innings.isEmpty ? 0 : 20)
         }
         .onChange(of: job.job) { picked = nil }
     }

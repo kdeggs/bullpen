@@ -19,7 +19,7 @@ struct WhyOption: ParsableArguments {
                 try printJSON(problem)
             } else {
                 Out.aside(
-                    "\(Style.usual(for: STDERR_FILENO).warn("Waiting for approval.")) \(problem.message).")
+                    "\(Style.usual(for: STDERR_FILENO).warn("Not done yet.")) \(problem.message).")
                 Out.aside("To see the answer:  bullpen requests")
             }
             throw Ended(.needsApproval)
@@ -30,7 +30,7 @@ struct WhyOption: ParsableArguments {
 struct RequestsCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "requests",
-        abstract: "Show what waits for the owner of this Mac, and how it was answered.",
+        abstract: "Show requests, and what the owner of this Mac decided.",
         discussion: """
             Changing somebody else's job, or going ahead of it, takes the owner's approval. They answer in the Bullpen app.
             """)
@@ -66,7 +66,7 @@ struct RequestsCommand: AsyncParsableCommand {
                     style.dim(
                         request.kind == .update
                             ? "Over, because that version is installed or isn't offered any more. "
-                            : "Over, because a job has ended or gone on. ")
+                            : "Over, because a job has ended or continued. ")
                 default: request.state.rawValue + ". "
                 }
             let who = "\(request.requestedBy), \(Reading.day(request.answeredAt ?? request.at, now: now))"
@@ -76,7 +76,7 @@ struct RequestsCommand: AsyncParsableCommand {
             ] + (request.why.map { ["       \($0)"] } ?? [])
                 + effect(request).map { "       \(style.dim($0))" }
         }
-        if answer.open.isEmpty, answer.answered.isEmpty { return "Nothing waits for approval." }
+        if answer.open.isEmpty, answer.answered.isEmpty { return "No requests." }
         var lines: [String] = []
         if !answer.open.isEmpty { lines += [style.bold("Waiting for approval")] + answer.open.flatMap(line) }
         if !answer.answered.isEmpty {

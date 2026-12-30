@@ -106,7 +106,7 @@ Every waiting job says why it is waiting and what has to happen next. Settings c
 - Decide what can run together from free memory, GPU load and what each job used last time.
 - Start careful: one GPU job at a time, until the owner raises the limit.
 - Set limits by hand at any time: jobs at once, memory to keep free, lowest disk space.
-- While someone is using the Mac, set no limits, run one job at a time, or pause. Hold long renders for set hours: any job estimated at more than an hour, or with no estimate.
+- While someone is using the Mac, set no limits, run one job at a time, or pause. Limit long renders to set hours: any job estimated at more than an hour, or with no estimate.
 - On laptops, pause at a chosen battery level and continue on power.
 - Make every way of starting a job wait for room. Skipping the wait takes the owner's approval.
 - Count renders started outside Bullpen as using the Mac, and hold the queue for them.
@@ -353,7 +353,7 @@ The `bullpen` command is an equal way in, for people, scripts and AI agents. It 
 | `bullpen mac` | Live readings for this Mac |
 | `bullpen settings` | See or change limits |
 | `bullpen service` | Install, restart or remove the background service, and show its messages |
-| `bullpen update` | Look for a new version, see what changed and install it |
+| `bullpen update` | Check for updates, see what changed and install one |
 | `bullpen uninstall` | Remove Bullpen from this Mac. Rendered frames stay |
 | `bullpen guide` | How scripts and AI agents use Bullpen |
 | `bullpen presets` | Save options for jobs under a name. `bullpen add --preset` uses them, and `--file` a job file |

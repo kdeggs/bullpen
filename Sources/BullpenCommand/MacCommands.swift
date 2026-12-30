@@ -122,13 +122,13 @@ struct ServiceCommand: AsyncParsableCommand {
             discussion: """
                 It runs in your own account, starts when you log in, and needs no administrator.
 
-                An update waits until renders have finished their frame and commands in one piece have ended. If the new
-                version doesn't start, the version before comes back with the same queue.
+                An update waits for current frames, and for commands that can't pause between frames. If the new version
+                doesn't start, Bullpen restores the previous one with the same queue.
                 """)
         @Option(name: .long, help: "Where bullpend is, if it isn't beside this command.") var program: String?
         @Flag(
             name: .long,
-            help: "Don't wait. A frame in progress may be lost, and so may a command in one piece.")
+            help: "Don't wait. This can interrupt a frame or a command that is running.")
         var now = false
 
         func run() async throws {
@@ -170,7 +170,7 @@ struct ServiceCommand: AsyncParsableCommand {
 
     struct Restart: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
-            abstract: "Restart the service. Renders finish their frame and go on.")
+            abstract: "Restart the service. Renders finish their frame first, and resume afterwards.")
         func run() async throws {
             let agent = ServiceAgent(home: Service.home)
             let claim = try agent.claimToInstall()
@@ -192,7 +192,7 @@ struct ServiceCommand: AsyncParsableCommand {
             defer { withExtendedLifetime(claim) {} }
             try await agent.remove()
             Out.line(
-                "The Bullpen service is gone. The queue and its history are still in \(Service.home.path.tilde)"
+                "The Bullpen service is gone. The queue and its history are kept in \(Service.home.path.tilde)"
             )
         }
     }
@@ -277,12 +277,12 @@ enum StartScreen {
 
     static let commands = [
         ("add -- <command>", "Add a job to the queue"),
-        ("run -- <command>", "Run a command with a log, retries and resume"),
+        ("run -- <command>", "Queue a command and follow its progress and log"),
         ("turn -- <command>", "Run your own script once the Mac has room"),
         ("watch <folder>", "Follow a render that is already running"),
         ("status", "Show the queue"),
         ("show <job>", "Show a job: note, command, output, log and progress"),
-        ("wait <job>", "Return when a job finishes, fails or needs somebody"),
+        ("wait <job>", "Wait until a job ends or needs attention"),
         ("mac", "Show GPU, CPU, memory, temperature and power"),
         ("settings", "Show or change limits"),
         ("guide", "Show how scripts and AI agents use Bullpen"),

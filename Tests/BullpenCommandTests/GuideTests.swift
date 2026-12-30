@@ -65,8 +65,8 @@ struct GuideTests {
     func exitCodes() {
         for (code, words) in [
             (ExitCode.done, "completed"), (.failed, "failed"), (.needsApproval, "needs approval"),
-            (.stillRunning, "still running"), (.cancelled, "cancelled"),
-            (.needsSomeone, "can't go on until somebody does something"),
+            (.stillRunning, "the wait timed out"), (.cancelled, "cancelled"),
+            (.needsSomeone, "needs attention"),
         ] { #expect(GuideCommand.file.contains("- `\(code.rawValue)` \(words)")) }
         #expect(
             GuideCommand.file.contains(

@@ -71,7 +71,7 @@ struct EngineTests {
                 ($0.command, $0.plugin, $0.folder) = (["sampler"], "Sample", home.path + "/out")
                 $0.environment = ["PATH": "/usr/bin:/bin"]
             })
-        let sentence = "The plug-in Sample isn't installed. This job goes on once it is added again"
+        let sentence = "The plug-in Sample isn't installed. This job continues once it is added again"
         try await waitUntil("it waits") {
             await engine.state(of: try #require(try store.job(job.id))).reason == sentence
         }
@@ -153,6 +153,36 @@ struct EngineTests {
         try await waitUntil("both finished") { try store.queue().isEmpty }
         #expect(counter.order == ["long", "urgent", "long"])
         #expect(counter.most == 1)
+    }
+
+    @Test("A job that is stopped on a break says that no frame was cut off, and only then")
+    func stopOnBreak() async throws {
+        defer { remove() }
+        // Its program outlived the service, and may be in the middle of a frame.
+        let program = ProcessIdentity(pid: 4242, startedAt: 1)
+        let old = try store.add(try request("old"), at: Date())
+        try store.change(old.id) {
+            ($0.state, $0.startedAt, $0.findings.program) = (.rendering, Date(), program)
+        }
+        mac.state.withLock { $0.stillRunning = [program] }
+        let engine = try engine(held: true)
+        try await engine.stop(old.id)
+        #expect(try store.job(old.id)?.state == .cancelled && store.job(old.id)?.reason == nil)
+        mac.state.withLock { $0.stillRunning = [] }
+        await engine.decide()
+
+        let long = try await engine.add(try request("long"))
+        let longJob = try await performance("long")
+        await longJob.finishFrame()
+        await longJob.frameBegins()
+        _ = try await engine.add(try request("urgent", frames: "1"), placement: .first)
+        await longJob.finishFrame()
+        let urgentJob = try await performance("urgent")
+        #expect(try await state(long.id, engine) == .pausedForJob)
+        try await engine.stop(long.id)
+        #expect(try store.job(long.id)?.reason == "Stopped between frames")
+        await urgentJob.finishFrame()
+        try await waitUntil("both ended") { try store.queue().isEmpty }
     }
 
     @Test("Pause waits for the frame, closes the program, and resume goes on")

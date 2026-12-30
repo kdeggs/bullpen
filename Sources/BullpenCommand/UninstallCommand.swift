@@ -119,7 +119,7 @@ struct UninstallCommand: AsyncParsableCommand {
         }
     }
 
-    /// The app would write its settings again when it ends. It shows only what the service does, so nothing is lost.
+    /// The app would write its settings again when it ends. It asks first if it is exporting a video.
     private static func quitApp() async throws {
         func running() -> [NSRunningApplication] {
             NSRunningApplication.runningApplications(withBundleIdentifier: InstalledApp.identifier)

@@ -61,7 +61,8 @@ public struct VideoExport: Sendable {
             throw Failure("Two videos have the same name")
         }
         for output in outputs where !replaces && FileManager.default.fileExists(atPath: output.file.path) {
-            throw Failure("\(output.file.lastPathComponent) is there already")
+            throw Failure(
+                "\(output.file.lastPathComponent) exists already. Choose another name, or allow replacing it")
         }
         if checksFrames {
             let stop = Stop()
@@ -438,7 +439,8 @@ private final class Writer: @unchecked Sendable {
             try files.moveItem(at: part, to: output.file)
             isPlaced = true
         } catch CocoaError.fileWriteFileExists {
-            throw VideoExport.Failure("\(output.file.lastPathComponent) is there already")
+            throw VideoExport.Failure(
+                "\(output.file.lastPathComponent) exists already. Choose another name, or allow replacing it")
         } catch {
             throw VideoExport.Failure(
                 "\(output.file.lastPathComponent) can't be saved: \(error.localizedDescription)")
@@ -450,7 +452,7 @@ private final class Writer: @unchecked Sendable {
     private func check() async throws -> VideoExport.Made {
         let asset = AVURLAsset(url: part, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {
-            throw VideoExport.Failure("\(output.file.lastPathComponent) has no picture")
+            throw VideoExport.Failure("\(output.file.lastPathComponent) has no image")
         }
         let (size, range) = try await track.load(.naturalSize, .timeRange)
         let reader = try AVAssetReader(asset: asset)

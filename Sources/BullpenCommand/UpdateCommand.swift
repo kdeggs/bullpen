@@ -6,14 +6,14 @@ import Foundation
 
 struct UpdateCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "update", abstract: "Look for a new version of Bullpen, and install it.",
+        commandName: "update", abstract: "Check for updates. Use --install to install one.",
         discussion: """
             Asks GitHub for the newest version and shows what changed. With --install it is downloaded, checked and
             installed: the app, this command and the service together.
 
-            Renders pause after their frame and resume by themselves. If the new version doesn't start, the one before comes
-            back with the same queue. Only the owner of this Mac installs a version. If somebody else asks, it waits for
-            their approval.
+            Renders pause after the current frame and resume after the update. If the new version doesn't start, Bullpen
+            restores the previous one with the same queue. Only the owner of this Mac installs an update. Anybody else
+            can ask for one.
             """)
     @Flag(name: .long, help: "Install the newest version.") var install = false
     @Flag(name: .long, help: "Stop an update that is still waiting.") var cancel = false
@@ -86,7 +86,7 @@ struct UpdateCommand: AsyncParsableCommand {
         var quiet = 0
         while true {
             guard let progress = folder.progress else {
-                throw Problem(.internalError, "Nobody knows what became of the update")
+                throw Problem(.internalError, "There is no record of how the update ended")
             }
             guard progress.state.isUnderWay else { return progress }
             let words = Self.words(progress)
@@ -165,7 +165,8 @@ struct UpdateCommand: AsyncParsableCommand {
         var lines = [
             style.warn("Version \(newest.version) is available.")
                 + (report.isBuiltFromSource
-                    ? style.dim(" This copy was built from source. To update it:")
+                    ? style.dim(
+                        " This copy was built from source. To update it, run this in its source folder:")
                     : style.dim(" You have \(report.version)."))
         ]
         // Without an answer from GitHub, this is what it said last.

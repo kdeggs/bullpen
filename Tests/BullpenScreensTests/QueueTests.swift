@@ -176,8 +176,8 @@ struct QueueTests {
         let steps = Consequences(request, in: status).steps
         #expect(
             steps.map(\.title) == [
-                "Opening shot pauses after its frame", "Title card renders",
-                "Opening shot goes on afterwards",
+                "Opening shot pauses after the current frame", "Title card renders",
+                "Opening shot resumes afterwards",
             ])
         #expect(steps[0].detail == "All 96 finished frames are kept.")
         #expect(steps[2].detail?.contains(", instead of ") == true)
@@ -215,7 +215,7 @@ struct QueueTests {
             } == ["finished: Logo, still is completed"])
         #expect(
             await change { ($0.line[1].reason, $0.line[1].needsAnswer) = ("The drive is full", true) } == [
-                "needs_you: Title card can't go on"
+                "needs_you: Title card needs attention"
             ])
         #expect(
             await change {
@@ -248,10 +248,15 @@ struct QueueTests {
         #expect(
             NewRenderScreen.words(preview, queue.draft, queue.unfinished)
                 == "Waiting for Title card to finish")
+        var behind = queue.draft
+        behind.waitsFor = JobID(14)
+        #expect(
+            NewRenderScreen.words(preview, behind, queue.unfinished)
+                == "Waiting for Title card to finish. It also starts if that job fails or is cancelled")
         queue.draft.priority = .first
         #expect(
             NewRenderScreen.words(try await queue.preview(), queue.draft, queue.unfinished)
-                == "Starts once Opening shot has finished its frame")
+                == "Starts once Opening shot has finished the current frame")
         service.state.withLock { $0.refusal = Problem(.badRequest, "A name can have up to 200 characters") }
         let draft = queue.draft
         await queue.add()

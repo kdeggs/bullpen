@@ -143,20 +143,24 @@ struct Consequences {
         if request.kind == .update, let version = request.version {
             // Commands in one piece run to their end, and scripts don't notice.
             let pausing = (status?.rendering ?? []).filter(Reading.hasFramesLeft)
-            steps = pausing.map { .init(title: "\($0.name) pauses after its frame", detail: kept($0)) }
+            steps = pausing.map {
+                .init(title: "\($0.name) pauses after the current frame", detail: kept($0))
+            }
             steps.append(
                 .init(
-                    title: "Version \(version) is tried",
-                    detail: "If it doesn't start, version \(Bullpen.version) comes back with the same queue.")
+                    title: "Bullpen starts version \(version)",
+                    detail:
+                        "If it fails to start, Bullpen restores version \(Bullpen.version) with the same queue."
+                )
             )
             steps += pausing.map {
-                .init(title: "\($0.name) resumes", detail: "It loads its scene again first.")
+                .init(title: "\($0.name) resumes", detail: "The scene reloads before rendering resumes.")
             }
         }
         guard let effect = request.effect else { return }
         let paused = effect.pauses.flatMap(job)
         if let paused {
-            steps.append(.init(title: "\(paused.name) pauses after its frame", detail: kept(paused)))
+            steps.append(.init(title: "\(paused.name) pauses after the current frame", detail: kept(paused)))
         }
         for change in effect.changes {
             guard let then = finish(change.finishThen) else { continue }
@@ -164,7 +168,7 @@ struct Consequences {
             let isLater = change.finishNow.map { $0.latest < change.finishThen!.latest } ?? false
             let verb =
                 change.job == paused?.job
-                ? "goes on afterwards"
+                ? "resumes afterwards"
                 : change.job == request.job ? "renders" : isLater ? "finishes later" : "finishes earlier"
             steps.append(.init(title: "\(change.name) \(verb)", detail: "Estimated finish \(then)\(before)"))
         }
@@ -189,29 +193,50 @@ struct ReviewScreen: View {
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 9) {
                         AppIcon(path: AppIcon.path(of: job.program), size: 22)
-                        Text("\(job.name), \(Words.count(job.framesDone ?? frames.count, "test frame"))")
+                        Text("\(job.name), \(Self.count(job))")
                             .font(.title)
                             .lineLimit(1).accessibilityAddTraits(.isHeader)
                     }
-                    let rest = (job.framesTotal ?? 0) - (job.framesDone ?? 0)
+                    let rest = Reading.framesLeft(job)
                     HStack(spacing: 6) {
                         Text("Submitted by")
                         AppIcon(path: AppIcon.path(of: job.submittedBy), size: 14)
-                        Text("\(job.submittedBy). \(Words.count(rest, "frame")) wait for your approval.")
+                        Text(
+                            "\(job.submittedBy). \(Words.count(rest, "frame")) \(rest == 1 ? "waits" : "wait") for your approval."
+                        )
                     }
                     .foregroundStyle(palette.quietOnStage)
                     .accessibilityElement(children: .combine)
                 }
                 if let problem = queue.problem { Notice(text: problem) { queue.problem = nil } }
                 if let note = job.note { Notice(text: "Note: \(note)") }
+                if let failed = Self.failed(job) { Notice(text: failed) }
                 FrameView(job: job, chosen: shown, overlay: overlay, hasGrid: false)
                 if frames.count > 1 { strip }
+                if let done = job.framesDone, done > frames.count, !frames.isEmpty {
+                    Text(
+                        "The first \(frames.count) of \(done) test frames. The others are in the output folder."
+                    )
+                    .foregroundStyle(palette.quietOnStage)
+                }
                 if let shown { checks(shown) }
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 16).padding(.vertical, 12)
         }
         .background(palette.stage)
+    }
+
+    static func count(_ job: JobReport) -> String {
+        let done = job.framesDone ?? job.details?.testResults?.count ?? 0
+        guard let failed = Reading.failedTests(job) else { return Words.count(done, "test frame") }
+        return "\(done) of \(Words.count(done + failed.count, "test frame"))"
+    }
+    /// Nobody may think that they have seen all of them.
+    static func failed(_ job: JobReport) -> String? {
+        Reading.failedTests(job).map {
+            "Test \($0.count == 1 ? "frame" : "frames") \($0) failed. Approving the job doesn't try \($0.count == 1 ? "it" : "them") again. The log says why."
+        }
     }
 
     private var strip: some View {
@@ -258,12 +283,16 @@ struct ReviewScreen: View {
             Text("Frame \(frame.frame) checks").font(.strong).accessibilityAddTraits(.isHeader)
             HStack(alignment: .top, spacing: 26) {
                 check("Read back in full", isUnchecked ? "Not checked" : "Passed", isGood: !isUnchecked)
-                check(
-                    "No GPU reset while rendering", wasReset ? "There was one" : "Passed", isGood: !wasReset)
+                // A job that only uses the CPU has nothing to do with it.
+                if job.workload != .cpu {
+                    check("GPU reset while rendering", wasReset ? "Detected" : "None seen", isGood: !wasReset)
+                }
                 if job.details?.scene != nil {
+                    let isKnown = job.details?.scene?.isVersionKnown != false
                     check(
-                        "Rendered from the current scene", isOlder ? "From an older one" : "Passed",
-                        isGood: !isOlder)
+                        "Scene version",
+                        !isKnown ? "Not known" : isOlder ? "Older than the current one" : "Current",
+                        isGood: isKnown && !isOlder)
                 }
             }
         }
@@ -327,7 +356,10 @@ struct ReviewPanel: View {
                 ForEach(frames.prefix(10), id: \.frame) { frame in
                     Row("Frame \(frame.frame)", frame.seconds.map { Words.clock($0) })
                 }
-                let rest = (job.framesTotal ?? 0) - (job.framesDone ?? 0)
+                if frames.count > 10 {
+                    Text("The other times are below the frames.").foregroundStyle(palette.quiet)
+                }
+                let rest = Reading.framesLeft(job)
                 Text("Remaining \(Words.count(rest, "frame"))").font(.strong)
                     .padding(.top, 16).padding(.bottom, 6).accessibilityAddTraits(.isHeader)
                 if let left = job.timeLeft {
@@ -362,7 +394,7 @@ struct ReviewPanel: View {
                         + ". The test frames are kept too."
                 )
                 .font(.small).foregroundStyle(palette.quiet)
-                Button("End job and request changes") {
+                Button("Cancel job and request changes") {
                     Task { await queue.control(job.job, .cancel, why: "Changes requested: \(changes)") }
                 }
                 .buttonStyle(PlainButton(isOn: true))
@@ -373,7 +405,7 @@ struct ReviewPanel: View {
             VStack(alignment: .leading, spacing: 8) {
                 Button("Approve and render the rest") { Task { await queue.control(job.job, .approve) } }
                     .buttonStyle(PlainButton(isOn: true))
-                Button("Request changes") { isAskingForChanges = true }.buttonStyle(PlainButton())
+                Button("Request changes…") { isAskingForChanges = true }.buttonStyle(PlainButton())
                 Button("Cancel job") { Task { await queue.control(job.job, .cancel) } }.buttonStyle(
                     PlainButton())
             }

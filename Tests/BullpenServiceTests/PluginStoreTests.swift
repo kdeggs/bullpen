@@ -151,7 +151,8 @@ struct PluginStoreTests {
         _ = try await store.add(make("mine"), replacing: false)
         let own = plugins.appending(path: "Sample").path
         for (path, words) in [
-            ("mine", "whole paths"), ("/no/such", "can't be opened"), (own + "/driver", "isn't a folder"),
+            ("mine", "absolute folder paths"), ("/no/such", "can't be opened"),
+            (own + "/driver", "isn't a folder"),
             (own, "outside of the one"), (root.path, "no plugin.json"),
         ] {
             let said = await problem { try await store.add(path, replacing: true) }
