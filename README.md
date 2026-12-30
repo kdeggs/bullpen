@@ -57,6 +57,7 @@ To take it off again, run `bullpen uninstall`. It removes the service, the comma
 - **Renders outside Bullpen.** It never touches renders that were started without it. It takes them into account, and holds its own jobs until there is room.
 - **Frame checks.** Bullpen flags damaged files, wrong sizes, transparent or solid frames, sudden jumps and unusually slow frames. `bullpen check <folder>` does the same for any image sequence.
 - **Re-render only what needs it.** Mark frames and re-render just those. The previous versions are kept.
+- **A history of every job,** by day, with filters. Look up an old render, its log and its frames.
 - **Test frames first.** A job can render a few frames and wait for your approval.
 - **Review and export.** Look through frames or a contact sheet, compare two versions with a wipe, play a sequence with sound, and export H.264, HEVC or ProRes 422 HQ.
 - **A Mac app** for all of this. It shows a new job's place in the queue before you add it, and the same job as a command. The menu bar and notifications tell you when something needs you.

@@ -169,7 +169,8 @@ Every waiting job says why it is waiting and what has to happen next. Settings c
 - Live GPU, CPU, memory, temperature, fan, power and disk readings, where the Mac provides them.
 - Which programs are using the Mac, including renders Bullpen didn't start.
 - What could run right now, and what is stopping a job that can't.
-- History of past renders.
+- The last renders at a glance.
+- History: every job that has ended, by day, with filters for the result, the sender, and words. Jobs can be taken off the lists, one by one or by age. Their frames stay, and Bullpen still knows whose they are.
 - Recent issues in one list: render crashes, GPU resets, low memory, low disk, overheating and disconnected drives. Each says what happened, when and which job it affected, and opens the log. With no issues, it is a single line.
 - Disk space by job, with a review step before anything is deleted.
 
@@ -359,6 +360,7 @@ The `bullpen` command is an equal way in, for people, scripts and AI agents. It 
 | `bullpen presets` | Save options for jobs under a name. `bullpen add --preset` uses them, and `--file` a job file |
 | `bullpen plugins` | Render programs that plug-ins add. `add` and `remove` are for the owner |
 | `bullpen find <words>` | Find jobs by name, sender, folder or command, and frames by number |
+| `bullpen history` | Every job that has ended, by result, sender or words. `--remove` and `--remove-before` take jobs off the lists, and their frames stay |
 | `bullpen agents` | Which AI agents know the guide. `on` and `off` add and remove it |
 | `bullpen checkpoint` | Called by a script between its frames, to allow a break there |
 | `bullpen feedback` | Save a draft about a missing feature, for the owner to review and post. Without options, it lists the drafts |

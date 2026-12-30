@@ -1225,6 +1225,7 @@ public actor Engine {
             $0.state = goesOn ? .rendering : .waiting
             $0.endedAt = nil
             $0.reason = nil
+            $0.findings.isRemoved = nil
         }
         if goesOn, job?.state == .rendering, active[id]?.isTrial == false { active[id]!.mustLeave = false }
         blocked[id] = nil
@@ -1257,6 +1258,7 @@ public actor Engine {
             var again = $0.findings.again ?? JobRecord.Again()
             if $0.state.hasEnded {
                 $0.findings.wentOn = true
+                $0.findings.isRemoved = nil
                 // What is left of an earlier choice isn't asked for any more.
                 (again.frames, again.failed, again.new) = (frames, nil, nil)
                 again.failedBefore = failed.isEmpty ? nil : failed
@@ -1294,7 +1296,7 @@ public actor Engine {
 
     /// Sends frames back once that the checks found something wrong with, if the owner wanted that when the job ended.
     public func sendBackFlagged() async {
-        guard settings.rerendersFlagged, var ended = try? store.history(limit: 20) else { return }
+        guard settings.rerendersFlagged, var ended = try? store.endedLast(20) else { return }
         // Their commands wait for this.
         ended += ((try? store.jobsWithCommandDue()) ?? []).filter { due in !ended.contains { $0.id == due.id }
         }

@@ -43,7 +43,7 @@ In a script that runs with `bullpen turn`, call `bullpen checkpoint` between two
 
 ## Picking up work
 
-1. `bullpen status` lists the jobs, and `bullpen show <job>` has the note, command, folder and progress.
+1. `bullpen status` lists the jobs, and `bullpen show <job>` has the note, command, folder and progress. `bullpen history` finds older ones, such as `bullpen history opening --failed`.
 2. `bullpen resume <job>` resumes a job that is paused, failed or cancelled. A job that renders frame by frame keeps its finished frames. Any other command starts again from the beginning.
 3. `bullpen check <folder>` flags damaged, transparent, solid, jumping or slow frames of any image sequence, and gaps between its first and last frame. It can't know which frames should be there. `bullpen rerender <job> 95,143` re-renders only those. A flag is a hint, not a verdict: ask the user before you render a frame again only because it looks unusual.
 4. `bullpen export <folder> --fps 24 --format h264:1080p` makes a video from finished frames, and `--then './done.sh {state} {folder}'` on a job runs something once it has ended.

@@ -427,12 +427,14 @@ struct ChangesForm: View {
                     Task { await queue.requestChanges(in: job.job) }
                 }
                 .buttonStyle(PlainButton(isOn: true))
-                .disabled(
-                    job.hasEnded
-                        || changes.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(!Self.canSend(changes.wrappedValue, about: job))
             }
             Button("Back") { queue.writingAbout = nil }.buttonStyle(PlainButton())
         }
+    }
+
+    static func canSend(_ words: String, about job: JobReport) -> Bool {
+        !job.hasEnded && !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     static func words(_ job: JobReport) -> String {

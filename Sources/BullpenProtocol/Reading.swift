@@ -95,6 +95,19 @@ public enum Reading {
             : "\((wattHours / 1000).formatted(.number.precision(.fractionLength(1)))) kWh"
     }
 
+    /// A day as the title above what happened on it.
+    public static func dayTitle(_ date: Date, now: Date = Date()) -> String {
+        let calendar = Calendar.current
+        if calendar.isDate(date, inSameDayAs: now) { return "Today" }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
+            calendar.isDate(date, inSameDayAs: yesterday)
+        {
+            return "Yesterday"
+        }
+        let day = Date.FormatStyle(locale: Locale(identifier: "en_US")).month(.wide).day()
+        return date.formatted(calendar.isDate(date, equalTo: now, toGranularity: .year) ? day : day.year())
+    }
+
     /// Such as "today at 2:05 PM".
     public static func day(_ date: Date, now: Date = Date()) -> String {
         let calendar = Calendar.current

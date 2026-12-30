@@ -215,6 +215,7 @@ public final class Store: @unchecked Sendable {
                 guard var record = try rows.first.map(Self.job) else { return nil }
                 let old = record
                 try change(&record)
+                if old.state.hasEnded || record.state.hasEnded { endedChanges += 1 }
                 // In the same step as the end, so that a crash loses neither.
                 if record.state.hasEnded != old.state.hasEnded {
                     let isDue =
@@ -257,11 +258,44 @@ public final class Store: @unchecked Sendable {
                 + "ORDER BY id")
     }
 
-    /// The jobs that ended last, newest first.
-    public func history(limit: Int) throws -> [JobRecord] {
+    /// The jobs that ended last, newest first, without those that somebody has removed from the lists.
+    ///
+    /// - Parameter limit: `nil` for all of them.
+    public func history(limit: Int? = nil) throws -> [JobRecord] {
+        try ended("AND json_extract(findings, '$.isRemoved') IS NULL", limit: limit)
+    }
+    /// The same with the removed ones, for work that isn't done when a job has ended.
+    func endedLast(_ limit: Int) throws -> [JobRecord] { try ended("", limit: limit) }
+    private func ended(_ which: String, limit: Int?) throws -> [JobRecord] {
         try jobs(
-            "WHERE state IN ('finished', 'failed', 'cancelled') ORDER BY endedAt DESC, id DESC LIMIT ?",
-            [.integer(Int64(limit))])
+            "WHERE state IN ('finished', 'failed', 'cancelled') \(which) ORDER BY endedAt DESC, id DESC LIMIT ?",
+            // Less than none is no limit.
+            [.integer(limit.map(Int64.init) ?? -1)])
+    }
+
+    /// Goes up whenever a job in the history changes, joins it or leaves it.
+    private var endedChanges = 0
+    var historyVersion: String { locked { _ in "\(start)-\(endedChanges)" } }
+    private let start = UUID().uuidString.prefix(8)
+
+    /// Takes jobs off the lists, all in one step. Returns how many of them had ended and weren't removed yet.
+    func removeFromLists(_ ids: [JobID]) throws -> Int {
+        try locked { database in
+            try database.together {
+                var count = 0
+                for id in ids {
+                    count += try database.run(
+                        """
+                        UPDATE job SET findings = json_set(findings, '$.isRemoved', json('true')) WHERE id = ?
+                        AND state IN ('finished', 'failed', 'cancelled')
+                        AND json_extract(findings, '$.isRemoved') IS NULL RETURNING id
+                        """, [Self.value(id)]
+                    ).count
+                }
+                if count > 0 { endedChanges += 1 }
+                return count
+            }
+        }
     }
 
     /// Jobs that have ended, and whose command for that hasn't run yet.

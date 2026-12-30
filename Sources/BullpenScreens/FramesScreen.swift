@@ -486,6 +486,8 @@ struct WhichJob: View {
             ForEach(queue.unfinished + (queue.status?.ended ?? []), id: \.job) { job in
                 Button("\(job.name), \(Reading.state(job))") { queue.pick(job.job) }
             }
+            Divider()
+            Button("Older Jobs in History") { queue.screen = .history }
         } label: {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 7) {

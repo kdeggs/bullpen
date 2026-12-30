@@ -12,7 +12,9 @@ public final class Queue {
         case notRunning
         case refused(String)
     }
-    public enum Screen: String, CaseIterable, Sendable { case live, frames, mac, settings, new }
+    public enum Screen: String, CaseIterable, Sendable {
+        case live, frames, history, mac, settings, new
+    }
 
     private(set) var connection = Connection.looking
     private(set) var status: StatusAsk.Answer?
@@ -125,10 +127,11 @@ public final class Queue {
     var changes: [JobID: String] = [:]
     func requestChanges(in job: JobID) async {
         guard let words = changes[job] else { return }
-        writingAbout = nil
         await control(job, .cancel, why: "Changes requested: \(words)")
-        // If it was refused, nothing that was typed is lost.
-        if problem == nil { changes[job] = nil }
+        // If it was refused, the box stays open, and nothing that was typed is lost.
+        guard problem == nil else { return }
+        changes[job] = nil
+        if writingAbout == job { writingAbout = nil }
     }
     /// Whoever looks through the frames of a job stays with it, also when it ends and the next one begins.
     private var isHeldByFrames = false
@@ -216,6 +219,11 @@ public final class Queue {
     var request: ChangeRequest? { requests.first { $0.id == pickedRequest } }
     var ended: [JobReport] { status?.ended ?? [] }
     private var everyJob: [JobReport] { rendering + (status?.line ?? []) + ended }
+    /// As it was heard of last.
+    private func report(of job: JobID) -> JobReport? {
+        everyJob.first { $0.job == job } ?? (shown?.job == job ? shown : nil)
+            ?? pastJobs.first { $0.job == job }
+    }
 
     /// The job of the request that somebody looks at.
     private var asked: JobID? { request.flatMap { $0.job == .noJob ? nil : $0.job } }
@@ -305,7 +313,7 @@ public final class Queue {
             playback.close()
         }
         if shown?.job != job {
-            let now = everyJob.first { $0.job == job } ?? found?.jobs.first { $0.job == job }
+            let now = report(of: job) ?? (found?.jobs ?? []).first { $0.job == job }
             let before = seen.job(job)
             shown = now
             // The rest is a moment old, and the answer is on its way.
@@ -364,6 +372,9 @@ public final class Queue {
             if self.status != status { self.status = status }
             if !news.isEmpty { onNews?(news) }
             connection = .connected
+            // Nobody can open the box of a job that has ended again, so its words go with it.
+            let goingOn = Set(unfinished.map(\.job))
+            for job in changes.keys where job != writingAbout && !goingOn.contains(job) { changes[job] = nil }
             if let job = current {
                 try await lookAt(job)
             } else {
@@ -382,6 +393,7 @@ public final class Queue {
                 if let new = try? await service.ask(UpdatesAsk()), updates != new { updates = new }
                 if isReplaced, !isInUse { onReplaced?() }
             }
+            if screen == .history { try await lookAtHistory() }
             if screen == .new, isDue { presets = try await service.ask(PresetsAsk()).presets }
             // Once also before somebody opens Settings, so that nothing has to come in while they look.
             if settings.isEmpty || isDue && (screen == .settings || screen == .new) {
@@ -400,6 +412,7 @@ public final class Queue {
         } catch let why as Client.Unreachable {
             // What was on screen may be wrong by now.
             (status, shown, mac, issues, macReadAt, issuesReadAt) = (nil, nil, nil, nil, nil, nil)
+            (history, historyFor) = (nil, nil)
             (frameTimes, timesFor, requests, requestsReadAt) = ([], nil, [], nil)
             onRecord = updateOnRecord()
             // One after the other, because reading and changing it at once ends the app.
@@ -415,6 +428,74 @@ public final class Queue {
         } catch {
             // One answer that can't be read. The next look may do better.
         }
+    }
+
+    // MARK: History
+
+    struct HistoryFilter: Equatable {
+        var state: JobReport.State?
+        var submittedBy: String?
+        var text = ""
+        /// More of them come when somebody reaches the end.
+        var limit = Self.page
+        static let page = 100
+        static let most = 1000
+        var isOn: Bool { state != nil || submittedBy != nil || !text.allSatisfy(\.isWhitespace) }
+    }
+    var historyFilter = HistoryFilter() {
+        didSet { if historyFilter != oldValue { lookNow() } }
+    }
+    private(set) var history: HistoryAsk.Answer?
+    /// Which filter `history` answers.
+    private var historyFor: HistoryFilter?
+    var pastJobs: [JobReport] { history?.jobs ?? [] }
+
+    private func lookAtHistory() async throws {
+        let filter = historyFilter
+        let answer = try await service.ask(
+            HistoryAsk(
+                state: filter.state, submittedBy: filter.submittedBy, text: filter.text, limit: filter.limit,
+                since: historyFor == filter ? history?.version : nil))
+        // Somebody may have typed on, or nothing has changed.
+        guard filter == historyFilter, answer.jobs != nil else { return }
+        (history, historyFor) = (answer, filter)
+    }
+    func showMoreHistory() {
+        guard let history, pastJobs.count < history.count, pastJobs.count >= historyFilter.limit else {
+            return
+        }
+        historyFilter.limit = min(HistoryFilter.most, historyFilter.limit + HistoryFilter.page)
+    }
+
+    /// Asks first, and takes one job off every list.
+    func remove(_ job: JobReport) async {
+        guard await confirms(.init(removing: job.name)) else { return }
+        await tell { _ = try await $0.ask(RemoveAsk(job: job.job, sender: Self.person)) }
+        await afterRemoving { $0.job == job.job }
+    }
+    /// The same for all that ended more than some days ago, or for all of them.
+    func remove(olderThan days: Int?, now: Date = Date()) async {
+        let before =
+            days.map { now.addingTimeInterval(-Double($0) * 86400) } ?? now.addingTimeInterval(1)
+        var count = 0
+        await tell {
+            count = try await $0.ask(RemoveAsk(before: before, onlyCounts: true, sender: Self.person)).jobs
+        }
+        guard problem == nil else { return }
+        guard count > 0 else {
+            problem =
+                days.map { "No job in the history ended more than \($0) days ago" } ?? "The history is empty"
+            return
+        }
+        guard await confirms(.init(removing: count, olderThan: days)) else { return }
+        await tell { _ = try await $0.ask(RemoveAsk(before: before, sender: Self.person)) }
+        await afterRemoving { $0.hasEnded && ($0.endedAt ?? .distantPast) < before }
+    }
+    private func afterRemoving(_ isGone: (JobReport) -> Bool) async {
+        guard problem == nil else { return }
+        // It goes from the screen too.
+        if let shown, picked == shown.job, isGone(shown) { picked = nil }
+        await look()
     }
 
     private func lookAtFrames() async throws {
@@ -585,14 +666,14 @@ public final class Queue {
     }
 
     /// Asks whoever cancels a job that would lose something.
-    @ObservationIgnored var confirms: @MainActor (_ question: String, _ loss: String) async -> Bool =
-        Cancelling
-        .isSure
+    @ObservationIgnored var confirms: @MainActor (Question) async -> Bool = Question.ask
     /// A job that stands still between frames keeps them and can be resumed, so nobody has to confirm that.
     func cancel(_ job: JobReport) async {
         // It may have started since the button was drawn.
         let now = everyJob.first { $0.job == job.job } ?? job
-        if let loss = Wording.lossOfCancelling(now), await !confirms("Cancel \(now.name)?", loss) { return }
+        if let loss = Wording.lossOfCancelling(now), await !confirms(.init(cancelling: now.name, loss)) {
+            return
+        }
         await control(job.job, .cancel)
     }
 

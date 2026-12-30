@@ -171,8 +171,11 @@ final class LooksTests {
         #expect(try store.job(job)?.findings.again == nil, "it ended before somebody wanted that")
         try store.change(job) { $0.findings.sendsBack = true }
         try store.mark(FrameSet([3]), of: job)
+        // Also if somebody has taken it off the lists meanwhile, and then it is back on them.
+        #expect(try store.removeFromLists([job]) == 1 && store.history().isEmpty)
         await engine.sendBackFlagged()
         #expect(try store.job(job)?.framesAgain == FrameSet([3]))
+        #expect(try store.job(job)?.findings.isRemoved == nil)
         #expect(try store.marked(of: job).isEmpty)
         let report = try await engine.report(try #require(store.job(job)), isDetailed: true) { _ in "" }
         #expect(report.framesDone == 4 && report.details?.framesAgain == FrameSet([3]))

@@ -20,6 +20,36 @@ struct WordingTests {
         return job
     }
 
+    @Test("The history stands under its days, and says how to see more")
+    func history() throws {
+        let now = Date()
+        func job(_ number: Int, _ name: String, _ daysAgo: Double) -> JobReport {
+            var job = JobReport(
+                job: JobID(number), name: name, state: .finished, submittedBy: "Codex", addedAt: now,
+                command: ["x"])
+            job.endedAt = now.addingTimeInterval(-daysAgo * 86400)
+            return job
+        }
+        let answer = HistoryAsk.Answer(
+            version: "1", jobs: [job(3, "Closing", 0), job(2, "Title", 1), job(1, "Opening", 1)], count: 8,
+            submitters: ["Codex"])
+        let lines = HistoryCommand.text(answer, plain, isFiltered: false, now: now).split(separator: "\n")
+        #expect(lines[0] == "Today" && lines[1].contains("Closing") && lines[1].hasSuffix("Codex"))
+        #expect(lines[2] == "Yesterday" && lines.count == 6 && lines[5].contains("5 older jobs"))
+        let none = HistoryAsk.Answer(version: "1", jobs: [], count: 0, submitters: [])
+        #expect(HistoryCommand.text(none, plain, isFiltered: true) == "No job matches.")
+        #expect(HistoryCommand.text(none, plain, isFiltered: false) == "No job has ended yet.")
+        #expect(HistoryCommand.text(.init(jobs: 1)) == "1 job removed from the history. Their frames stay.")
+        #expect(HistoryCommand.day("2026-02-30") == nil && HistoryCommand.day("2026-2-3") == nil)
+        #expect(HistoryCommand.day("2026-02-28") != nil)
+        for wrong in [
+            ["--remove", "1", "--remove-before", "2026-01-01"], ["x", "--remove", "1"],
+            ["--remove-before", "x"],
+        ] {
+            #expect(throws: (any Error).self) { try HistoryCommand.parse(wrong) }
+        }
+    }
+
     @Test("The queue, with every kind of job")
     func queue() {
         let status = StatusAsk.Answer(
