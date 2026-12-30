@@ -24,8 +24,11 @@ struct UninstallCommand: AsyncParsableCommand {
         let programs = Set(
             [ServiceCommand.besideThis(), agent.origin].compactMap(\.self).compactMap(InstalledPrograms.init)
         )
+        // A copy that was downloaded is one app with everything in it.
+        let releases = Set(
+            [ServiceCommand.besideThis(), agent.origin].compactMap(\.self).compactMap(InstalledRelease.init))
         guard
-            agent.isInstalled || agent.isLoaded || !programs.isEmpty
+            agent.isInstalled || agent.isLoaded || !programs.isEmpty || !releases.isEmpty
                 || FileManager.default.fileExists(atPath: home.path)
         else { return Out.line("Bullpen isn't installed.") }
         guard let claim = agent.claim() else {
@@ -48,7 +51,7 @@ struct UninstallCommand: AsyncParsableCommand {
         }
 
         // Everything that could be in the way is found before anything changes.
-        if home.isUsual, let other = Self.other(agent.others, using: programs) {
+        if home.isUsual, let other = Self.other(agent.others, using: programs, releases) {
             throw Self.failure(
                 "Another Bullpen uses these programs, so nothing was removed. Uninstall that one first:\n"
                     + "BULLPEN_HOME=\(ShowCommand.quoted([other.home])) bullpen uninstall")
@@ -98,6 +101,11 @@ struct UninstallCommand: AsyncParsableCommand {
         }
         // Another folder is a second Bullpen that shares the programs with the usual one.
         guard home.isUsual else { return }
+        for one in releases {
+            do { try one.remove() } catch {
+                throw Self.failure("The app couldn't be deleted: \(error)")
+            }
+        }
         for one in programs {
             do {
                 try InstalledApp(programs: one).remove()
@@ -125,9 +133,13 @@ struct UninstallCommand: AsyncParsableCommand {
 
     /// Another Bullpen that would be left without its programs.
     static func other(
-        _ others: [(home: String, program: String)], using programs: Set<InstalledPrograms>
+        _ others: [(home: String, program: String)], using programs: Set<InstalledPrograms>,
+        _ releases: Set<InstalledRelease> = []
     ) -> (home: String, program: String)? {
-        others.first { InstalledPrograms(service: $0.program).map(programs.contains) == true }
+        others.first {
+            InstalledPrograms(service: $0.program).map(programs.contains) == true
+                || InstalledRelease(with: $0.program).map(releases.contains) == true
+        }
     }
 
     /// Returns the ones that the owner has added or changed. A second Bullpen leaves those alone that it didn't add.
@@ -152,7 +164,7 @@ struct UninstallCommand: AsyncParsableCommand {
     {
         guard !scripts.isEmpty else { return }
         for script in scripts {
-            _ = await within(.seconds(5)) {
+            _ = await Room.within(.seconds(5)) {
                 try await Service.ask(ControlAsk(job: script.job, action: .cancel, sender: ask.sender))
             }
         }
@@ -162,19 +174,6 @@ struct UninstallCommand: AsyncParsableCommand {
             }
             try? await Task.sleep(for: .milliseconds(500))
         }
-    }
-
-    /// Nil if it fails or takes longer. A service that hangs may never answer.
-    static func within<Answer: Sendable>(
-        _ limit: Duration, _ work: @escaping @Sendable () async throws -> Answer
-    ) async -> Answer? {
-        let (answers, answer) = AsyncStream<Answer?>.makeStream()
-        Task { answer.yield(try? await work()) }
-        Task {
-            try? await Task.sleep(for: limit)
-            answer.yield(nil)
-        }
-        return await answers.first { _ in true } ?? nil
     }
 
     private static func remove(_ ask: RemovalAsk, with service: String) throws -> RemovalReport {

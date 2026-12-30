@@ -22,10 +22,12 @@ final class PretendService: Answering {
             ("hours", "22:00-07:00"), ("battery", "20%"), ("retries", "3"), ("reset-wait", "2m"),
             ("order", "automatic"), ("quick-job", "5m"), ("quick-share", "10m"), ("rerender-flagged", "off"),
             ("keep-replaced", "14d"), ("frames-go-to", "project"), ("folder-names", "name-version"),
+            ("look-for-updates", "off"),
         ].map { .init(name: $0, title: $0, value: $1, text: $1) }
         /// Numbers of further lines in every log.
         var frameLines: [Int] = []
         var presets: [Preset] = []
+        var updates = UpdateReport(version: Bullpen.version, isBuiltFromSource: false, looksDaily: true)
         var plugins: [PluginReport] = []
         /// What the folder has in it that somebody chooses.
         var newPlugin = PluginReport(
@@ -188,6 +190,19 @@ final class PretendService: Answering {
                 if let refusal = state.refusal { throw refusal }
                 state.changes.append("\(ask.job) \(ask.placement)")
                 answer = try job(ask.job)
+            case let ask as UpdatesAsk:
+                if let refusal = state.refusal { throw refusal }
+                if ask.looks == true { state.changes.append("look for updates") }
+                if let version = ask.installs {
+                    state.changes.append("install \(version)")
+                    state.updates.progress = .init(
+                        .downloading, version, from: state.updates.version, at: Date())
+                }
+                if ask.callsOff == true {
+                    state.changes.append("cancel update")
+                    state.updates.progress?.state = .calledOff
+                }
+                answer = state.updates
             default: throw Problem(.unknownAsk, A.name)
             }
             return answer as! A.Answer

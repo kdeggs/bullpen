@@ -11,6 +11,7 @@ public actor Desk {
     private var space: Space { Space(store: store) }
     private let requests: Requests
     private let workshop: Workshop
+    private let updates: Updates?
     private let station: MacStation
     private let caller: ProcessIdentity?
     /// Turns that this client holds or waits for. They end with it.
@@ -28,8 +29,10 @@ public actor Desk {
     private var queued: [CheckedContinuation<Void, Never>] = []
 
     public init(
-        engine: Engine, store: Store, workshop: Workshop, station: MacStation, caller: ProcessIdentity?
+        engine: Engine, store: Store, workshop: Workshop, station: MacStation, updates: Updates? = nil,
+        caller: ProcessIdentity?
     ) {
+        self.updates = updates
         self.engine = engine
         self.store = store
         requests = Requests(engine: engine, store: store)
@@ -166,6 +169,7 @@ public actor Desk {
                 }
                 return .init(waitsFor: reports)
             }
+        case UpdatesAsk.name: return try await reply(UpdatesAsk.self) { try await updates($0) }
         case StatusAsk.name: return try await reply(StatusAsk.self) { _ in try await status() }
         case ShowAsk.name:
             return try await reply(ShowAsk.self) { ask in
@@ -394,7 +398,9 @@ public actor Desk {
     /// Does what the owner has allowed.
     private func perform(_ request: Store.RequestRecord) async throws {
         let owner = Sender(name: "You", isPerson: true)
-        if let action = request.kind.action {
+        if request.kind == .update, let version = request.version, let updates {
+            try await updates.install(version)
+        } else if let action = request.kind.action {
             _ = try await control(ControlAsk(job: request.job, action: action, sender: owner))
         } else if request.kind == .rerender, let frames = request.frames {
             try await engine.rerender(request.job, frames)
@@ -404,6 +410,29 @@ public actor Desk {
             throw Problem(
                 .notPossibleNow, "This version of Bullpen doesn't know what request \(request.id) asks for")
         }
+    }
+
+    private func updates(_ ask: UpdatesAsk) async throws -> UpdateReport {
+        guard let updates else {
+            throw Problem(.notPossibleNow, "This service doesn't know its own releases")
+        }
+        if ask.looks == true { await updates.look() }
+        if let version = ask.installs {
+            guard let sender = ask.sender else { throw Problem(.badRequest, "Say who asks for the update") }
+            // An owner shouldn't be asked for something that can't be done.
+            try await updates.check(version)
+            guard sender.isPerson == true else {
+                throw try requests.ask(update: version, by: sender, why: ask.why)
+            }
+            try await updates.install(version)
+        }
+        if ask.callsOff == true {
+            guard ask.sender?.isPerson == true else {
+                throw Problem(.needsApproval, "Only the owner of this Mac can cancel an update")
+            }
+            try await updates.callOff()
+        }
+        return await updates.report(looksDaily: await engine.settings.looksForUpdates)
     }
 
     /// By number, or the newest one that rendered into a folder. A shot may come from several jobs there, so one that has
@@ -813,7 +842,16 @@ public actor Desk {
         var keys = Settings.keys
         if let name = ask.name {
             keys = [try Settings.key(name)]
-            if let value = ask.value { try await engine.set(name, to: value) }
+            if let value = ask.value {
+                // It makes Bullpen talk to somebody outside of this Mac.
+                guard name != "look-for-updates" || value == "off" || ask.sender?.isPerson == true else {
+                    throw Problem(
+                        .needsApproval,
+                        "Only the owner of this Mac decides whether Bullpen asks GitHub for new versions. They can turn it on in Settings of the app"
+                    )
+                }
+                try await engine.set(name, to: value)
+            }
         } else if await !engine.hasBattery() {
             keys.removeAll { $0.name == "battery" }
         }

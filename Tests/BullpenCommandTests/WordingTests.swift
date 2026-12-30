@@ -125,6 +125,70 @@ struct WordingTests {
             RequestsCommand.text(.init(open: [], answered: []), plain) == "Nothing waits for approval.")
     }
 
+    @Test("A new version is shown with what changed, and with how to get it on this Mac")
+    func updates() {
+        var report = UpdateReport(
+            version: "1.0.0", isBuiltFromSource: false, looksDaily: false, lookedAt: Date())
+        #expect(UpdateCommand.text(report, plain) == "Version 1.0.0 is the newest.")
+        report.newest = .init(
+            version: "1.1.0", changes: ["Compare two versions of a frame with a wipe"],
+            page: "https://github.com/kdeggs/bullpen/releases/tag/v1.1.0")
+        #expect(
+            UpdateCommand.text(report, plain) == """
+                Version 1.1.0 is available. You have 1.0.0.
+
+                  Compare two versions of a frame with a wipe
+
+                  Install it    bullpen update --install
+                  Read more     https://github.com/kdeggs/bullpen/releases/tag/v1.1.0
+                """)
+        report.isBuiltFromSource = true
+        #expect(
+            UpdateCommand.text(report, plain) == """
+                Version 1.1.0 is available. This copy was built from source. To update it:
+
+                  git pull && make install
+                  bullpen service install
+                """)
+        report.newest = nil
+        #expect(UpdateCommand.text(report, plain) == "There is no newer version than 1.0.0.")
+        report.problem = "GitHub can't be reached: offline"
+        #expect(UpdateCommand.text(report, plain) == "GitHub can't be reached: offline.")
+
+        func progress(_ state: UpdateReport.Progress.State, _ reason: String? = nil, _ jobs: String...)
+            -> UpdateReport.Progress
+        {
+            .init(state, "1.1.0", from: "1.0.0", at: Date(), waitsFor: jobs, reason: reason, paused: jobs)
+        }
+        #expect(
+            UpdateCommand.words(progress(.waiting, nil, "Opening shot to finish its frame", "Export to end"))
+                == "Waiting for Opening shot to finish its frame and Export to end.")
+        #expect(UpdateCommand.words(progress(.installing)) == "Installing version 1.1.0.")
+        #expect(
+            UpdateCommand.end(progress(.updated, nil, "Opening shot"), plain)
+                == "Updated to version 1.1.0. Opening shot resumes by itself.")
+        #expect(
+            UpdateCommand.end(progress(.updated, nil, "One", "Two"), plain)
+                == "Updated to version 1.1.0. One and Two resume by themselves.")
+        #expect(
+            UpdateCommand.end(progress(.undone), plain)
+                == "Version 1.1.0 didn't start, so version 1.0.0 runs again, with the same queue.\n  Log           bullpen service log"
+        )
+        #expect(
+            UpdateCommand.end(
+                progress(.failed, "Apple hasn't checked the download, so nothing was installed"), plain)
+                == "Version 1.1.0 wasn't installed. Apple hasn't checked the download, so nothing was installed."
+        )
+        #expect(
+            UpdateCommand.end(progress(.calledOff), plain) == "The update is cancelled. Nothing was changed.")
+        let asked = ChangeRequest(
+            id: 4, state: .expired, kind: .update, job: .noJob, name: "Bullpen 1.1.0", version: "1.1.0",
+            requestedBy: "Codex", at: Date(), answeredAt: Date())
+        #expect(
+            RequestsCommand.text(.init(open: [], answered: [asked]), plain).contains(
+                "Over, because that version is installed or isn't offered any more. Install Bullpen 1.1.0?"))
+    }
+
     @Test("Every setting stands apart from its value, however long its name is")
     func settings() {
         let long = "Keep replaced versions of frames"
@@ -304,13 +368,19 @@ struct WordingTests {
             UninstallCommand.other(
                 [elsewhere, (home: "/tmp/dev", program: "/src/bullpend")], using: programs) == nil)
         #expect(UninstallCommand.other([elsewhere, same], using: programs)?.home == "/tmp/two")
+        // A copy that was downloaded has them in the app.
+        let inApp = "/Applications/Bullpen.app/Contents/Helpers/bullpend"
+        let releases = Set([inApp].compactMap(InstalledRelease.init))
+        #expect(
+            UninstallCommand.other([(home: "/tmp/three", program: inApp)], using: [], releases)?.home
+                == "/tmp/three")
     }
 
     @Test("A question to a service that hangs has an end")
     func timeLimit() async {
-        #expect(await UninstallCommand.within(.seconds(60)) { 5 } == 5)
+        #expect(await Room.within(.seconds(60)) { 5 } == 5)
         #expect(
-            await UninstallCommand.within(.milliseconds(10)) { try await Task.sleep(for: .seconds(60)) }
+            await Room.within(.milliseconds(10)) { try await Task.sleep(for: .seconds(60)) }
                 == nil)
     }
 

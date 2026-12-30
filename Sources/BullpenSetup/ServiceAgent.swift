@@ -6,6 +6,8 @@ import Foundation
 public struct ServiceAgent: Sendable {
     public struct Failure: Error, Hashable, Sendable, CustomStringConvertible {
         public var description: String
+        /// A new version was tried and didn't work, and the one before runs again.
+        public var isUndone = false
         public init(description: String) { self.description = description }
     }
 
@@ -13,7 +15,7 @@ public struct ServiceAgent: Sendable {
     public static let usualLabel = "dev.bullpen.service"
 
     /// launchd knows nothing of it. It says which installed programs belong to this service.
-    private static let originKey = "BULLPEN_INSTALLED_FROM"
+    public static let originKey = "BULLPEN_INSTALLED_FROM"
 
     public let home: BullpenHome
     public let label: String
@@ -51,7 +53,7 @@ public struct ServiceAgent: Sendable {
             "StandardOutPath": home.serviceLog,
             "StandardErrorPath": home.serviceLog,
         ]
-        var environment: [String: String] = [:]
+        var environment = Rehearsal.variables
         if !home.isUsual { environment["BULLPEN_HOME"] = home.path }
         environment[Self.originKey] = origin
         if !environment.isEmpty { properties["EnvironmentVariables"] = environment }
@@ -105,10 +107,12 @@ public struct ServiceAgent: Sendable {
             try await undo(versions)
             guard wasInstalled, versions.hasProgram else { throw error }
             try await start(.seconds(60))
-            throw Failure(
+            var failure = Failure(
                 description:
                     "The new version didn't start, so the version before runs again, with the same queue. "
                     + "\(error)")
+            failure.isUndone = true
+            throw failure
         }
         try versions.confirm()
         // The service notices within a moment. From then on jobs start, and nobody hears about an update that is over.

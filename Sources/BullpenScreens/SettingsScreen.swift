@@ -41,6 +41,7 @@ struct SettingsScreen: View {
                     VStack(spacing: 12) {
                         order
                         recovery
+                        UpdatesBox(queue: queue)
                     }
                     VStack(spacing: 12) {
                         AgentsBox()

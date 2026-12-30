@@ -33,6 +33,8 @@ public struct BullpenHome: Hashable, Sendable {
     /// One folder for each plug-in, copied from where its owner has it.
     public var plugins: URL { folder.appending(path: "plugins", directoryHint: .isDirectory) }
     public var feedback: URL { folder.appending(path: "feedback", directoryHint: .isDirectory) }
+    /// What GitHub said about new versions, and how far an update is.
+    public var updates: URL { folder.appending(path: "updates", directoryHint: .isDirectory) }
     /// The service itself, and the version before with a copy of the queue while a new one is tried.
     public var versions: URL { folder.appending(path: "service", directoryHint: .isDirectory) }
     /// What launchd is told about the service, until it is whole.

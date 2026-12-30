@@ -31,7 +31,7 @@ struct FramesScreen: View {
 
     var body: some View {
         if let exporting {
-            ExportScreen(export: exporting) { self.exporting = nil }
+            ExportScreen(export: exporting) { self.exporting = nil }.modifier(Typing(queue: queue))
         } else if let job = queue.shown, list.job != job.job, job.framesTotal != nil || job.latestFrame != nil
         {
             // Nothing of another job may stand under this name.

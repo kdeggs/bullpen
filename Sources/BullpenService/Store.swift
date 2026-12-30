@@ -26,7 +26,7 @@ public final class Store: @unchecked Sendable {
     }
 
     /// The version of the tables. A newer Bullpen adds steps to `prepare`, and never changes an old one.
-    private static let version = 10
+    private static let version = 11
 
     /// - Parameter patience: How long an earlier service may take to let go of the queue.
     public init(folder: URL, patience: Duration = .seconds(5)) throws {
@@ -150,6 +150,27 @@ public final class Store: @unchecked Sendable {
             if current < 9 { try database.run("ALTER TABLE replaced ADD COLUMN scene TEXT") }
             // 10 changes no table. A version that knows no plug-ins would run their jobs as one piece, over the frames
             // that are finished, so it mustn't open the queue.
+            if current < 11 {
+                // Not every request is about a job, and SQLite can't loosen a column that is there.
+                try database.run("ALTER TABLE request RENAME TO requestBefore")
+                try database.run("DROP INDEX requestState")
+                try database.run(
+                    """
+                    CREATE TABLE request (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT, state TEXT NOT NULL, kind TEXT NOT NULL,
+                        job INTEGER REFERENCES job (id) ON DELETE CASCADE, placement TEXT,
+                        ahead INTEGER, sender TEXT NOT NULL, why TEXT, at REAL NOT NULL, answeredAt REAL,
+                        frames TEXT, version TEXT)
+                    """)
+                try database.run(
+                    """
+                    INSERT INTO request (id, state, kind, job, placement, ahead, sender, why, at, answeredAt, frames)
+                    SELECT id, state, kind, job, placement, ahead, sender, why, at, answeredAt, frames
+                    FROM requestBefore
+                    """)
+                try database.run("DROP TABLE requestBefore")
+                try database.run("CREATE INDEX requestState ON request (state, id)")
+            }
             // Only makes a question faster, so older versions don't have to know.
             try database.run("CREATE INDEX IF NOT EXISTS eventKind ON event (kind, number)")
             try database.run("PRAGMA user_version = \(version)")
@@ -789,10 +810,13 @@ public final class Store: @unchecked Sendable {
         var id = 0
         var state = ChangeRequest.State.open
         var kind: ChangeRequest.Kind
+        /// `noJob` if it isn't about a job.
         var job: JobID
         var placement: Placement?
         var ahead: JobID?
         var frames: FrameSet?
+        /// Of Bullpen, for an update.
+        var version: String?
         var sender: Sender
         var why: String?
         var at: Date
@@ -803,14 +827,16 @@ public final class Store: @unchecked Sendable {
         try locked { database in
             try database.run(
                 """
-                INSERT INTO request (state, kind, job, placement, ahead, frames, sender, why, at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO request (state, kind, job, placement, ahead, frames, version, sender, why, at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
-                    .text(request.state.rawValue), .text(request.kind.rawValue), Self.value(request.job),
+                    .text(request.state.rawValue), .text(request.kind.rawValue),
+                    request.job == .noJob ? .null : Self.value(request.job),
                     request.placement.map { .text($0.description) } ?? .null,
                     request.ahead.map(Self.value) ?? .null,
                     request.frames.map { .text($0.description) } ?? .null,
+                    request.version.map { .text($0) } ?? .null,
                     .text(try Self.json(request.sender)),
                     request.why.map { .text($0) } ?? .null, Self.value(request.at),
                 ])
@@ -858,6 +884,22 @@ public final class Store: @unchecked Sendable {
         }
     }
 
+    /// Nobody has to decide about a version any more that is there already, or that isn't offered any more.
+    ///
+    public func endUpdateRequests(
+        running: String = Bullpen.version, offers: @Sendable (String) async -> Bool = { _ in true }
+    ) async throws {
+        guard let running = ReleaseVersion(running) else { return }
+        for request in try openRequests() where request.kind == .update {
+            if let name = request.version, let version = ReleaseVersion(name), version > running,
+                await offers(name)
+            {
+                continue
+            }
+            _ = try change(request: request.id, from: .open, to: .expired, at: Date())
+        }
+    }
+
     /// Oldest first.
     func openRequests() throws -> [RequestRecord] { try requests("WHERE state = 'open' ORDER BY id") }
     /// Newest first.
@@ -897,10 +939,12 @@ public final class Store: @unchecked Sendable {
             try database.run("SELECT * FROM request \(which)", values).map { row in
                 RequestRecord(
                     id: try row.integer("id"), state: .init(rawValue: try row.text("state")),
-                    kind: .init(rawValue: try row.text("kind")), job: JobID(try row.integer("job")),
+                    kind: .init(rawValue: try row.text("kind")),
+                    job: row.isNull("job") ? .noJob : JobID(try row.integer("job")),
                     placement: row.isNull("placement") ? nil : Placement(try row.text("placement")),
                     ahead: row.isNull("ahead") ? nil : JobID(try row.integer("ahead")),
                     frames: row.isNull("frames") ? nil : try FrameSet(parsing: try row.text("frames")),
+                    version: row.isNull("version") ? nil : try row.text("version"),
                     sender: try Self.value(try row.text("sender")),
                     why: row.isNull("why") ? nil : try row.text("why"), at: Self.date(try row.real("at")),
                     answeredAt: row.isNull("answeredAt") ? nil : Self.date(try row.real("answeredAt")))

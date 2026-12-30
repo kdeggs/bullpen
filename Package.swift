@@ -31,7 +31,7 @@ let package = Package(
             // The driver lives with the other render programs. The service carries it in itself.
             resources: [.embedInCode("Resources/driver.py")]),
         .target(
-            name: "BullpenSetup", dependencies: ["BullpenProtocol"],
+            name: "BullpenSetup", dependencies: ["BullpenCore", "BullpenProtocol"],
             // The skill for agents and the guide are the same text.
             resources: [.embedInCode("Resources/SKILL.md")]),
         .target(

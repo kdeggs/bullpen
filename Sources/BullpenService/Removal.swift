@@ -144,6 +144,7 @@ public enum Removal {
         try clear(home.logs) { $0.wholeMatch(of: /job-\d+\.log/) != nil }
         try clear(folder.appending(path: "programs")) { $0.hasPrefix("blender-driver.py") }
         try deletePlugins(home.plugins)
+        try deleteUpdates(home.updates)
         try clear(home.looks) { $0.wholeMatch(of: /[\da-z_.\-]+\.png/) != nil }
         try clear(home.feedback) { $0.wholeMatch(of: /\d+\.json/) != nil }
         // The service may run from here, so that it can come back if anything before this fails.
@@ -171,6 +172,16 @@ public enum Removal {
         }
         // Does nothing if something is left in it.
         rmdir(folder.path(percentEncoded: false))
+    }
+
+    /// A download that was cut short is a folder of its own.
+    private static func deleteUpdates(_ folder: URL) throws {
+        let names =
+            (try? FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false))) ?? []
+        for name in names where name.hasPrefix(UpdateFolder.downloads) {
+            try? FileManager.default.removeItem(at: folder.appending(path: name))
+        }
+        try clear(folder) { UpdateFolder.files.contains($0) }
     }
 
     /// Everything with a `plugin.json` is a copy that Bullpen made. Other folders there are somebody else's.

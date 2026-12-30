@@ -1,5 +1,6 @@
 import BullpenCore
 import BullpenProtocol
+import BullpenSetup
 import Foundation
 import Observation
 
@@ -51,6 +52,38 @@ public final class Queue {
     private(set) var plugins: [PluginReport] = [] {
         didSet { if draft.plugins != plugins { draft.plugins = plugins } }
     }
+    /// New versions of Bullpen. It outlasts a service that is away, because an update ends it for a moment.
+    private(set) var updates: UpdateReport?
+    /// Whether the service is only gone because it is being replaced.
+    var isUpdating: Bool {
+        (updates?.progress ?? onRecord)?.state.isUnderWay == true
+    }
+    /// The version that is being installed.
+    var coming: String { (updates?.progress ?? onRecord)?.version ?? "" }
+    /// What the files say, for an app that never heard of the update from the service.
+    private var onRecord: UpdateReport.Progress?
+    /// How far an update is, as long as somebody is at it. The files say it while the service is away.
+    @ObservationIgnored var updateOnRecord: () -> UpdateReport.Progress? = {
+        let folder = UpdateFolder(home: BullpenHome())
+        return folder.isClaimed ? folder.progress : nil
+    }
+    /// Hears that a newer version stands in the place of this app, as soon as nothing would be lost by opening it again.
+    @ObservationIgnored public var onReplaced: (@MainActor () -> Void)?
+    private var isReplaced: Bool {
+        updates.map { $0.progress?.state == .updated && Reopening.isDue(for: $0.version) } ?? false
+    }
+    /// Whether something here would be lost with that.
+    var isInUse: Bool {
+        var fresh = NewRender()
+        (fresh.hasUsualPlace, fresh.plugins) = (draft.hasUsualPlace, draft.plugins)
+        return draft != fresh || isExporting || openForms > 0 || !search.isEmpty || playback.isOpen
+    }
+    /// Videos are made in this app, so they end with it.
+    var isExporting: Bool { exports.values.contains(where: \.isRunning) }
+    /// How many places are on screen in which somebody fills something in.
+    @ObservationIgnored var openForms = 0
+    /// Whether opening this app again would bring the version that the service has.
+    var canReopen: Bool { updates.map { Reopening.isDue(for: $0.version) } ?? false }
     /// By name, as the service has them.
     private(set) var settings: [String: SettingsAsk.Setting] = [:]
     /// What waits for the owner, with what it would change.
@@ -194,7 +227,8 @@ public final class Queue {
     /// Shows a request beside the job it is about.
     func pick(_ request: ChangeRequest) {
         screen = .live
-        pick(request.job)
+        // Beside one that is about Bullpen itself, whatever renders stays on screen.
+        if request.job != .noJob { pick(request.job) }
         pickedRequest = request.id
     }
 
@@ -268,6 +302,11 @@ public final class Queue {
                 mac = try await service.ask(MacAsk(programs: isInFull, history: isInFull))
                 macReadAt = .now
             }
+            if isDue || isUpdating || updates == nil {
+                // An older service doesn't know the question.
+                if let new = try? await service.ask(UpdatesAsk()), updates != new { updates = new }
+                if isReplaced, !isInUse { onReplaced?() }
+            }
             if screen == .new, isDue { presets = try await service.ask(PresetsAsk()).presets }
             if screen == .settings || screen == .new, isDue || settings.isEmpty {
                 keep(try await service.ask(SettingsAsk()))
@@ -286,6 +325,10 @@ public final class Queue {
             // What was on screen may be wrong by now.
             (status, shown, mac, issues, macReadAt, issuesReadAt) = (nil, nil, nil, nil, nil, nil)
             (frameTimes, timesFor, requests, requestsReadAt) = ([], nil, [], nil)
+            onRecord = updateOnRecord()
+            // One after the other, because reading and changing it at once ends the app.
+            let last = updates?.progress
+            updates?.progress = onRecord ?? (last?.state.isUnderWay == true ? nil : last)
             switch why {
             case .notRunning: connection = .notRunning
             case .notAllowed: connection = .refused("This app isn't allowed to reach the Bullpen service.")
@@ -435,6 +478,26 @@ public final class Queue {
 
     func control(_ job: JobID, _ action: ControlAsk.Action, why: String? = nil) async {
         await change { try await $0.ask(ControlAsk(job: job, action: action, sender: Self.person, why: why)) }
+    }
+
+    /// Asks GitHub now.
+    func lookForUpdates() async { await tell { updates = try await $0.ask(UpdatesAsk(looks: true)) } }
+    func looksForUpdates(_ isOn: Bool) async {
+        await tell {
+            keep(
+                try await $0.ask(
+                    SettingsAsk(
+                        name: "look-for-updates", value: isOn ? "on" : "off", sender: Self.person)))
+            updates = try await $0.ask(UpdatesAsk())
+        }
+    }
+    func install(update version: String) async {
+        await tell { updates = try await $0.ask(UpdatesAsk(installs: version, sender: Self.person)) }
+        lookNow()
+    }
+    func cancelUpdate() async {
+        await tell { updates = try await $0.ask(UpdatesAsk(callsOff: true, sender: Self.person)) }
+        lookNow()
     }
 
     /// Everything that hasn't ended, what renders first.

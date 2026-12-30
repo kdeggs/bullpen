@@ -4,6 +4,8 @@ import Foundation
 public struct JobID: Hashable, Sendable, Codable, Comparable, CustomStringConvertible {
     public let number: Int
     public init(_ number: Int) { self.number = number }
+    /// Stands where a job would, for something that isn't about one. No job ever has this number.
+    public static let noJob = JobID(0)
     public init(from decoder: any Decoder) throws {
         number = try decoder.singleValueContainer().decode(Int.self)
     }

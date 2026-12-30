@@ -66,6 +66,8 @@ public struct Settings: Hashable, Sendable {
     public var keepsReplacedDays: Int?
     /// After a GPU reset, nothing starts for this many seconds.
     public var resetWait: Double = 2 * 60
+    /// Whether Bullpen asks GitHub once a day for a new version. Never before the owner has said yes.
+    public var looksForUpdates = false
 
     public init() {}
 
@@ -336,6 +338,15 @@ extension Settings {
                     return false
                 }
                 settings.resetWait = seconds
+                return true
+            }),
+        Key(
+            name: "look-for-updates", title: "Look for new versions", hint: "on or off",
+            typed: { $0.looksForUpdates ? "on" : "off" },
+            shown: { $0.looksForUpdates ? "Once a day" : "Off" },
+            set: { settings, text in
+                guard ["on", "off"].contains(text) else { return false }
+                settings.looksForUpdates = text == "on"
                 return true
             }),
         Key(

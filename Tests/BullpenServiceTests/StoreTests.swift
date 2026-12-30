@@ -26,7 +26,7 @@ struct StoreTests {
 
     @Test(
         "A queue file from any version before keeps its jobs, and learns what is new",
-        arguments: [1, 2, 3, 4, 5, 6, 7, 8, 9])
+        arguments: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
     func olderFile(version: Int) throws {
         let file = folder.appending(path: "bullpen.sqlite").path
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -35,6 +35,20 @@ struct StoreTests {
         }
         do {
             let old = try Database(path: file)
+            try old.run("DROP TABLE request")
+            try old.run(
+                """
+                CREATE TABLE request (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, state TEXT NOT NULL, kind TEXT NOT NULL,
+                    job INTEGER NOT NULL REFERENCES job (id) ON DELETE CASCADE, placement TEXT,
+                    ahead INTEGER, sender TEXT NOT NULL, why TEXT, at REAL NOT NULL, answeredAt REAL, frames TEXT)
+                """)
+            try old.run("CREATE INDEX requestState ON request (state, id)")
+            if version >= 7 {
+                try old.run(
+                    "INSERT INTO request (id, state, kind, job, sender, at, frames) VALUES (7, 'open', 'rerender', 1, ?, 5, '1-3')",
+                    [.text(#"{"name": "Codex"}"#)])
+            }
             if version < 9 { try old.run("ALTER TABLE replaced DROP COLUMN scene") }
             if version < 8 {
                 try old.run("DROP TABLE replaced")
@@ -60,6 +74,11 @@ struct StoreTests {
         try store.record(gpuReset: now)
         try store.record(gpuReset: now)
         #expect(try store.gpuResets() == [now] && store.presets().isEmpty)
+        if version >= 7 {
+            let kept = try #require(try store.request(7))
+            #expect(kept.job == JobID(1) && kept.frames == FrameSet(1...3) && kept.sender.name == "Codex")
+            _ = try store.change(request: 7, from: .open, to: .declined, at: now)
+        }
         let request = try store.add(
             .init(
                 kind: .move, job: JobID(1), placement: .byHand(.after(JobID(1))),

@@ -13,6 +13,8 @@ public struct ChangeRequest: Codable, Hashable, Sendable, Identifiable {
         public static let move = Kind(rawValue: "move")
         /// Frames that render again. `frames` says which.
         public static let rerender = Kind(rawValue: "rerender")
+        /// A new version of Bullpen. `version` says which, and there is no job.
+        public static let update = Kind(rawValue: "update")
         public init(_ action: ControlAsk.Action) { rawValue = action.rawValue }
         public var action: ControlAsk.Action? { .init(rawValue: rawValue) }
     }
@@ -63,9 +65,12 @@ public struct ChangeRequest: Codable, Hashable, Sendable, Identifiable {
     public var id: Int
     public var state: State
     public var kind: Kind
+    /// 0 if it isn't about a job.
     public var job: JobID
-    /// Of the job.
+    /// Of the job, or what else it is about.
     public var name: String
+    /// Of Bullpen, for an update.
+    public var version: String?
     public var placement: Placement?
     /// Of the job it would stand behind, if that is the place.
     public var behindName: String?
@@ -84,10 +89,11 @@ public struct ChangeRequest: Codable, Hashable, Sendable, Identifiable {
     public init(
         id: Int, state: State, kind: Kind, job: JobID, name: String, placement: Placement? = nil,
         behindName: String? = nil, ahead: JobID? = nil, aheadName: String? = nil, frames: FrameSet? = nil,
-        requestedBy: String,
+        version: String? = nil, requestedBy: String,
         why: String? = nil, at: Date,
         answeredAt: Date? = nil
     ) {
+        self.version = version
         self.id = id
         self.state = state
         self.kind = kind
@@ -154,6 +160,7 @@ extension Reading {
             let frames = request.frames.map { "\($0.count == 1 ? "frame" : "frames") \($0)" } ?? "frames"
             return "Render \(frames) of \(request.name) again?"
         }
+        if request.kind == .update { return "Install \(request.name)?" }
         guard request.kind == .move else { return "Change \(request.name)?" }
         let name = request.name
         // Says the whole place, because that is what the owner allows. Naming one job that it passes isn't enough.

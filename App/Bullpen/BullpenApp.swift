@@ -13,6 +13,8 @@ struct BullpenApp: App {
     init() {
         let queue = Queue(Line())
         _queue = State(initialValue: queue)
+        // After an update, this app still belongs to the version before.
+        queue.onReplaced = { Reopening.now() }
         // For as long as the app runs, so that the menu bar item and notifications work without a window.
         Task { await queue.follow() }
     }

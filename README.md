@@ -84,6 +84,7 @@ Planned for the first release: comparing frames, playing them, and exporting vid
 | Make a video from finished frames | `bullpen export <folder> --fps 24 --format h264:1080p` |
 | See how the Mac is doing | `bullpen mac` |
 | Change how the Mac is shared | `bullpen settings` |
+| Look for a new version | `bullpen update` |
 
 `bullpen --help` lists them all. Add `--json` to anything that reports something.
 

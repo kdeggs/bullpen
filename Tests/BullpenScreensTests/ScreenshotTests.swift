@@ -103,6 +103,7 @@ struct ScreenshotTests {
         if let job = queue.shown, let file = queue.frames.current?.file {
             var job = job
             job.folder = (file as NSString).deletingLastPathComponent
+            job.latestFrame = .init(frame: 96, file: file, seconds: 72, at: Date())
             let export = VideoExporting(job)
             (export.lines[1].isOn, export.lines[2].isOn) = (true, true)
             // The pictures of this test are few, so the rest is missing.
@@ -141,7 +142,51 @@ struct ScreenshotTests {
                 ask: .init(agent: .codex, turnsOn: true, state: .off),
                 file: "~/.agents/skills/bullpen/SKILL.md"
             ) { _ in }.modifier(Looks()), isDark: isDark, size: CGSize(width: 640, height: 580))
-        let empty = Queue(PretendService())
+        // Every state of the updates, side by side.
+        var boxes: [AnyView] = []
+        for (name, report) in UpdatesTests.states {
+            let service = PretendService()
+            service.state.withLock { state in
+                state.updates = report
+                state.status.rendering = [UpdatesTests.render]
+                state.updates.lookedAt = report.lookedAt.map { _ in Date() }
+                if name == "updated" { state.updates.version = Bullpen.version }
+                if state.updates.progress != nil { state.updates.progress!.at = Date() }
+                if name == "updated" { state.updates.progress!.version = Bullpen.version }
+            }
+            let queue = Queue(service)
+            await queue.look()
+            boxes.append(AnyView(UpdatesBox(queue: queue).frame(width: 370)))
+        }
+        try await draw(
+            "updates-\(look)",
+            Grid(alignment: .topLeading, horizontalSpacing: 20, verticalSpacing: 20) {
+                ForEach(0..<4, id: \.self) { row in
+                    GridRow { ForEach(0..<3, id: \.self) { boxes[row * 3 + $0] } }
+                }
+            }.padding(20).modifier(Looks()), isDark: isDark, size: CGSize(width: 1190, height: 1000))
+        let asks = try busyQueue(frames: pictures)
+        asks.state.withLock {
+            $0.updates = UpdatesTests.report()
+            $0.status.requests = [
+                ChangeRequest(
+                    id: 4, state: .open, kind: .update, job: .noJob, name: "Bullpen 1.1.0", version: "1.1.0",
+                    requestedBy: "Codex",
+                    why: "The new version can compare two frames, which this shot needs.",
+                    at: Date())
+            ]
+        }
+        let asking = Queue(asks)
+        await asking.look()
+        asking.pick(try #require(asking.requests.first))
+        try await draw("update-request-\(look)", asking, isDark: isDark)
+        await asking.answer(4, allows: false)
+        try await draw(
+            "update-menu-\(look)", MenuPanel(queue: asking) {}.frame(maxHeight: .infinity, alignment: .top),
+            isDark: isDark, size: CGSize(width: 380, height: 860))
+        let first = PretendService()
+        first.state.withLock { $0.updates.looksDaily = false }
+        let empty = Queue(first)
         await empty.look()
         try await draw("empty-\(look)", empty, isDark: isDark)
         let gone = PretendService()
