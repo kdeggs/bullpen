@@ -190,7 +190,7 @@ final class PretendService: Answering {
                         })
             case let ask as PreviewAsk:
                 if let refusal = state.refusal { throw refusal }
-                var preview = PreviewAsk.Answer(name: "Shot 7", freeDiskBytes: 216_000_000_000)
+                var preview = PreviewAsk.Answer(name: "Shot 7", freeDiskBytes: 1_200_000_000_000)
                 let queue = (state.status.rendering + state.status.line).map { JobID?.some($0.job) }
                 preview.line = ask.job.placement == .first ? [nil] + queue : queue + [nil]
                 (preview.sizeBytes, preview.bytesPerFrame) = (7_400_000_000, 31_000_000)
@@ -254,18 +254,29 @@ func pretendJob(
 }
 
 /// A queue with something in every place.
-func busyQueue(frames folder: URL? = nil, now: Date = Date()) throws -> PretendService {
-    func picture(_ name: String, _ hue: Double) throws -> String? {
+/// - Parameter isComplete: Whether every finished frame has a picture, and not only the last ones.
+func busyQueue(frames folder: URL? = nil, isComplete: Bool = false, now: Date = Date()) throws
+    -> PretendService
+{
+    func picture(_ name: String, _ hue: Double, at part: Double = 0.4) throws -> String? {
         guard let folder else { return nil }
         let file = folder.appending(path: "\(name).png")
-        try drawLandscape(hue: hue, to: file)
-        return file.path(percentEncoded: false)
+        let path = file.path(percentEncoded: false)
+        // The same name is always the same picture, and a large one takes a moment to draw.
+        if !FileManager.default.fileExists(atPath: path) {
+            try drawLandscape(hue: hue, at: part, width: isComplete ? 3840 : 960, to: file)
+        }
+        return path
     }
     func left(_ least: Double, _ most: Double, startsIn wait: Double = 0) -> TimeLeft {
         var left = TimeLeft(leastSeconds: least, mostSeconds: most, basedOn: .recentFrames)
         left.earliestFinish = now.addingTimeInterval(wait + least)
         left.latestFinish = now.addingTimeInterval(wait + most)
         return left
+    }
+    /// The same everywhere, because the screens show it in several places.
+    func seconds(_ frame: Int) -> Double {
+        frame == 84 ? 207 : (70 + 9 * sin(Double(frame) / 11 + 1.5) + Double(frame % 7)).rounded()
     }
     var state = PretendService.State()
     state.space = .init(
@@ -280,12 +291,16 @@ func busyQueue(frames folder: URL? = nil, now: Date = Date()) throws -> PretendS
     state.frames = try (1...96).map { frame in
         var one = FramesAsk.Frame(
             frame: frame,
-            file: frame > 82 ? try picture("frame\(frame)", 0.5 + Double(frame - 82) / 60) : nil,
-            seconds: 66 + Double(frame * 7 % 11), at: now.addingTimeInterval(Double(frame - 96) * 70),
+            // The sun moves on with every frame, and jumps in the one that is flagged for it.
+            file: isComplete || frame > 82
+                ? try picture(
+                    "frame\(String(format: "%04d", frame))", 0.45 + Double(frame) / 480,
+                    at: Double(frame == 91 ? 132 : frame) / 240) : nil,
+            seconds: seconds(frame), at: now.addingTimeInterval(Double(frame - 96) * 70),
             bytes: 31_300_000, brightness: 0.58, change: 0.02)
         switch frame {
         case 71: one.isMarked = true
-        case 88: (one.seconds, one.flags) = (207, [.init(.slow, "3:27, adjacent frames 1:11")])
+        case 84: one.flags = [.init(.slow, "3:27, adjacent frames 1:16")]
         case 91: (one.isMarked, one.flags) = (true, [.init(.jump)])
         case 93: one.tries = 2
         default: break
@@ -296,17 +311,21 @@ func busyQueue(frames folder: URL? = nil, now: Date = Date()) throws -> PretendS
         ($0.framesDone, $0.framesTotal, $0.timeLeft) = (96, 240, left(9900, 10800))
         ($0.program, $0.engine, $0.width, $0.height) = ("Blender 5.2.3", "CYCLES", 3840, 2160)
         ($0.workload, $0.memoryNeeded, $0.folder) = (.gpu, 14 << 30, "/Volumes/Renders/opening")
-        $0.latestFrame = .init(frame: 96, file: try picture("opening", 0.62), seconds: 79, at: now)
+        $0.latestFrame = .init(frame: 96, file: try picture("opening", 0.65), seconds: seconds(96), at: now)
     }
     let logo = pretendJob(13, "Logo, still", .waiting) {
         ($0.reason, $0.submittedBy) = ("Runs after the current frame of Opening shot", "Codex")
         ($0.framesDone, $0.framesTotal, $0.timeLeft) = (0, 1, left(40, 40, startsIn: 30))
         ($0.program, $0.workload, $0.memoryNeeded) = ("Blender 5.2.3", .gpu, 4 << 30)
     }
-    let closing = pretendJob(14, "Closing shot", .needsApproval) {
+    let closing = try pretendJob(14, "Closing shot", .needsApproval) {
         ($0.reason, $0.needsAnswer) = ("The test frames are ready", true)
         ($0.framesDone, $0.framesTotal, $0.program) = (3, 240, "Blender 5.2.3")
         $0.folder = "/Volumes/Renders/closing"
+        if folder != nil {
+            $0.latestFrame = .init(
+                frame: 240, file: try picture("closing-240", 0.6, at: 0.9), seconds: 98, at: now)
+        }
         ($0.workload, $0.memoryNeeded, $0.timeLeft) = (.gpu, 22 << 30, left(21600, 25200, startsIn: 10800))
     }
     let title = pretendJob(15, "Title card", .waiting) {
@@ -330,7 +349,7 @@ func busyQueue(frames folder: URL? = nil, now: Date = Date()) throws -> PretendS
         id: 3, state: .open, kind: .move, job: title.job, name: title.name, placement: .first,
         ahead: opening.job,
         aheadName: opening.name, requestedBy: "Codex",
-        why: "The noon review needs this card. It is short, and the shot can wait.",
+        why: "The client is waiting for this card. It is short, and the shot can wait.",
         at: now.addingTimeInterval(-240))
     func finish(_ least: Double, _ most: Double) -> ChangeRequest.Effect.Finish {
         .init(earliest: now.addingTimeInterval(least), latest: now.addingTimeInterval(most))
@@ -349,13 +368,18 @@ func busyQueue(frames folder: URL? = nil, now: Date = Date()) throws -> PretendS
 
     var details = JobReport.Details()
     let times = (1...96).map { frame in
-        JobReport.Details.FrameTime(
-            frame: frame, seconds: frame == 71 ? 131 : 68 + 9 * sin(Double(frame) / 11) + Double(frame % 7))
+        JobReport.Details.FrameTime(frame: frame, seconds: seconds(frame))
+    }
+    let sorted = times.sorted { $0.seconds < $1.seconds }
+    func average(_ some: ArraySlice<JobReport.Details.FrameTime>) -> Double {
+        some.map(\.seconds).reduce(0, +) / Double(some.count)
     }
     details.current = .init(frame: 97, began: now.addingTimeInterval(-30), sample: 40, samples: 128)
     (details.frames, details.frameTimes) = (FrameSet(1...240), times)
-    details.timing = .init(averageSeconds: 72, recentSeconds: 71, fastest: times[45], slowest: times[70])
-    details.framesRerendered = FrameSet([12, 71])
+    details.timing = .init(
+        averageSeconds: average(times[...]), recentSeconds: average(times.suffix(10)), fastest: sorted[0],
+        slowest: sorted[95])
+    details.framesRerendered = FrameSet([93])
     var scene = JobReport.Details.Scene()
     (scene.program, scene.engine, scene.width, scene.height) = ("Blender 5.2.3", "CYCLES", 3840, 2160)
     (scene.samples, scene.noiseThreshold, scene.denoiser) = (128, 0.02, "OpenImageDenoise")
@@ -367,7 +391,9 @@ func busyQueue(frames folder: URL? = nil, now: Date = Date()) throws -> PretendS
     (tests.frames, tests.testFrames) = (FrameSet(1...240), FrameSet([1, 120, 240]))
     tests.testResults = try zip([1, 120, 240], [91.0, 106, 98]).map { frame, seconds in
         .init(
-            frame: frame, file: try picture("closing-\(frame)", 0.3 + Double(frame) / 800), seconds: seconds,
+            frame: frame,
+            file: try picture("closing-\(frame)", 0.3 + Double(frame) / 800, at: 0.3 + Double(frame) / 400),
+            seconds: seconds,
             at: now)
     }
     tests.timing = .init(
@@ -403,7 +429,7 @@ func busyQueue(frames folder: URL? = nil, now: Date = Date()) throws -> PretendS
     ]
     state.issues.issues = [
         .init(
-            at: now.addingTimeInterval(-9000), kind: "retry", text: "Blender crashed. Retry 1 of 3",
+            at: now.addingTimeInterval(-300), kind: "retry", text: "Blender crashed. Retry 1 of 3",
             job: opening.job, name: "Opening shot"),
         .init(
             at: now.addingTimeInterval(-90000), kind: "failed", text: "Failed. The script ended with code 1",
@@ -415,19 +441,22 @@ func busyQueue(frames folder: URL? = nil, now: Date = Date()) throws -> PretendS
 }
 
 /// Hills in front of a sky, so that a frame looks like one.
-private func drawLandscape(hue: Double, to file: URL) throws {
+/// - Parameter part: How far the sun is on its way, from 0 to 1.
+func drawLandscape(hue: Double, at part: Double, width pixels: Int = 960, to file: URL) throws {
     let (width, height) = (960, 540)
+    let scale = pixels / width
     let context = CGContext(
-        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+        data: nil, width: pixels, height: height * scale, bitsPerComponent: 8, bytesPerRow: 0,
         space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    context.scaleBy(x: Double(scale), y: Double(scale))
     for row in 0..<height {
-        let part = Double(row) / Double(height)
+        let up = Double(row) / Double(height)
         context.setFillColor(
-            red: 0.35 + 0.55 * (1 - part), green: 0.35 + 0.3 * (1 - part), blue: hue, alpha: 1)
+            red: 0.35 + 0.55 * (1 - up), green: 0.35 + 0.3 * (1 - up), blue: hue, alpha: 1)
         context.fill(CGRect(x: 0, y: row, width: width, height: 1))
     }
     context.setFillColor(red: 1, green: 0.93, blue: 0.78, alpha: 1)
-    context.fillEllipse(in: CGRect(x: 600, y: 270, width: 70, height: 70))
+    context.fillEllipse(in: CGRect(x: 90 + 710 * part, y: 190 + 240 * sin(.pi * part), width: 70, height: 70))
     for (layer, shade) in [0.42, 0.28, 0.14].enumerated() {
         context.setFillColor(red: shade * 0.8, green: shade, blue: shade * 1.2, alpha: 1)
         context.move(to: .zero)

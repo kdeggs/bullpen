@@ -13,12 +13,17 @@ private let folder = ProcessInfo.processInfo.environment["BULLPEN_SCREENSHOTS"]
 @Suite("Screenshots", .serialized, .enabled(if: folder != nil)) @MainActor
 struct ScreenshotTests {
     private func draw(
-        _ name: String, _ queue: Queue, isDark: Bool, size: CGSize = .init(width: 1360, height: 880)
+        _ name: String, _ queue: Queue, isDark: Bool, size: CGSize = .init(width: 1360, height: 880),
+        after seconds: Double = 1.5
     ) async throws {
-        try await draw(name, MainWindow(queue: queue), isDark: isDark, size: size)
+        try await draw(
+            name, MainWindow(queue: queue).modifier(WindowFrame()), isDark: isDark, size: size,
+            after: seconds)
     }
 
-    private func draw(_ name: String, _ content: some View, isDark: Bool, size: CGSize) async throws {
+    private func draw(
+        _ name: String, _ content: some View, isDark: Bool, size: CGSize, after seconds: Double = 1.5
+    ) async throws {
         let view = NSHostingView(rootView: content.environment(\.colorScheme, isDark ? .dark : .light))
         let window = NSWindow(
             contentRect: CGRect(origin: CGPoint(x: -9000, y: -9000), size: size), styleMask: [.borderless],
@@ -26,7 +31,7 @@ struct ScreenshotTests {
         window.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
         window.contentView = view
         view.frame = CGRect(origin: .zero, size: size)
-        for _ in 0..<15 {
+        for _ in 0..<Int(seconds * 10) {
             view.layoutSubtreeIfNeeded()
             try await Task.sleep(for: .milliseconds(100))
         }
@@ -41,10 +46,13 @@ struct ScreenshotTests {
         let look = isDark ? "dark" : "light"
         let target = URL(filePath: try #require(folder))
         try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
-        let pictures = FileManager.default.temporaryDirectory.appending(path: "bullpen-\(UUID().uuidString)")
+        // This path is on one of the screens, so it is short and names nobody. Every run has its own.
+        let project = URL(filePath: "/tmp/bullpen-\(getpid())")
+        try? FileManager.default.removeItem(at: project)
+        let pictures = project.appending(path: "opening/frames")
         try FileManager.default.createDirectory(at: pictures, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: pictures) }
-        let service = try busyQueue(frames: pictures)
+        defer { try? FileManager.default.removeItem(at: project) }
+        let service = try busyQueue(frames: pictures, isComplete: true)
         service.state.withLock { $0.plugins = [PretendService.sample] }
         let queue = Queue(service)
         await queue.look()
@@ -56,7 +64,7 @@ struct ScreenshotTests {
             try await draw(
                 "loading-\(isSheet ? "sheet" : "frames")-\(look)",
                 FramesLoading(isSheet: isSheet) { Text("Opening shot").font(Font.text(19, .semibold)) }
-                    .modifier(Looks()),
+                    .frame(width: 1360, height: 800, alignment: .topLeading).clipped().modifier(Looks()),
                 isDark: isDark, size: CGSize(width: 1360, height: 800))
         }
         // More than one at a time.
@@ -88,6 +96,11 @@ struct ScreenshotTests {
         queue.screen = .mac
         await queue.look()
         try await draw("mac-\(look)", queue, isDark: isDark)
+        let covers = try (0..<4).map { number in
+            let file = pictures.appending(path: "older-\(number).png")
+            try drawLandscape(hue: 0.3 + Double(number) / 5, at: 0.15 + Double(number) / 4, to: file)
+            return file.path(percentEncoded: false)
+        }
         service.state.withLock { state in
             state.older = (1...14).map { number in
                 pretendJob(
@@ -100,6 +113,8 @@ struct ScreenshotTests {
                     )
                     $0.endedAt = Date().addingTimeInterval(-Double(number / 3 + 1) * 86400)
                     if $0.state == .failed { $0.reason = "Frames 32-40 failed" }
+                    $0.latestFrame = .init(
+                        frame: 240, file: covers[number % 4], seconds: 60, at: $0.endedAt!)
                 }
             }
         }
@@ -129,9 +144,12 @@ struct ScreenshotTests {
         try await draw("frames-\(look)", queue, isDark: isDark)
         // Only for this run. Nothing is saved.
         UserDefaults.standard.register(defaults: ["contactSheet": true])
-        try await draw("sheet-\(look)", queue, isDark: isDark)
+        // Many large pictures to read.
+        try await draw("sheet-\(look)", queue, isDark: isDark, after: 12)
         UserDefaults.standard.register(defaults: ["contactSheet": false])
-        let two = queue.frames.all.suffix(2).compactMap(\.file)
+        let one = pictures.appending(path: "before.png")
+        try drawLandscape(hue: 0.3, at: 0.4, width: 3840, to: one)
+        let two = [one.path(percentEncoded: false)] + queue.frames.all.suffix(1).compactMap(\.file)
         if two.count == 2 {
             func side(_ file: String, _ title: String) -> (key: Pictures.Key, title: String) {
                 (.init(path: file, at: Pictures.saved(file), side: 2400), title)
@@ -141,7 +159,7 @@ struct ScreenshotTests {
                 CompareView(
                     one: side(two[0], "Replaced today at 4:40 AM"),
                     other: side(two[1], "This one, today at 11:36 AM"),
-                    wipe: .constant(0.46)
+                    wipe: .constant(0.427)
                 ).modifier(Looks()), isDark: isDark, size: CGSize(width: 1000, height: 563))
         }
         if let job = queue.shown, let file = queue.frames.current?.file {
@@ -150,7 +168,7 @@ struct ScreenshotTests {
             job.latestFrame = .init(frame: 96, file: file, seconds: 72, at: Date())
             let export = VideoExporting(job)
             (export.lines[1].isOn, export.lines[2].isOn) = (true, true)
-            // The pictures of this test are few, so the rest is missing.
+            // The job goes on, so the rest is missing.
             await export.lookAtFrames()
             (export.name, export.target) = ("opening", "~/Movies/opening")
             try await draw(
@@ -178,7 +196,9 @@ struct ScreenshotTests {
             user: folder)
         try guide.turnOn(.claudeCode)
         try await draw(
-            "settings-\(look)", MainWindow(queue: queue).environment(\.agentGuide, guide), isDark: isDark,
+            "settings-\(look)",
+            MainWindow(queue: queue).environment(\.agentGuide, guide).modifier(WindowFrame()),
+            isDark: isDark,
             size: CGSize(width: 1360, height: 880))
         try await draw(
             "guide-\(look)",
@@ -228,6 +248,11 @@ struct ScreenshotTests {
         try await draw(
             "update-menu-\(look)", MenuPanel(queue: asking) {}.frame(maxHeight: .infinity, alignment: .top),
             isDark: isDark, size: CGSize(width: 380, height: 860))
+        try await draw(
+            "parts-\(look)",
+            PartsSheet(frames: queue.frames.all.filter { [71, 84, 91].contains($0.frame) }).modifier(Looks()),
+            isDark: isDark,
+            size: CGSize(width: 1200, height: 620))
         let first = PretendService()
         first.state.withLock { $0.updates.looksDaily = false }
         let empty = Queue(first)
@@ -238,6 +263,49 @@ struct ScreenshotTests {
         let alone = Queue(gone)
         await alone.look()
         try await draw("no-service-\(look)", alone, isDark: isDark)
+    }
+
+    @Test("Every question that macOS asks for the app", arguments: [true, false])
+    func questions(isDark: Bool) throws {
+        let target = URL(filePath: try #require(folder))
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        func update(_ name: String, at looked: Date? = nil) -> Question {
+            var report = UpdatesTests.states.first { $0.name == name }!.report
+            report.lookedAt = looked
+            return Question(UpdateWords(report))
+        }
+        let questions: [(String, Question)] = [
+            (
+                "cancel",
+                .init(cancelling: "Opening shot", Wording.lossOfCancelling(UpdatesTests.render) ?? "")
+            ),
+            ("remove-one", .init(removing: "Rain study")),
+            ("remove-many", .init(removing: 14, olderThan: 30)),
+            ("update-newest", update("newest", at: Date())), ("update-available", update("available")),
+            ("update-source", update("source")),
+            ("update-offline", .init(noUpdateCheck: "GitHub can't be reached.")),
+        ]
+        for (name, question) in questions {
+            let alert = question.alert
+            alert.window.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
+            alert.icon = NSImage(cgImage: try Self.icon(), size: NSSize(width: 64, height: 64))
+            alert.layout()
+            let view = try #require(alert.window.contentView)
+            let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            // macOS draws the ground of the window apart from what is on it.
+            let ground = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: ground)
+            NSColor(white: isDark ? 0.17 : 0.96, alpha: 1).setFill()
+            NSBezierPath(roundedRect: view.bounds, xRadius: 26, yRadius: 26).fill()
+            bitmap.draw(
+                in: view.bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: false,
+                hints: nil)
+            NSGraphicsContext.restoreGraphicsState()
+            let data = try #require(ground.representation(using: .png, properties: [:]))
+            try data.write(to: target.appending(path: "question-\(name)-\(isDark ? "dark" : "light").png"))
+        }
     }
 
     @Test("What a screen reader says, in its order")
@@ -286,13 +354,139 @@ struct ScreenshotTests {
 
     @Test("The icon of the app")
     func icon() throws {
+        let data = try #require(
+            NSBitmapImageRep(cgImage: Self.icon()).representation(using: .png, properties: [:]))
+        try data.write(to: URL(filePath: try #require(folder)).appending(path: "icon.png"))
+    }
+
+    private static func icon() throws -> CGImage {
         let icon = ZStack {
             RoundedRectangle(cornerRadius: 185, style: .continuous).fill(Color.hex(0x0f2a20))
             Mark().scaleEffect(20).environment(\.palette, .dark)
         }
         .frame(width: 824, height: 824).frame(width: 1024, height: 1024)
-        let image = try #require(ImageRenderer(content: icon).cgImage)
-        let data = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
-        try data.write(to: URL(filePath: try #require(folder)).appending(path: "icon.png"))
+        return try #require(ImageRenderer(content: icon).cgImage)
+    }
+}
+
+/// The edge and the three buttons that macOS gives a window.
+private struct WindowFrame: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .topLeading) {
+                HStack(spacing: 9) {
+                    ForEach([0xff5f57, 0xfebc2e, 0x28c840] as [UInt32], id: \.self) {
+                        Circle().fill(Color.hex($0)).frame(width: 14, height: 14)
+                    }
+                }
+                .padding(17)
+            }
+            .clipShape(.rect(cornerRadius: 18, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(scheme == .dark ? .white.opacity(0.2) : .black.opacity(0.2))
+            }
+    }
+}
+
+/// The parts that repeat on many screens, with their names.
+private struct PartsSheet: View {
+    /// One that is marked, one that is slow, and one with both a mark and a flag.
+    let frames: [FramesAsk.Frame]
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        Grid(alignment: .topLeading, horizontalSpacing: 28, verticalSpacing: 26) {
+            GridRow {
+                part("Mark", "Home plate with the seam of a ball. On a light ground it lies on green") {
+                    HStack(spacing: 18) {
+                        Mark().scaleEffect(2.6).frame(width: 60, height: 60)
+                        Mark().frame(width: 28, height: 28)
+                        Mark(isTemplate: true).frame(width: 18, height: 18).padding(6)
+                            .background(Color.hex(0xd3d5d3), in: .rect(cornerRadius: 4))
+                    }
+                }
+                part("Flaps", "Numbers on a scoreboard. Red is the part that renders now") {
+                    HStack(spacing: 4) {
+                        Flap(text: "1:18", width: 58)
+                        Flap(text: "1:12", width: 58)
+                        Flap(text: "1:19", width: 58, isLit: true)
+                        Flap(text: "", width: 58)
+                    }
+                }
+                part("Seam and ball", "How far a job is. Red is finished, and the ball is where it renders") {
+                    VStack(spacing: 14) {
+                        Seam(part: 0.4)
+                        Seam(part: 0.9)
+                    }
+                }
+            }
+            GridRow {
+                part("Lights", "Always with a word beside them") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        light(.good, "Passed, connected, up to date")
+                        light(.look, "Needs a look, or waits for you")
+                        light(.flagged, "A check has found something")
+                        light(.off, "Not checked")
+                    }
+                }
+                part("Buttons", "The filled one is the main one, or the chosen one of several") {
+                    HStack(spacing: 8) {
+                        Button("Approve and render the rest") {}.buttonStyle(PlainButton(isOn: true))
+                        Button("Pause") {}.buttonStyle(PlainButton())
+                        Button("Resume") {}.buttonStyle(PlainButton()).disabled(true)
+                    }
+                }
+                part("Chip", "Something about a job that nobody would expect") {
+                    Chip(text: "Re-rendering 2 frames")
+                }
+            }
+            GridRow {
+                part("Frames in the contact sheet", "The number and the render time stand below") {
+                    HStack(spacing: 10) {
+                        ForEach(frames, id: \.frame) { frame in
+                            SheetFrame(
+                                frame: frame, isPicked: false, side: 400, look: nil, mark: {}, open: {}
+                            ).frame(width: 104)
+                        }
+                    }
+                }
+                part("Loading", "Appears after a moment, as large as what comes") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Skeleton(width: 210)
+                        Skeleton(width: 150)
+                        WarmingUp(words: "Reading the frames")
+                    }
+                }
+                part("Rows", "A name and its value. What can't be read has no row") {
+                    VStack(spacing: 0) {
+                        Row("Average", "1:15 per frame")
+                        Row("Slowest", "3:27, frame 84", isPointedOut: true)
+                    }
+                }
+            }
+        }
+        .padding(28).frame(width: 1200, height: 620)
+        .font(.body13).foregroundStyle(palette.text).background { Stripes() }
+    }
+
+    private func part(_ name: String, _ words: String, @ViewBuilder _ content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).font(.text(15, .semibold))
+                Text(words).foregroundStyle(palette.quiet).fixedSize(horizontal: false, vertical: true)
+            }
+            content()
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(palette.box)
+    }
+    private func light(_ kind: Light.Kind, _ words: String) -> some View {
+        HStack(spacing: 8) {
+            Light(kind: kind)
+            Text(words)
+        }
     }
 }

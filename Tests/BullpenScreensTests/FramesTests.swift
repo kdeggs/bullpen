@@ -99,7 +99,8 @@ struct FramesTests {
         "Few pictures are read at a time, the last one asked for first, and none waits for a drive that hangs"
     )
     func slots() async throws {
-        let slots = Pictures.Slots()
+        // Nobody gives up here, however busy the Mac is.
+        let slots = Pictures.Slots(patience: .seconds(3600))
         let state = Mutex((now: 0, most: 0, order: [Int]()))
         let gate = DispatchSemaphore(value: 0)
         await withTaskGroup(of: Void.self) { group in

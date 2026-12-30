@@ -217,7 +217,7 @@ Agents can't post issues themselves unless the owner turns that on, because issu
 ### Updates
 
 - Bullpen can look for a new version on GitHub once a day, if the owner said yes to that at the first run or in Settings. Until then it looks only when somebody asks it to.
-- A new version shows in Settings, in the menu bar item and with `bullpen update`, along with what changed.
+- A new version shows in Settings, in the menu bar item and with `bullpen update`, along with what changed. Check for Updates in the menu of the app looks right away.
 - Nothing is installed until the owner says so, in the app or with `bullpen update`. When an agent asks, the owner approves in the app or its notification.
 - The app, the command and the service are updated together.
 - **An update waits for a safe moment.** No new job starts. A render pauses after the frame it is on, and a command that runs as one piece runs to its end. Scripts started with `bullpen turn` keep running, and their checkpoints work with the new version. Bullpen says what it waits for, and the update can be cancelled until it begins. Afterwards the queue resumes by itself.

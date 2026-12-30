@@ -1,15 +1,30 @@
+<div align="center">
+
+<img src="docs/images/logo.svg" alt="" width="112">
+
 # Bullpen
 
 **A render queue for Apple silicon Macs.**
 
-You're 80 frames into an animation when someone needs a still for review. Bullpen can render the still between two frames, then resume the animation. All 80 finished frames stay in place.
+[Install](#install) · [Start rendering](#start-rendering) · [Features](#features) · [Commands](#commands) · [AI agents](#scripts-and-ai-agents) · [Contributing](#contributing)
 
-The Mac app, Terminal, your scripts and AI agents share one render queue. A background service runs the jobs.
+[![License: MIT](https://img.shields.io/badge/license-MIT-1d7a4c)](LICENSE) ![macOS 26 or newer](https://img.shields.io/badge/macOS-26%2B-0f2a20) ![Apple silicon](https://img.shields.io/badge/Apple%20silicon-0f2a20)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/live-dark.png">
+  <img src="docs/images/live-light.png" alt="Bullpen renders frame 97 of 240 of a Blender animation, with about 2 hours 53 minutes left. A still comes next, after this frame, and two more jobs wait for approval or for memory." width="900">
+</picture>
+
+</div>
+
+You're 96 frames into an animation when someone needs a still for review. Bullpen can finish the current frame, render the still, then resume the animation. All 96 finished frames stay in place.
+
+Bullpen runs Blender, ffmpeg and any other renderer that works from the command line. The Mac app, Terminal, your scripts and AI agents share one queue. Jobs in the queue keep running when you close the window.
 
 > [!NOTE]
-> **Available from source.** The Mac app, the command and the background service work. There is no release to download yet, and features and commands may still change.
+> **Build it from source.** There is no release to download yet, and features and commands may still change.
 
-## Build and install Bullpen
+## Install
 
 You need an Apple silicon Mac with macOS 26 or newer, and Xcode 27.
 
@@ -19,63 +34,91 @@ cd bullpen
 make install
 ```
 
-That installs the command in `~/.local/bin` and the Mac app in `~/Applications`, for your account only. If `~/.local/bin` isn't in your `PATH`, it says how to add it. Then start the service, which waits in the background and starts again when you log in:
+This installs the `bullpen` command in `~/.local/bin` and the Mac app in `~/Applications`, for your account only. If it tells you to add `~/.local/bin` to your `PATH`, do that and open a new Terminal window.
+
+Then install the background service. It starts now, and whenever you log in:
 
 ```bash
 bullpen service install
 ```
 
-Already have a render script? Put `bullpen turn --` in front of it. It waits until the Mac has room, then runs the script in your terminal, unchanged:
+## Start rendering
+
+Open the Mac app and choose **New render**:
 
 ```bash
-bullpen turn -- ./render.sh
+open ~/Applications/Bullpen.app
 ```
 
-Or add the render to the queue. The service runs it, so you can close the window:
+Or queue a Blender animation from Terminal. Go to the folder with your scene, and use its name in place of `opening.blend`. The scene has to save an image sequence, not a video. The frames go to the output folder that is set in the scene:
 
 ```bash
 bullpen add -- blender -b opening.blend -a
 bullpen status
 ```
 
-The Mac app shows the queue, the frames, and what uses this Mac. Jobs in the queue keep running when you quit it:
+Already have a render script? Put `bullpen turn --` in front of it. Bullpen waits until the Mac has room, then runs your script unchanged, in this terminal. Keep the terminal open until it ends:
 
 ```bash
-open ~/Applications/Bullpen.app
+bullpen turn -- ./render.sh
 ```
 
 The first time a job needs a folder such as Documents, macOS asks whether Bullpen may open it.
 
-To take it off again, run `bullpen uninstall`. It removes the service, the command, the app, the queue with its history, the plug-ins, and the settings. Rendered frames stay.
-
-## What works today
-
-- **One render at a time on the GPU,** or more if you raise the limit. Jobs wait while memory is short, and every waiting job says why.
-- **Quick jobs.** A job that is estimated at five minutes or less can run between two frames of a longer render. You can change that limit, and how much of each hour quick jobs may use.
-- **Finished frames.** Bullpen checks each frame before it moves it into the output folder. PNG, JPEG, TIFF and OpenEXR files are read in full. Existing files are kept unless you allow replacing them. After a crash or a restart, a job that renders frame by frame resumes where it stopped.
-- **Retries.** A frame that fails is tried again, as often as you set. Then it is set aside, so the rest can finish. If three frames in a row fail on every retry, the job ends.
-- **Renders outside Bullpen.** It never touches renders that were started without it. It takes them into account, and holds its own jobs until there is room.
-- **Frame checks.** Bullpen flags damaged files, wrong sizes, transparent or solid frames, sudden jumps and unusually slow frames. `bullpen check <folder>` does the same for any image sequence.
-- **Re-render only what needs it.** Mark frames and re-render just those. The previous versions are kept.
-- **A history of every job,** by day, with filters. Look up an old render, its log and its frames.
-- **Test frames first.** A job can render a few frames and wait for your approval.
-- **Review and export.** Look through frames or a contact sheet, compare two versions with a wipe, play a sequence with sound, and export H.264, HEVC or ProRes 422 HQ.
-- **A Mac app** for all of this. It shows a new job's place in the queue before you add it, and the same job as a command. The menu bar and notifications tell you when something needs you.
-- **You decide how the Mac is shared:** what happens while you use it, hours for long renders, and when to stop on battery.
-
-To pause between frames, resume, or retry a single frame, Bullpen needs an image sequence and a way to render one frame at a time. Blender jobs have both, as long as the output is images and not a movie file. For other renderers, give the command for one frame:
+Bullpen can pause between frames, resume, and retry single frames when it knows how to render one frame at a time. For Blender it does. For another renderer, give the frame range and the command for one frame:
 
 ```bash
 bullpen add --frames 1-240 --to frames -- ./render.sh --frame {frame} --out {into}
 ```
 
-If loading the scene takes long, a [plug-in](docs/plugins.md) can keep it open between frames.
+Bullpen replaces `{frame}` with the frame number, and `{into}` with the folder where your script saves that frame. If the scene takes long to load, a [plug-in](docs/plugins.md) can keep it open between frames.
 
-## Use one command or all of them
+## Features
+
+### Share one Mac
+
+- **One render at a time on the GPU,** or two if you raise the limit. Jobs wait while memory is short, and every waiting job says why.
+- **Quick jobs.** A job estimated at five minutes or less can run between two frames of a longer render. You can change that limit, and how many minutes of each hour quick jobs get.
+- **Renders outside Bullpen.** Bullpen leaves other renders alone. When it sees one, it waits for room before it starts more work. It can't see a render that you start in Blender's own window.
+- **You decide how the Mac is shared:** what happens while you use it, hours for long renders, and when to stop on battery.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/new-dark.png">
+  <img src="docs/images/new-light.png" alt="A new Blender animation, fifth in the queue preview. Frames 1, 120 and 240 render first, for approval. The same job stands there as a Terminal command to copy." width="900">
+</picture>
+
+### Keep every finished frame
+
+- **Frame by frame.** Bullpen checks each frame before it moves it into the output folder, and reads PNG, JPEG, TIFF and OpenEXR files in full. Files that are there already stay, unless you allow replacing them, and then the previous versions are kept. After a crash or a restart, the job resumes with the frames that are missing.
+- **Retries.** You choose how often a failed frame is tried again. If it still fails, it is set aside, so the rest can finish. If three frames in a row fail every time, the job ends.
+- **Test frames first.** A job can render a few frames and wait for your approval.
+- **A history of every job,** by day, with filters. Look up an old render, its log and its frames.
+
+### Look at the frames
+
+- **Frame checks.** Bullpen flags damaged files, wrong sizes, transparent or solid frames, sudden jumps and unusually slow frames. `bullpen check <folder>` checks any numbered image sequence, also one that was rendered without Bullpen, and names missing frames.
+- **Re-render only what needs it.** Mark frames and re-render just those. The previous versions are kept.
+- **Review and export.** Look through frames or a contact sheet, compare two versions with a wipe, play a sequence with audio, and export H.264, HEVC or ProRes 422 HQ.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/sheet-dark.png">
+  <img src="docs/images/sheet-light.png" alt="A contact sheet of 96 finished frames with their render times. Two frames are marked for re-render, and frame 84 is flagged as slow." width="900">
+</picture>
+
+### Know when it needs you
+
+The menu bar shows what is rendering, when it should finish and what comes next. Notifications tell you when a job is completed, fails or needs your approval. You can answer requests in both.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/menu-dark.png">
+  <img src="docs/images/menu-light.png" alt="The menu bar panel shows the running render and the next job. A request from Codex to change the order can be answered here, and three test frames wait for review." width="300">
+</picture>
+
+## Commands
 
 | To | Run |
 | --- | --- |
-| Only wait until the Mac has room, then run your own script | `bullpen turn -- ./render.sh` |
+| Run your own script in this terminal, once the Mac has room | `bullpen turn -- ./render.sh` |
 | Queue a command and follow its progress and log | `bullpen run -- <command>` |
 | Put a job in the queue | `bullpen add -- <command>` |
 | Follow a render that's already running | `bullpen watch <folder>` |
@@ -83,29 +126,35 @@ If loading the scene takes long, a [plug-in](docs/plugins.md) can keep it open b
 | Wait for a job in a script | `bullpen wait <job> --timeout 9m` |
 | Export a video from an image sequence | `bullpen export <folder> --fps 24 --format h264:1080p` |
 | See how the Mac is doing | `bullpen mac` |
-| Change how the Mac is shared | `bullpen settings` |
+| See the limits, or change one | `bullpen settings`, `bullpen settings memory-free 4GB` |
 | Check for updates | `bullpen update` |
 
-`bullpen --help` lists all commands, and `bullpen <command> --help` the options of one. Most take `--json`.
+`bullpen --help` lists all commands, and `bullpen <command> --help` lists the options of one. Most commands take `--json`.
 
 ## Scripts and AI agents
 
-Jobs from agents share your queue and its limits. You can ask an agent to use Bullpen, or leave it the choice. `bullpen guide` tells any agent how, and the same text is a [skill](skills/bullpen/SKILL.md) for Claude Code and Codex:
+Jobs from agents share your queue and its limits. When an agent wants to stop somebody else's job or move ahead of it, it has to ask. You decide in the app, its menu bar panel or the notification.
+
+Any agent can read how to use Bullpen with `bullpen guide`. To install the same text as a [skill](skills/bullpen/SKILL.md) for Claude Code or Codex, run the line for your agent:
 
 ```bash
 bullpen agents on claude-code
 bullpen agents on codex
 ```
 
-To have it used in one project only, write this in its `AGENTS.md` or `CLAUDE.md` instead: *Before you render anything, run `bullpen guide` and follow it.* See [how agents fit in](docs/agents.md).
+For one project only, put this in its `AGENTS.md` or `CLAUDE.md` instead: *Before you render anything, run `bullpen guide` and follow it.* See [how agents fit in](docs/agents.md).
 
 ## How it fits together
 
-The command talks to one background service through a [documented interface](docs/protocol.md), and so does the app. The [specification](docs/spec.md) says what the first release has to do. The [architecture](docs/architecture.md) and the [design decisions](docs/decisions/README.md) explain the rest.
+The app and the command talk to the same background service through a [documented interface](docs/protocol.md). See the [architecture](docs/architecture.md), the [design decisions](docs/decisions/README.md) and the [specification](docs/spec.md).
+
+## Uninstall
+
+Run `bullpen uninstall`. It removes the service, the command, the app, the queue with its history, the plug-ins, and the settings. Rendered frames stay. While jobs haven't ended, it stops and says how to cancel them.
 
 ## Contributing
 
-Bug reports, ideas and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md).
+Bug reports, ideas and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md). Found a security problem? [SECURITY.md](SECURITY.md) says how to report it in private.
 
 ## License
 

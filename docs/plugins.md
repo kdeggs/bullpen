@@ -4,7 +4,7 @@ A plug-in adds frame-by-frame support for another render program. Jobs with it c
 
 It is a folder with a manifest, `plugin.json`, and a driver, which is a program in any language. Bullpen starts the driver in place of the render program, with the command of the job as arguments, and then requests one frame at a time.
 
-You may not need one. If your program can render a single frame from the command line and starts quickly, [give Bullpen the command for one frame](../README.md#what-works-today). A plug-in pays off when loading the scene takes long, because the driver can keep it in memory between frames.
+You may not need one. If your program can render a single frame from the command line and starts quickly, [give Bullpen the command for one frame](../README.md#start-rendering). A plug-in pays off when loading the scene takes long, because the driver can keep it in memory between frames.
 
 ## Try the sample
 
