@@ -66,6 +66,10 @@ struct FrameSetTests {
         let took = try clock.measure { read = try FrameSet(parsing: text) }
         #expect(read == uneven)
         #expect(took < .seconds(10), "\(took)")
+        // The way people and scripts write them.
+        let spaced = text.replacing(",", with: ", ")
+        let slower = try clock.measure { read = try FrameSet(parsing: spaced) }
+        #expect(read == uneven && slower < .seconds(10), "\(slower)")
     }
 
     @Test("Writing and reading gives the same set, whatever the gaps")

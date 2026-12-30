@@ -91,7 +91,7 @@ The driver leads a process group of its own. Programs that it starts should stay
 
 ## Messages
 
-Each message is one JSON object on one line, in UTF-8, with a line break at the end. Send it at once, and don't leave it in a buffer. A line can have up to 16 MB. Bullpen skips lines that aren't JSON and events it doesn't know. Read its messages with a JSON parser: the order of the keys can change, and a path can come as `\/shots\/frames`. Your driver should ignore keys it doesn't know, too.
+Each message is one JSON object on one line, in UTF-8, with a line break at the end. Send it at once, and don't leave it in a buffer. A line can have up to 16 MB. Bullpen skips events it doesn't know and lines that don't begin with `{`. A line that does and isn't valid JSON, for example with `NaN` or text that isn't UTF-8, counts as a failure. Read its messages with a JSON parser: the order of the keys can change, and a path can come as `\/shots\/frames`. Your driver should ignore keys it doesn't know, too.
 
 ### From Bullpen
 
@@ -126,17 +126,17 @@ Every key but `event` can be left out. Leave out what you don't know, and never 
 | `program` | Name and version of the render program, such as `"Sampler 1.0"` |
 | `first`, `last`, `step` | Whole numbers of up to 1,048,574: the frames of the scene, 1,000,000 of them at most. `step` is 1 if it is missing. A job that names its own frames doesn't use them |
 | `folder` | Where the scene would save its frames, as a whole path. A job with `--to` doesn't use it |
-| `files` | Whole paths of the scene and everything it reads, the scene first. Bullpen notices when one of the first 20,000 changes |
+| `files` | Whole paths of the scene and everything it reads, the scene first. Bullpen notices when one of the first 20,000 changes, or fewer if their paths are longer than 2 MB together |
 | `width`, `height` | Whole numbers, in pixels |
 | `sizeOfEveryFile` | `true` if every file that is saved has exactly this width and height. A frame with another size then counts as failed |
 | `format` | Such as `"PNG"` |
 | `bitDepth` | A whole number of bits per channel, such as 16 |
-| `fps` | Frame rate |
+| `fps` | Frame rate, up to 1,000 |
 | `engine` | The renderer inside the program, if it has more than one |
 | `samples` | A whole number: samples per pixel |
 | `device` | `"GPU"`, `"CPU"` or `"GPU and CPU"` |
 | `noiseThreshold`, `denoiser`, `shutter`, `color` | A number, a text, a number (the part of a frame that the shutter is open) and a text. Shown with the settings of the scene |
-| `look`, `lookName` | For files that hold light, such as OpenEXR: the whole path of a picture that says how the scene shows it, and the name of that view, such as `"AgX, Punchy"`. [Decision 0008](decisions/0008-blender-writes-down-its-own-look.md) describes the picture. Save it in the folder that `BULLPEN_LOOKS` names, under a name that changes with its contents |
+| `look`, `lookName` | For files that hold light, such as OpenEXR: the whole path of a picture that says how the scene shows it, and the name of that view, such as `"AgX, Punchy"`. [Decision 0008](decisions/0008-blender-writes-down-its-own-look.md) describes the picture. Save it in the folder that `BULLPEN_LOOKS` names, under a name that changes with its contents. A picture anywhere else isn't used |
 
 Without frames from the scene or from the job, the job fails and asks for a range. The same goes for the output folder.
 

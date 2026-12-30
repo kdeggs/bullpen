@@ -96,7 +96,7 @@ extension FrameSet {
             if part.isEmpty {
                 throw text.allSatisfy({ $0.isWhitespace || $0 == "," }) ? .empty : .notAFrame(String(piece))
             }
-            guard let (start, end, step) = Self.plain(piece.utf8) ?? Self.spaced(part) else {
+            guard let (start, end, step) = Self.plain(part.utf8) ?? Self.spaced(part) else {
                 throw .notAFrame(String(part))
             }
             guard start <= end else { throw .backwards(String(part)) }
