@@ -73,18 +73,54 @@ struct QueueTests {
         #expect(try actions(.rendering, 9, "Pausing after this frame") == ["Keep rendering"])
         #expect(try actions(.rendering, nil) == ["Cancel job"], "a command has no frame to stop after")
         #expect(try actions(.finished).isEmpty && actions(.cancelled) == ["Resume"])
+        let turn = try pretendJob(1, "Script", .cancelled) { $0.log = nil }
+        #expect(JobScreen.actions(for: turn).isEmpty, "only its own terminal can start it again")
         let service = try busyQueue()
         let queue = Queue(service)
         await queue.look()
         func cancelled() -> Int {
             service.state.withLock { state in state.changes.count { $0.contains("cancel") } }
         }
+        var asked: [String] = []
+        queue.confirms = { question, loss in
+            asked.append("\(question) \(loss)")
+            return asked.count > 1
+        }
         let atWork = try #require(queue.rendering.first)
         await queue.cancel(atWork)
-        #expect(queue.asksToCancel?.job == atWork.job && cancelled() == 0)
-        queue.asksToCancel = nil
+        #expect(asked.count == 1 && cancelled() == 0, "kept")
+        #expect(asked.first?.hasPrefix("Cancel Opening shot? The frame that is rendering is lost.") == true)
+        // What the button still shows doesn't count.
+        var old = atWork
+        old.state = .waiting
+        await queue.cancel(old)
+        #expect(asked.count == 2 && cancelled() == 1)
         await queue.cancel(try #require(queue.waiting.first))
-        #expect(queue.asksToCancel == nil && cancelled() == 1)
+        #expect(asked.count == 2 && cancelled() == 2, "it has nothing to lose")
+    }
+
+    @Test("Before a job is cancelled, somebody hears what it would lose")
+    func losses() throws {
+        func loss(_ state: JobReport.State, _ change: (inout JobReport) -> Void = { _ in }) -> String? {
+            Wording.lossOfCancelling(
+                pretendJob(1, "Shot", state) {
+                    ($0.framesTotal, $0.startedAt) = (9, Date())
+                    change(&$0)
+                })
+        }
+        for state in [JobReport.State.paused, .waiting, .held, .needsApproval, .pausedForJob, .cancelled] {
+            #expect(loss(state) == nil)
+        }
+        #expect(loss(.rendering)?.contains("All finished frames stay") == true)
+        #expect(loss(.waiting) { $0.isAtWork = true }?.contains("frame that is rendering is lost") == true)
+        for state in [JobReport.State.rendering, .waiting] {
+            let piece = loss(state) { ($0.framesTotal, $0.isAtWork) = (nil, true) }
+            #expect(piece == "Its program ends now, and unsaved work is lost.")
+        }
+        for state in [JobReport.State.paused, .pausedForJob, .rendering] {
+            #expect(loss(state) { $0.log = nil }?.contains("only start it again in its own terminal") == true)
+        }
+        #expect(loss(.waiting) { ($0.log, $0.startedAt) = (nil, nil) } == nil, "it hasn't begun")
     }
 
     @Test("A click on a frame time shows that frame, and the newest one comes back")

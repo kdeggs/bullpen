@@ -28,6 +28,7 @@ struct ContrastTests {
             if name != "stage" { #expect(contrast(palette.quiet, ground) >= 4.5, "quiet text on \(name)") }
         }
         #expect(contrast(palette.quietOnStage, palette.stage) >= 4.5)
+        #expect(contrast(palette.flagged, palette.stage) >= 4.5, "a slow render time")
         for ground in [palette.panel, palette.box] {
             #expect(contrast(palette.amber, ground) >= 4.5, "a warning")
             #expect(contrast(palette.flagged, ground) >= 4.5, "a value that is pointed out")
@@ -37,6 +38,9 @@ struct ContrastTests {
         }
         #expect(contrast(palette.panel, palette.text) >= 4.5, "the chosen button")
         for part in [0xb32a2a, 0xc93232] { #expect(contrast(.white, .hex(UInt32(part))) >= 4.5) }
+        if palette == .dark {
+            #expect(contrast(palette.flagged, palette.bar) >= 1.7, "a slow frame in the chart")
+        }
         // Lines and lights need less, because words stand beside them.
         for shape in [palette.red, palette.green, palette.bar] {
             #expect(contrast(shape, palette.stage) >= 3 || contrast(shape, palette.box) >= 3)

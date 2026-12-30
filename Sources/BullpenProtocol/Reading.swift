@@ -45,6 +45,8 @@ public enum Reading {
     public static func upper(_ words: String) -> String { words.prefix(1).uppercased() + words.dropFirst() }
 
     /// Not from a person or a plain script, so somebody can answer it with a wish.
+    /// A script that waits for its turn in a terminal of its own. Only that terminal can start it again.
+    public static func isTurn(_ job: JobReport) -> Bool { job.log == nil }
     public static func isFromAgent(_ job: JobReport) -> Bool { !["You", "Script"].contains(job.submittedBy) }
 
     public static func basis(_ basis: TimeLeft.Basis) -> String {

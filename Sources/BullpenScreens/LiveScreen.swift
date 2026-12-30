@@ -164,7 +164,8 @@ struct JobScreen: View {
         switch job.state {
         // The rest of the choices stand beside the test frames.
         case .needsApproval: [("Approve test frames", .approve)]
-        case .failed, .cancelled: [("Resume", .resume)]
+        // Only its own terminal can start a script again.
+        case .failed, .cancelled: Reading.isTurn(job) ? [] : [("Resume", .resume)]
         case .finished: []
         case .paused, .held: [("Resume", .resume), ("Cancel job", .cancel)]
         // A command in one piece has no frame to stop after.

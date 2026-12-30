@@ -36,7 +36,7 @@ struct Palette: Equatable {
         button: .hex(0x1a3d30), selected: .hex(0x1a3d30), line: .hex(0x28493c), text: .hex(0xededea),
         quiet: .hex(0xa9bdb3), quietOnStage: .hex(0xa5aaa7), red: .hex(0xe03a3a), amber: .hex(0xf0b45c),
         flagged: .hex(0xff7d6b),
-        green: .hex(0x6cc497), bar: .hex(0x87918c), chartFill: .hex(0x16372b), stitchLeft: .hex(0x4a4d4c),
+        green: .hex(0x6cc497), bar: .hex(0x6f7974), chartFill: .hex(0x16372b), stitchLeft: .hex(0x4a4d4c),
         flapTop: .hex(0x0b2018), flapBottom: .hex(0x0f2a20), flapFold: .black.opacity(0.55))
 
     static let light = Palette(

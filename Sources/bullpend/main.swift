@@ -44,7 +44,7 @@ do {
     let store = try Store(folder: home.folder)
     let workshop = try Workshop(
         home: home, store: store, environment: ProcessInfo.processInfo.environment)
-    let settings = try Settings(from: store, totalMemory: FreeMemory.now()?.total)
+    let settings = try Settings(from: store, totalMemory: Int64(ProcessInfo.processInfo.physicalMemory))
     let engine = try Engine(store: store, settings: settings) { try workshop.stage($0) }
     let listener = try Listener(home.socket)
     let macmon = Bundle.main.executableURL?.resolvingSymlinksInPath().deletingLastPathComponent()

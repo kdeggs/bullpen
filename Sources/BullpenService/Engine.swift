@@ -1893,6 +1893,10 @@ public actor Engine {
         }
         if job.placement != .automatic { report.placement = job.placement }
         report.rerenders = job.framesAgain?.count
+        let isAtWork =
+            active[job.id].map { $0.mustRender || $0.isLeaving }
+            ?? leftOver[job.id].map { !$0.isStandingStill }
+        if isAtWork == true, !job.state.hasEnded { report.isAtWork = true }
         if job.state.hasEnded, job.findings.wentOn != true, let start = job.startedAt, let end = job.endedAt {
             report.took = end.timeIntervalSince(start)
         }

@@ -37,6 +37,8 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 - Several frames at once: choose them with Command or Shift, and mark them together.
 - Placeholders while something loads, in the size of what comes, and screens that somebody has seen are there at once.
 - The menu bar panel shows every render that runs, and any of them large.
+- Cancel for every job in the app. If something would be lost, it says what and asks first.
+- Flagged and slow frames in a color of their own, apart from marked ones.
 - At most 2 GPU jobs at once, with what it can cost before somebody raises it from 1.
 - Free memory to keep starts at a quarter of the Mac's memory, 8 GB at most, and can't go below 2 GB.
 - Changes for an agent: say what should be different, also while its job renders. The agent reads it when it looks at the job.

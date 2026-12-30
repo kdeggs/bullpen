@@ -96,6 +96,10 @@ struct SettingsTests {
         let store = try Store(folder: folder)
         let settings = try Settings(from: store, totalMemory: Int64(total) << 30)
         #expect(settings.limits.memoryToKeepFree == Int64(kept) << 30)
+        var all = settings
+        #expect(throws: Problem.self) { try all.set("memory-free", to: "\(total)GB") }
+        try store.set("memory-free", to: "\(total)GB")
+        #expect(try Settings(from: store, totalMemory: Int64(total) << 30) == settings, "nothing could start")
         // What the owner chose counts more.
         try store.set("memory-free", to: "3GB")
         #expect(try Settings(from: store, totalMemory: Int64(total) << 30).limits.memoryToKeepFree == 3 << 30)

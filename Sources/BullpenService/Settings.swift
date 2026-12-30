@@ -62,6 +62,8 @@ public struct Settings: Hashable, Sendable {
     public var hours: Hours?
     /// Whether frames that the checks find something wrong with render again by themselves, once.
     public var rerendersFlagged = false
+    /// Of this Mac. It isn't a setting, but it limits one.
+    var totalMemory: Int64?
     /// How long versions stay that newer frames have replaced. `nil` keeps them until somebody moves them away.
     public var keepsReplacedDays: Int?
     /// After a GPU reset, nothing starts for this many seconds.
@@ -206,11 +208,14 @@ extension Settings {
                 return true
             }),
         Key(
-            name: "memory-free", title: "Free memory to keep", hint: "at least 2GB, such as 8GB",
+            name: "memory-free", title: "Free memory to keep",
+            hint: "at least 2GB and less than this Mac has, such as 8GB",
             typed: { TypedAmount.text($0.limits.memoryToKeepFree, step: 1024) },
             shown: { Words.memory($0.limits.memoryToKeepFree) },
             set: { settings, text in
-                guard let bytes = TypedAmount.bytes(text, step: 1024), bytes >= leastMemoryToKeepFree
+                guard let bytes = TypedAmount.bytes(text, step: 1024), bytes >= leastMemoryToKeepFree,
+                    // Nothing could ever start.
+                    settings.totalMemory.map({ bytes < $0 }) ?? true
                 else { return false }
                 settings.limits.memoryToKeepFree = bytes
                 return true
@@ -433,6 +438,7 @@ extension Settings {
     /// - Parameter totalMemory: Of this Mac, for how much of it to keep free until the owner says so.
     public init(from store: Store, totalMemory: Int64? = nil) throws {
         self.init()
+        self.totalMemory = totalMemory
         if let totalMemory {
             limits.memoryToKeepFree = Limits.usualMemoryToKeepFree(total: totalMemory)
         }

@@ -568,16 +568,15 @@ public final class Queue {
         await change { try await $0.ask(ControlAsk(job: job, action: action, sender: Self.person, why: why)) }
     }
 
-    /// The job that somebody wants to cancel while its program runs, until they have confirmed it.
-    var asksToCancel: JobReport?
-    /// Cancels a job that stands still right away, because it keeps its frames and can be resumed. One that is at work would
-    /// lose something.
+    /// Asks whoever cancels a job that would lose something.
+    @ObservationIgnored var confirms: @MainActor (_ question: String, _ loss: String) -> Bool = Cancelling
+        .isSure
+    /// A job that stands still between frames keeps them and can be resumed, so nobody has to confirm that.
     func cancel(_ job: JobReport) async {
-        if Wording.lossOfCancelling(job) != nil {
-            asksToCancel = job
-        } else {
-            await control(job.job, .cancel)
-        }
+        // It may have started since the button was drawn.
+        let now = everyJob.first { $0.job == job.job } ?? job
+        if let loss = Wording.lossOfCancelling(now), !confirms("Cancel \(now.name)?", loss) { return }
+        await control(job.job, .cancel)
     }
 
     /// Asks GitHub now.

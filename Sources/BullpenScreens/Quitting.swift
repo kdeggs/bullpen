@@ -1,5 +1,19 @@
 import AppKit
 
+/// The question before a job is cancelled that would lose something. It stands on its own, because the menu of the app
+/// also works without a window.
+@MainActor enum Cancelling {
+    static func isSure(_ question: String, _ loss: String) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = question
+        alert.informativeText = loss
+        alert.addButton(withTitle: "Keep Job")
+        alert.addButton(withTitle: "Cancel Job").hasDestructiveAction = true
+        NSApplication.shared.activate()
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+}
+
 /// Jobs go on without the app, because the service runs them. A video that this app exports would end with it.
 @MainActor public enum Quitting {
     /// Asks only if something would be lost, and doesn't leave half a video behind.
