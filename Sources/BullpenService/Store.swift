@@ -539,6 +539,8 @@ public final class Store: @unchecked Sendable {
                 SELECT job, frame FROM frame WHERE state = 'done' AND files = ? AND job IN (
                     SELECT id FROM job WHERE \(Self.place) = (SELECT \(Self.place) FROM job WHERE id = ?))
                 """, [.text(try Self.json(frame.files)), Self.value(frame.job)])
+            // The history shows the newest frame of each job.
+            endedChanges += 1
             try database.together {
                 for row in rows {
                     let job = JobID(try row.integer("job"))
@@ -669,6 +671,40 @@ public final class Store: @unchecked Sendable {
                     Self.value(frame.job), .integer(Int64(frame.frame)), .text(frame.digest ?? ""),
                     look.map { .text(try! Self.json($0)) } ?? .null,
                 ])
+        }
+    }
+
+    /// Forgets how the frames of old jobs look, which is nearly all that the queue file holds about a frame. Whoever opens such
+    /// a job has them looked at again. The file keeps its size, and new frames take the room.
+    ///
+    /// Only for jobs that are over in every way: each frame was looked at, and no command waits for that.
+    func forgetLooks(endedBefore day: Date, except: Set<JobID>) throws {
+        let old = try locked {
+            try $0.run(
+                """
+                SELECT id FROM job WHERE endedAt < ? AND state IN ('finished', 'failed', 'cancelled')
+                AND json_extract(findings, '$.isCommandDue') IS NULL
+                AND EXISTS (SELECT 1 FROM look WHERE look.job = job.id)
+                AND NOT EXISTS (SELECT 1 \(Self.withLooks) WHERE frame.job = job.id AND \(Self.isToSee))
+                """, [Self.value(day)]
+            ).map { JobID(try $0.integer("id")) }
+        }
+        for job in old where !except.contains(job) {
+            // Whether a check sends frames back is settled by now. Otherwise it would want to see all of them again.
+            try change(job) { if $0.state.hasEnded { $0.findings.sendsBack = nil } }
+            // In parts, so that nobody has to wait for a long job.
+            var isMore = true
+            while isMore {
+                isMore = try locked { database in
+                    try !database.run(
+                        """
+                        DELETE FROM look WHERE job = ?1 AND frame IN
+                        (SELECT frame FROM look WHERE job = ?1 LIMIT 2000) RETURNING frame
+                        """, [Self.value(job)]
+                    ).isEmpty
+                }
+            }
+            locked { _ in frameChanges[job, default: 0] += 1 }
         }
     }
 

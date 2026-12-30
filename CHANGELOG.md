@@ -39,6 +39,7 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 - The menu bar panel shows every render that runs, and any of them large.
 - History: every job that has ended, by day, with filters, in the app and with `bullpen history`. Jobs can be taken off the lists, and their frames stay.
 - The search field says what it finds.
+- Bullpen's own data stops growing with old jobs: two weeks after one has ended, it forgets the small pictures that its checks compare.
 - Cancel for every job in the app. If something would be lost, it says what and asks first.
 - Flagged and slow frames in a color of their own, apart from marked ones.
 - At most 2 GPU jobs at once, with what it can cost before somebody raises it from 1.
