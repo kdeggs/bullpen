@@ -88,6 +88,11 @@ enum Wording {
         return "Rendering outside Bullpen: \(names)"
     }
 
+    /// For a job without any. One that has ended won't get more.
+    static func noFrames(_ job: JobReport?) -> String {
+        job?.hasEnded == true ? "No finished frames" : "No finished frames yet"
+    }
+
     /// What somebody loses who cancels a job now. `nil` if that is nothing.
     static func lossOfCancelling(_ job: JobReport) -> String? {
         guard !job.hasEnded else { return nil }

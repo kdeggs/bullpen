@@ -85,7 +85,7 @@ struct MacCommand: AsyncParsableCommand {
 struct SettingsCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "settings", abstract: "Show or change limits.",
-        discussion: "  bullpen settings memory-free 12GB")
+        discussion: "  bullpen settings memory-free 4GB")
     @Argument(help: "The setting to show or change.") var name: String?
     @Argument(help: "Its new value.") var value: String?
     @OptionGroup var common: Common
@@ -96,7 +96,7 @@ struct SettingsCommand: AsyncParsableCommand {
         if common.json { return try printJSON(answer) }
         let style = Style.usual()
         Out.line(Self.text(answer, style))
-        if name == nil { Out.line("\n\(style.dim("To change one:  "))bullpen settings memory-free 12GB") }
+        if name == nil { Out.line("\n\(style.dim("To change one:  "))bullpen settings memory-free 4GB") }
     }
 
     static func text(_ answer: SettingsAsk.Answer, _ style: Style) -> String {

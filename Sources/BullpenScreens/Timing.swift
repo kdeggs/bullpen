@@ -91,7 +91,9 @@ struct TimingView: View {
     }
     private func bar(of frame: Int) -> Int? { timing.bars.firstIndex { $0.frames.contains(frame) } }
     private var index: Int? { picked.flatMap(bar) ?? newest }
-    private var words: String { index.flatMap(timing.words) ?? "No frame times yet" }
+    private var words: String {
+        index.flatMap(timing.words) ?? (job.hasEnded ? "No frame times" : "No frame times yet")
+    }
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 18) {

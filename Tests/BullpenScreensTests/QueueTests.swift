@@ -99,6 +99,12 @@ struct QueueTests {
         #expect(asked.count == 2 && cancelled() == 2, "it has nothing to lose")
     }
 
+    @Test("Only a job that goes on has no frames yet")
+    func noFrames() throws {
+        #expect(try Wording.noFrames(pretendJob(1, "Shot", .rendering)) == "No finished frames yet")
+        #expect(try Wording.noFrames(pretendJob(1, "Shot", .failed)) == "No finished frames")
+    }
+
     @Test("Before a job is cancelled, somebody hears what it would lose")
     func losses() throws {
         func loss(_ state: JobReport.State, _ change: (inout JobReport) -> Void = { _ in }) -> String? {

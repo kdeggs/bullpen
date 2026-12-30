@@ -94,7 +94,7 @@ struct FrameView: View {
         }
         if isLoading { return "The last frame is loading" }
         if shownFrame?.file != nil { return "The last frame can't be shown" }
-        return job.framesTotal == nil ? "This job has no frames to show" : "No finished frames yet"
+        return job.framesTotal == nil ? "This job has no frames to show" : Wording.noFrames(job)
     }
 
     // MARK: Facts

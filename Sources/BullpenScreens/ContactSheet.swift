@@ -67,7 +67,7 @@ struct ContactSheet: View {
             }
             .overlay {
                 if list.shown.isEmpty {
-                    Text(list.all.isEmpty ? "No finished frames yet" : "No frames match this filter")
+                    Text(list.all.isEmpty ? Wording.noFrames(queue.shown) : "No frames match this filter")
                         .foregroundStyle(palette.quietOnStage)
                 }
             }
