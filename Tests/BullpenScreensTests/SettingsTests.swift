@@ -1,3 +1,4 @@
+import BullpenCore
 import BullpenProtocol
 import Foundation
 import Testing
@@ -18,36 +19,42 @@ struct SettingsTests {
         await queue.set("gpu-jobs", to: "2")
         #expect(queue.settings["gpu-jobs"]?.value == "2" && queue.settings.count == 16)
         #expect(queue.problem == nil, "whoever sits at the app is the owner")
-        service.state.withLock { $0.refusal = Problem(.badRequest, "gpu-jobs takes a number from 1 to 8") }
+        service.state.withLock { $0.refusal = Problem(.badRequest, "gpu-jobs takes 1 or 2") }
         await queue.set("gpu-jobs", to: "9")
         #expect(queue.settings["gpu-jobs"]?.value == "2")
         var mac = MacReport(system: "", memoryTotalBytes: 1, memoryAvailableBytes: 1)
-        mac.gpuCores = 20
-        #expect(SettingsScreen.gpuWords(mac, most: 2) == "Up to 2 on this Mac, for its 20 GPU cores")
+        #expect(
+            SettingsScreen.gpuWords(mac, most: 2) == "Up to 2 can share the GPU, and each gets slower")
+        mac.gpuResetAt = Date()
+        #expect(SettingsScreen.gpuWords(mac, most: 2).contains(". The GPU was reset last "))
         #expect(SettingsScreen.priceOfMore(resetWait: "2m").contains("waits 2 min and goes back to one"))
         #expect(SettingsScreen.priceOfMore(resetWait: "off").contains("then goes back to one"))
-        #expect(queue.problem == "gpu-jobs takes a number from 1 to 8")
+        #expect(queue.problem == "gpu-jobs takes 1 or 2")
     }
 
     @Test(
         "Steps go up and down on a grid, and stop at the ends",
         arguments: [
-            ("gpu-jobs", "1", "2", nil), ("gpu-jobs", "8", nil, "7"), ("memory-free", "8GB", "9GB", "7GB"),
-            ("memory-free", "8.5GB", "9GB", "8GB"), ("memory-free", "0GB", "1GB", nil),
+            ("gpu-jobs", "1", "2", nil), ("gpu-jobs", "2", nil, "1"), ("memory-free", "8GB", "9GB", "7GB"),
+            ("memory-free", "8.5GB", "9GB", "8GB"), ("memory-free", "2GB", "3GB", nil),
+            ("memory-free", "2.5GB", "3GB", "2GB"),
             ("disk-free", "55GB", "60GB", "50GB"), ("quick-job", "5m", "6m", "4m"),
             ("quick-job", "90s", "2m", "1m"),
-            ("quick-job", "1h", "61m", "59m"), ("quick-job", "30s", "1m", nil), ("gpu-jobs", "9", nil, "8"),
+            ("quick-job", "1h", "61m", "59m"), ("quick-job", "30s", "1m", nil), ("gpu-jobs", "3", nil, "2"),
             ("quick-share", "0s", "1m", nil),
         ] as [(String, String, String?, String?)])
     func steps(_ name: String, _ value: String, _ up: String?, _ down: String?) {
         let kind: NumberSetting =
             switch name {
-            case "gpu-jobs": .count(name, in: 1...8)
-            case "memory-free": .gigabytes(name, step: 1, 1024)
+            case "gpu-jobs": .count(name, in: 1...2)
+            case "memory-free": .gigabytes(name, from: Limits.leastMemoryToKeepFree, step: 1, 1024)
             case "disk-free": .gigabytes(name, step: 10, 1000)
             case "quick-job": .minutes(name, in: 1...1440)
             default: .minutes(name, in: 0...60)
             }
+        let small = NumberSetting.gigabytes(
+            "memory-free", from: Limits.leastMemoryToKeepFree, to: 6 << 30, step: 1, 1024)
+        #expect(small.next(after: "5GB", up: true) == "6GB" && small.next(after: "6GB", up: true) == nil)
         #expect(kind.next(after: value, up: true) == up)
         #expect(kind.next(after: value, up: false) == down)
     }

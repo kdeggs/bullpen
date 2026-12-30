@@ -124,7 +124,7 @@ struct RealUpdateTests {
         try make("0.0.9", at: app, service: good)
         #expect(try bullpen("service", "install").code == 0)
         for (name, value) in [
-            ("memory-free", "1MB"), ("in-use", "no-limits"), ("disk-free", "1MB"), ("battery", "off"),
+            ("memory-free", "2GB"), ("in-use", "no-limits"), ("disk-free", "1MB"), ("battery", "off"),
         ] {
             _ = try await ask(SettingsAsk(name: name, value: value))
         }

@@ -68,7 +68,10 @@ struct SettingsScreen: View {
             if queue.settings.isEmpty { AfterAMoment { VStack(spacing: 0) { SkeletonLines(count: 3) } } }
             gpuJobs
             number(
-                .gigabytes("memory-free", step: 1, 1024), "Free memory to keep",
+                .gigabytes(
+                    "memory-free", from: Limits.leastMemoryToKeepFree,
+                    to: (queue.mac?.memoryTotalBytes).map(Limits.mostMemoryToKeepFree), step: 1, 1024),
+                "Free memory to keep",
                 "Jobs wait if starting them would leave less")
             number(
                 .gigabytes("disk-free", step: 10, 1000), "Free disk space to keep",
@@ -77,7 +80,9 @@ struct SettingsScreen: View {
     }
 
     /// How many this Mac allows.
-    private var mostGPUJobs: Int { queue.settings["gpu-jobs"]?.most.flatMap(Int.init) ?? 8 }
+    private var mostGPUJobs: Int {
+        queue.settings["gpu-jobs"]?.most.flatMap(Int.init) ?? Limits.mostGraphicsJobs
+    }
 
     @ViewBuilder private var gpuJobs: some View {
         if let setting = queue.settings["gpu-jobs"] {
@@ -114,9 +119,9 @@ struct SettingsScreen: View {
     }
 
     static func gpuWords(_ mac: MacReport?, most: Int) -> String {
-        let limit = mac?.gpuCores.map { "Up to \(most) on this Mac, for its \($0) GPU cores" }
         let reset = mac?.gpuResetAt.map { "The GPU was reset last \(Reading.day($0))" }
-        return [limit, reset].compactMap(\.self).joined(separator: ". ")
+        return ["Up to \(most) can share the GPU, and each gets slower", reset].compactMap(\.self).joined(
+            separator: ". ")
     }
     static func priceOfMore(resetWait: String?) -> String {
         let wait =
@@ -316,11 +321,19 @@ struct NumberSetting {
     static func count(_ name: String, in range: ClosedRange<Double>) -> NumberSetting {
         .init(name: name, step: 1, range: range, unit: "", read: { Double($0) }, write: { "\(Int($0))" })
     }
-    static func gigabytes(_ name: String, step: Double, _ size: Double) -> NumberSetting {
+    static func gigabytes(
+        _ name: String, from least: Int64 = 0, to most: Int64? = nil, step: Double, _ size: Double
+    )
+        -> NumberSetting
+    {
         .init(
-            name: name, step: step, range: 0...10_000, unit: "GB",
+            name: name, step: step, range: Self.range(least, most, size * size * size), unit: "GB",
             read: { TypedAmount.bytes($0, step: size).map { Double($0) / (size * size * size) } },
             write: { "\(Int($0))GB" })
+    }
+    private static func range(_ least: Int64, _ most: Int64?, _ gigabyte: Double) -> ClosedRange<Double> {
+        let start = Double(least) / gigabyte
+        return start...max(start, most.map { (Double($0) / gigabyte).rounded(.down) } ?? 10_000)
     }
     static func minutes(_ name: String, in range: ClosedRange<Double>) -> NumberSetting {
         .init(

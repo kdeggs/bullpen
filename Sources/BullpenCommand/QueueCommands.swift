@@ -220,7 +220,7 @@ struct ShowCommand: AsyncParsableCommand {
         case .rendering: [("Follow the log", "bullpen log \(id) --follow")]
         case .needsApproval: [("Approve", "bullpen approve \(id)")]
         // A script in a terminal of its own can only be started there.
-        case .cancelled where job.log == nil, .failed where job.log == nil: [log]
+        case .cancelled where Reading.isTurn(job), .failed where Reading.isTurn(job): [log]
         case .paused, .held, .cancelled: [("Resume", "bullpen resume \(id)"), log]
         case .failed: [log, ("Try again", "bullpen resume \(id)")]
         default: []

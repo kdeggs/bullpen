@@ -51,7 +51,7 @@ final class EndToEndTests: Sendable {
             // No test asks GitHub.
             "BULLPEN_TEST_FEED": folder.appending(path: "feed").absoluteString,
             // Room for several, whatever Mac this is.
-            "BULLPEN_TEST_GPU_CORES": "80",
+            "BULLPEN_TEST_GPU_JOBS": "8", "BULLPEN_TEST_LEAST_MEMORY": "0",
         ].merging(more) { $1 }
     }
     private func start(_ process: Process) throws {
@@ -66,10 +66,13 @@ final class EndToEndTests: Sendable {
             ("in-use", "no-limits"), ("memory-free", "0GB"), ("disk-free", "0GB"), ("battery", "off"),
             ("retries", "0"),
         ] {
-            for _ in 0..<50 {
-                if try await bullpen("settings", name, value).code == 0 { break }
-                try await Task.sleep(for: .milliseconds(100))
+            // The service may still be starting.
+            var isSet = false
+            for _ in 0..<50 where !isSet {
+                isSet = try await bullpen("settings", name, value).code == 0
+                if !isSet { try await Task.sleep(for: .milliseconds(100)) }
             }
+            try #require(isSet, "\(name) \(value) was refused")
         }
     }
 

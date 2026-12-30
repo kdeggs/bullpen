@@ -38,6 +38,7 @@ public struct JobReport: Codable, Hashable, Sendable {
     public var took: Double?
     public var command: [String]
     public var folder: String?
+    /// Missing for a script that runs in a terminal of its own, whose output stays there.
     public var log: String?
     public var note: String?
     /// Such as "Blender 5.2.3".
@@ -58,6 +59,9 @@ public struct JobReport: Codable, Hashable, Sendable {
     /// It goes on only when somebody does something: approves it, or resumes it. Anything else it waits for, such as
     /// power, a drive or its hours, ends by itself.
     public var needsAnswer: Bool?
+    /// A program of it runs right now, whatever its state says. After a restart of the service, one from before may still
+    /// finish while the job waits. Ending the job ends that program.
+    public var isAtWork: Bool?
     /// How many finished frames will be rendered again. That is why a job that had ended is in the queue once more.
     public var rerenders: Int?
     /// The request that waits for the owner, right after a job was added that wants to go ahead of somebody else's.

@@ -52,21 +52,10 @@ public protocol MacReader: Sendable {
     func read(ours: Set<ProcessIdentity>, leftOver: Set<ProcessIdentity>) async -> MacReading?
     /// Free space on the drive with this folder, as far as it is known. Never waits for the drive.
     func freeSpace(at folder: String) -> Int64?
-    /// `nil` if it can't be read.
-    var gpuCores: Int? { get }
-}
-extension MacReader {
-    public var gpuCores: Int? { nil }
 }
 
 /// Reads the Mac this runs on. It only looks.
 public struct ThisMac: MacReader {
-    public var gpuCores: Int? {
-        #if DEBUG
-            if let cores = ProcessInfo.processInfo.environment["BULLPEN_TEST_GPU_CORES"] { return Int(cores) }
-        #endif
-        return Machine.gpuCores
-    }
     private let drives = FreeSpace()
     private let gpu = GPUHistory()
     private let resets = GPUResetWatch()

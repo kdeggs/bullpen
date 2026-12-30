@@ -88,6 +88,20 @@ enum Wording {
         return "Rendering outside Bullpen: \(names)"
     }
 
+    /// What somebody loses who cancels a job now. `nil` if that is nothing.
+    static func lossOfCancelling(_ job: JobReport) -> String? {
+        guard !job.hasEnded else { return nil }
+        // Also one that stands still at a checkpoint.
+        if Reading.isTurn(job) {
+            return job.startedAt == nil
+                ? nil : "Its script ends now. You can only start it again in its own terminal."
+        }
+        guard job.state == .rendering || job.isAtWork == true else { return nil }
+        return job.framesTotal == nil
+            ? "Its program ends now, and unsaved work is lost."
+            : "The frame that is rendering is lost. All finished frames stay, and you can resume the job later."
+    }
+
     static func rerenders(_ job: JobReport) -> String? {
         job.rerenders.map { "Re-render of \(Words.count($0, "frame"))" }
     }

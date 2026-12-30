@@ -179,7 +179,9 @@ struct JobMenu: View {
                     button("Place Automatically") { await queue.place(job.job, .automatic) }
                 }
             }
-        } else if job.state != .finished {
+            Divider()
+            button("Cancel Job") { await queue.cancel(job) }
+        } else if job.state != .finished, !Reading.isTurn(job) {
             button("Resume") { await queue.control(job.job, .resume) }
         }
         if let folder = job.folder {

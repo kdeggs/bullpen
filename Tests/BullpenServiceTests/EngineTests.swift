@@ -253,6 +253,11 @@ struct EngineTests {
         #expect(try await state(job.id, engine) == .waiting)
         #expect(try await state(other.id, engine) == .waiting, "the GPU is still taken")
         #expect(counter.most == 0)
+        func isAtWork(_ id: JobID) async throws -> Bool? {
+            try await engine.report(try #require(try store.job(id))) { _ in "" }.isAtWork
+        }
+        #expect(try await isAtWork(job.id) == true, "cancelling it ends that program")
+        #expect(try await isAtWork(other.id) == nil)
         mac.state.withLock { $0.stillRunning = [] }
         await engine.decide()
         try await waitUntil("both finished") { try store.queue().isEmpty }

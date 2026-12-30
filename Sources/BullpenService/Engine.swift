@@ -77,13 +77,7 @@ public actor Engine {
     let clock: @Sendable () -> Date
     private let stopLeftOver: @Sendable (ProcessIdentity) async -> Void
     public private(set) var settings: Settings
-    private var limits: Limits {
-        var limits = settings.limits
-        limits.graphicsJobs = min(limits.graphicsJobs, mostGPUJobs)
-        return limits
-    }
-    /// What this Mac allows, also if the queue came from a larger one.
-    var mostGPUJobs: Int { Settings.mostGPUJobs(cores: mac.gpuCores) }
+    private var limits: Limits { settings.limits }
     private let awake = KeepAwake()
     private(set) var isKeptAwake = false
     /// What keeps every job from rendering, as of the last look at the Mac.
@@ -1457,18 +1451,12 @@ public actor Engine {
     func set(_ name: String, to text: String, isOwner: Bool = true) async throws {
         var changed = settings
         try changed.set(name, to: text)
-        let (new, old) = (changed.limits.graphicsJobs, settings.limits.graphicsJobs)
         // It can cost every render on the GPU, also those of others.
-        guard new <= old || isOwner else {
+        guard changed.limits.graphicsJobs <= settings.limits.graphicsJobs || isOwner else {
             throw Problem(
                 .needsApproval,
                 "Only the owner of this Mac raises the number of GPU jobs at once, because too many can reset the GPU. They can do it in Settings of the app"
             )
-        }
-        guard new == old || new <= mostGPUJobs else {
-            let why =
-                mac.gpuCores.map { "This Mac has \($0) GPU cores" } ?? "The number of GPU cores isn't known"
-            throw Problem(.badRequest, "\(why), so up to \(mostGPUJobs) GPU jobs can run at once")
         }
         try store.set(name, to: try Settings.key(name).typed(changed))
         settings = changed
@@ -1905,6 +1893,10 @@ public actor Engine {
         }
         if job.placement != .automatic { report.placement = job.placement }
         report.rerenders = job.framesAgain?.count
+        let isAtWork =
+            active[job.id].map { $0.mustRender || $0.isLeaving }
+            ?? leftOver[job.id].map { !$0.isStandingStill }
+        if isAtWork == true, !job.state.hasEnded { report.isAtWork = true }
         if job.state.hasEnded, job.findings.wentOn != true, let start = job.startedAt, let end = job.endedAt {
             report.took = end.timeIntervalSince(start)
         }

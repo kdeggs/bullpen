@@ -18,8 +18,10 @@ struct Palette: Equatable {
     /// Quiet text beside the frame.
     var quietOnStage: Color
     var red: Color
-    /// Something to look at. Words always stand beside it.
+    /// Something to look at, or a frame that somebody has marked. Words always stand beside it.
     var amber: Color
+    /// A frame that a check has found something about, such as a slow one.
+    var flagged: Color
     var green: Color
     /// The parts of a chart that aren't pointed out.
     var bar: Color
@@ -33,13 +35,15 @@ struct Palette: Equatable {
         stage: .hex(0x191a1a), panel: .hex(0x0f2a20), box: .hex(0x0b2018), stripe: .hex(0x112e23),
         button: .hex(0x1a3d30), selected: .hex(0x1a3d30), line: .hex(0x28493c), text: .hex(0xededea),
         quiet: .hex(0xa9bdb3), quietOnStage: .hex(0xa5aaa7), red: .hex(0xe03a3a), amber: .hex(0xf0b45c),
-        green: .hex(0x6cc497), bar: .hex(0x87918c), chartFill: .hex(0x16372b), stitchLeft: .hex(0x4a4d4c),
+        flagged: .hex(0xff7d6b),
+        green: .hex(0x6cc497), bar: .hex(0x6f7974), chartFill: .hex(0x16372b), stitchLeft: .hex(0x4a4d4c),
         flapTop: .hex(0x0b2018), flapBottom: .hex(0x0f2a20), flapFold: .black.opacity(0.55))
 
     static let light = Palette(
         stage: .hex(0xd3d5d3), panel: .hex(0xeef3e9), box: .hex(0xfbfcf8), stripe: .hex(0xe4ecdd),
         button: .hex(0xfbfcf8), selected: .hex(0xd3e2ca), line: .hex(0xb7c6b0), text: .hex(0x14261d),
         quiet: .hex(0x465a4e), quietOnStage: .hex(0x3f4d45), red: .hex(0xc62828), amber: .hex(0x8a5000),
+        flagged: .hex(0xa82a1c),
         green: .hex(0x1d7a4c), bar: .hex(0x6f7572), chartFill: .hex(0xd3e2ca), stitchLeft: .hex(0x8b908d),
         flapTop: .hex(0xffffff), flapBottom: .hex(0xeef3e9), flapFold: .hex(0x14261d).opacity(0.16))
 

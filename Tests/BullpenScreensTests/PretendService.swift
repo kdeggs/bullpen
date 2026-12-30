@@ -222,6 +222,7 @@ func pretendJob(
     var job = JobReport(
         job: JobID(id), name: name, state: state, submittedBy: "Claude Code",
         addedAt: Date(timeIntervalSinceNow: -7200), command: ["blender", "-b", "scene.blend", "-a"])
+    job.log = "/Volumes/Work/bullpen.log"
     try change(&job)
     return job
 }

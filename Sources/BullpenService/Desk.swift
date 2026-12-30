@@ -856,14 +856,12 @@ public actor Desk {
         } else if await !engine.hasBattery() {
             keys.removeAll { $0.name == "battery" }
         }
-        var settings = await engine.settings
-        let most = await engine.mostGPUJobs
-        settings.limits.graphicsJobs = min(settings.limits.graphicsJobs, most)
+        let settings = await engine.settings
         return .init(
             settings: keys.map {
                 .init(
                     name: $0.name, title: $0.title, value: $0.typed(settings), text: $0.shown(settings),
-                    most: $0.name == "gpu-jobs" ? "\(most)" : nil)
+                    most: $0.name == "gpu-jobs" ? "\(Settings.mostGPUJobs)" : nil)
             })
     }
 

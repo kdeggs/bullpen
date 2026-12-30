@@ -14,7 +14,7 @@ struct SettingsTests {
             ("gpu-jobs", "2", "2", "2"), ("memory-free", "12 gb", "12GB", "12 GB"),
             ("disk-free", "1.5TB", "1500GB", "1.5 TB"), ("disk-free", "0GB", "0GB", "0 bytes"),
             ("disk-free", "1234GB", "1234GB", "1.2 TB"), ("memory-free", "12.4GB", "12697.6MB", "12 GB"),
-            ("memory-free", "0gb", "0GB", "0 bytes"), ("in-use", "pause", "pause", "Pause between frames"),
+            ("memory-free", "2gb", "2GB", "2 GB"), ("in-use", "pause", "pause", "Pause between frames"),
             (
                 "hours", "22:00-7:00", "22:00-07:00",
                 "22:00-07:00, for renders with over 1 h left or no estimate"
@@ -31,7 +31,6 @@ struct SettingsTests {
         let key = try Settings.key(name)
         #expect(key.typed(settings) == saved)
         #expect(key.shown(settings) == shown)
-        #expect([nil, 8, 10, 20, 40, 80, 200].map(Settings.mostGPUJobs) == [2, 2, 2, 2, 4, 8, 8])
         var again = Settings()
         try again.set(name, to: saved)
         #expect(again == settings)
@@ -53,7 +52,8 @@ struct SettingsTests {
     @Test(
         "A wrong value or name is refused with what would work, and changes nothing",
         arguments: [
-            ("gpu-jobs", "0"), ("gpu-jobs", "many"), ("memory-free", "12"), ("disk-free", "-5GB"),
+            ("gpu-jobs", "0"), ("gpu-jobs", "3"), ("gpu-jobs", "many"), ("memory-free", "12"),
+            ("memory-free", "0GB"), ("memory-free", "1.9GB"), ("disk-free", "-5GB"),
             ("in-use", "never"),
             ("hours", "25:00-07:00"), ("hours", "7:00-7:00"), ("battery", "101"), ("retries", "-1"),
             ("reset-wait", "2h"),
@@ -74,11 +74,38 @@ struct SettingsTests {
         let folder = FileManager.default.temporaryDirectory.appending(path: "bullpen-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = try Store(folder: folder)
-        try store.set("gpu-jobs", to: "3")
+        try store.set("gpu-jobs", to: "2")
+        try store.set("memory-free", to: "12GB")
         try store.set("in-use", to: "from-a-newer-version")
         let settings = try Settings(from: store)
-        #expect(settings.limits.graphicsJobs == 3)
+        #expect(settings.limits.graphicsJobs == 2 && settings.limits.memoryToKeepFree == 12 << 30)
         #expect(settings.whileInUse == .oneJob)
+        // More than anybody can choose is no reason to run more than one.
+        try store.set("gpu-jobs", to: "6")
+        try store.set("memory-free", to: "0GB")
+        let careful = try Settings(from: store, totalMemory: 16 << 30)
+        #expect(careful.limits.graphicsJobs == 1 && careful.limits.memoryToKeepFree == 4 << 30)
+    }
+
+    @Test(
+        "A Mac keeps a quarter of its memory free, never less than 2 GB, and 8 GB at most",
+        arguments: [(7, 2), (8, 2), (16, 4), (18, 4), (24, 6), (32, 8), (48, 8), (512, 8)])
+    func usualMemory(_ total: Int, _ kept: Int) throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "bullpen-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try Store(folder: folder)
+        let settings = try Settings(from: store, totalMemory: Int64(total) << 30)
+        #expect(settings.limits.memoryToKeepFree == Int64(kept) << 30)
+        var all = settings
+        #expect(throws: Problem.self) { try all.set("memory-free", to: "\(total)GB") }
+        try store.set("memory-free", to: "\(total)GB")
+        #expect(
+            try Settings(from: store, totalMemory: Int64(total) << 30) == settings,
+            "hardly anything could start")
+        #expect(throws: Never.self) { try all.set("memory-free", to: "\(total * 3 / 4)GB") }
+        // What the owner chose counts more.
+        try store.set("memory-free", to: "3GB")
+        #expect(try Settings(from: store, totalMemory: Int64(total) << 30).limits.memoryToKeepFree == 3 << 30)
     }
 
     @Test("Hours can go past midnight")

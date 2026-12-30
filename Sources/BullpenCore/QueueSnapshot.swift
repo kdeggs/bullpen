@@ -28,7 +28,19 @@ public struct QueueSnapshot: Sendable {
 /// Limits the owner can change. These are the values a new Mac starts with.
 public struct Limits: Hashable, Sendable, Codable {
     public var graphicsJobs = 1
+    /// How many the owner can allow. They share one GPU, whatever its size, so more of them seldom finish sooner, and
+    /// overloading it can reset it.
+    public static let mostGraphicsJobs = 2
     public var memoryToKeepFree: Int64 = 8 << 30
+    /// With less, macOS itself runs short before anybody notices.
+    public static let leastMemoryToKeepFree: Int64 = 2 << 30
+    /// With more, hardly any job could start.
+    public static func mostMemoryToKeepFree(total: Int64) -> Int64 { total / 4 * 3 }
+    /// What a Mac starts with: a quarter of its memory in whole gigabytes, and 8 GB at most.
+    public static func usualMemoryToKeepFree(total: Int64) -> Int64 {
+        let gigabyte: Int64 = 1 << 30
+        return min(8 * gigabyte, max(leastMemoryToKeepFree, total / 4 / gigabyte * gigabyte))
+    }
     public var lowestDiskSpace: Int64 = 50_000_000_000
     /// A job is quick if its whole forecast is within this many seconds.
     public var quickJob: Double = 5 * 60

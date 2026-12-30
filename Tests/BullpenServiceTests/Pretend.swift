@@ -25,10 +25,8 @@ final class PretendMac: MacReader {
         var isShortOfMemory = false
         /// Holds back what was read until a test opens it.
         var slow: Gate?
-        var gpuCores: Int?
     }
     let state = Shared(State())
-    var gpuCores: Int? { state.withLock { $0.gpuCores } }
 
     func read(ours: Set<ProcessIdentity>, leftOver: Set<ProcessIdentity>) async -> MacReading? {
         let slow = state.withLock { $0.slow }

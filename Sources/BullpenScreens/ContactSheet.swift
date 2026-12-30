@@ -129,7 +129,9 @@ struct SheetFrame: View {
     }
 
     var body: some View {
-        let label = Self.label(frame)
+        let labels = Self.labels(frame)
+        // What a person decided counts more than what a check has found.
+        let edge = labels.first.map { color($0) }
         VStack(spacing: 3) {
             Color.hex(0x101111).aspectRatio(16 / 9, contentMode: .fit)
                 .overlay {
@@ -138,22 +140,24 @@ struct SheetFrame: View {
                 }
                 .clipped()
                 .overlay(alignment: .bottomLeading) {
-                    if let label {
-                        Text(label).font(.text(11, .semibold)).foregroundStyle(Color.hex(0x1a1206))
-                            .padding(.horizontal, 6).padding(.vertical, 2).background(palette.amber)
+                    HStack(spacing: 0) {
+                        ForEach(labels, id: \.text) { label in
+                            Text(label.text).font(.text(11, .semibold)).foregroundStyle(palette.box)
+                                .padding(.horizontal, 6).padding(.vertical, 2).background(color(label))
+                        }
                     }
                 }
                 .overlay {
-                    if label != nil { Rectangle().stroke(palette.amber, lineWidth: 2) }
+                    if let edge { Rectangle().stroke(edge, lineWidth: 2) }
                     if isPicked {
-                        Rectangle().inset(by: label == nil ? 0 : 3).stroke(palette.text, lineWidth: 2)
+                        Rectangle().inset(by: edge == nil ? 0 : 3).stroke(palette.text, lineWidth: 2)
                     }
                 }
             HStack {
                 Text("\(frame.frame)")
                 Spacer(minLength: 0)
                 Text(frame.seconds.map { Words.clock($0) } ?? "")
-                    .foregroundStyle(isSlow ? palette.amber : palette.quietOnStage)
+                    .foregroundStyle(isSlow ? palette.flagged : palette.quietOnStage)
             }
             .font(.small).lineLimit(1)
         }
@@ -177,9 +181,16 @@ struct SheetFrame: View {
     }
 
     /// What a person decided, and what a check has found.
-    static func label(_ frame: FramesAsk.Frame) -> String? {
-        let words = [frame.isMarked == true ? "Marked" : nil, frame.flags?.first?.short].compactMap(\.self)
-        return words.isEmpty ? nil : words.joined(separator: ", ")
+    static func labels(_ frame: FramesAsk.Frame) -> [Label] {
+        [
+            frame.isMarked == true ? Label(text: "Marked", isMark: true) : nil,
+            frame.flags?.first.map { Label(text: $0.short, isMark: false) },
+        ].compactMap(\.self)
     }
+    struct Label: Equatable {
+        var text: String
+        var isMark: Bool
+    }
+    private func color(_ label: Label) -> Color { label.isMark ? palette.amber : palette.flagged }
     private var isSlow: Bool { frame.flags?.contains { $0.kind == .slow } == true }
 }

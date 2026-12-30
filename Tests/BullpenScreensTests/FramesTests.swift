@@ -279,10 +279,12 @@ struct FramesTests {
 
     @Test("A mark doesn't hide what a check has found")
     func label() {
-        #expect(SheetFrame.label(frame(1)) == nil)
-        #expect(SheetFrame.label(frame(1) { $0.isMarked = true }) == "Marked")
+        #expect(SheetFrame.labels(frame(1)).isEmpty)
+        let marked = SheetFrame.Label(text: "Marked", isMark: true)
+        #expect(SheetFrame.labels(frame(1) { $0.isMarked = true }) == [marked])
         #expect(
-            SheetFrame.label(frame(1) { ($0.isMarked, $0.flags) = (true, [.init(.jump)]) }) == "Marked, Jump")
+            SheetFrame.labels(frame(1) { ($0.isMarked, $0.flags) = (true, [.init(.jump)]) })
+                == [marked, .init(text: "Jump", isMark: false)], "each in a color of its own")
     }
 
     @Test("A filter goes to its first frame, and several can be chosen to mark them together")
