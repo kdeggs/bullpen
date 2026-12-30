@@ -31,12 +31,12 @@ struct WordingTests {
             return job
         }
         let answer = HistoryAsk.Answer(
-            jobs: [job(3, "Closing", 0), job(2, "Title", 1), job(1, "Opening", 1)], count: 8,
+            version: "1", jobs: [job(3, "Closing", 0), job(2, "Title", 1), job(1, "Opening", 1)], count: 8,
             submitters: ["Codex"])
         let lines = HistoryCommand.text(answer, plain, isFiltered: false, now: now).split(separator: "\n")
         #expect(lines[0] == "Today" && lines[1].contains("Closing") && lines[1].hasSuffix("Codex"))
         #expect(lines[2] == "Yesterday" && lines.count == 6 && lines[5].contains("5 older jobs"))
-        let none = HistoryAsk.Answer(jobs: [], count: 0, submitters: [])
+        let none = HistoryAsk.Answer(version: "1", jobs: [], count: 0, submitters: [])
         #expect(HistoryCommand.text(none, plain, isFiltered: true) == "No job matches.")
         #expect(HistoryCommand.text(none, plain, isFiltered: false) == "No job has ended yet.")
         #expect(HistoryCommand.text(.init(jobs: 1)) == "1 job removed from the history. Their frames stay.")

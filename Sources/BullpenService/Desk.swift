@@ -975,6 +975,9 @@ public actor Desk {
         }
         let limit = ask.limit ?? 100
         guard 1...1000 ~= limit else { throw Problem(.badRequest, "Ask for 1 to 1,000 jobs") }
+        // Before the jobs are read, so that a change in between is found the next time.
+        let version = store.historyVersion
+        if ask.since == version { return .init(version: version, jobs: nil, count: 0, submitters: []) }
         let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
         let all = try store.history()
         let fitting = all.filter { job in
@@ -987,36 +990,29 @@ public actor Desk {
         }
         let submitters = Dictionary(grouping: all, by: \.request.sender.name).mapValues(\.count)
         return .init(
-            jobs: reports, count: fitting.count,
+            version: version, jobs: reports, count: fitting.count,
             submitters: submitters.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map(\.key))
     }
 
     private func remove(_ ask: RemoveAsk) throws -> RemoveAsk.Answer {
+        guard ask.sender.isPerson == true else {
+            throw Problem(.needsApproval, "Only the owner of this Mac removes jobs from the history")
+        }
         let jobs: [JobRecord]
         switch (ask.job, ask.before) {
         case (let id?, nil):
-            let job = try changeable(id, by: ask.sender, to: "remove it from the history")
+            let job = try find(id)
             guard job.state.hasEnded else {
                 throw Problem(
                     .notPossibleNow,
                     "\(job.request.name) hasn't ended. Cancel it first, or wait until it is done")
             }
             jobs = job.findings.isRemoved == true ? [] : [job]
-        case (nil, let day?):
-            guard ask.sender.isPerson == true else {
-                throw Problem(.needsApproval, "Only the owner of this Mac can remove the jobs of everybody")
-            }
-            jobs = try store.history().filter { ($0.endedAt ?? .distantPast) < day }
+        case (nil, let day?): jobs = try store.history().filter { ($0.endedAt ?? .distantPast) < day }
         default: throw Problem(.badRequest, "Name a job, or a day before which the jobs ended")
         }
-        guard ask.onlyCounts != true else { return .init(jobs: jobs.count) }
-        var removed = 0
-        for job in jobs {
-            // It may have gone back in line since.
-            let new = try store.change(job.id) { if $0.state.hasEnded { $0.findings.isRemoved = true } }
-            if new?.findings.isRemoved == true { removed += 1 }
-        }
-        return .init(jobs: removed)
+        return .init(
+            jobs: ask.onlyCounts == true ? jobs.count : try store.removeFromLists(jobs.map(\.id)))
     }
 
     private static let mostFound = 30

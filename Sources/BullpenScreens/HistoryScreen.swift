@@ -8,6 +8,8 @@ struct HistoryScreen: View {
     @Bindable var queue: Queue
     /// What is typed. The service hears it after a pause.
     @State private var text = ""
+    /// Goes on at midnight, for the names of the days.
+    @State private var today = Date()
     @Environment(\.palette) private var palette
 
     var body: some View {
@@ -18,7 +20,7 @@ struct HistoryScreen: View {
             }
             palette.line.frame(height: 1)
             if let history = queue.history {
-                if history.jobs.isEmpty {
+                if queue.pastJobs.isEmpty {
                     empty.frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     headings
@@ -34,10 +36,15 @@ struct HistoryScreen: View {
             }
         }
         .background { Stripes() }
-        .onAppear { text = queue.historyFilter.text }
+        .onAppear { (text, today) = (queue.historyFilter.text, Date()) }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main))
+        {
+            _ in today = Date()
+        }
         .task(id: text) {
             guard (try? await Task.sleep(for: .milliseconds(250))) != nil else { return }
-            change { $0.text = text }
+            // The service takes no more than that.
+            change { $0.text = String(text.prefix(200)) }
         }
     }
 
@@ -128,11 +135,10 @@ struct HistoryScreen: View {
     }
 
     static func count(_ history: HistoryAsk.Answer) -> String {
-        let all = Words.count(history.count, "job")
-        guard history.jobs.count < history.count else { return all }
-        return history.jobs.count >= Queue.HistoryFilter.most
-            ? "The newest \(history.jobs.count.formatted()) of \(all). Filter them to see older ones."
-            : "The newest \(history.jobs.count.formatted()) of \(all)"
+        let (all, shown) = (Words.count(history.count, "job"), history.jobs?.count ?? 0)
+        guard shown < history.count else { return all }
+        return "The newest \(shown.formatted()) of \(all)"
+            + (shown >= Queue.HistoryFilter.most ? ". Filter them to see older ones." : "")
     }
 
     /// They stay in place above the list. Each row says all of it to a screen reader.
@@ -153,7 +159,7 @@ struct HistoryScreen: View {
     private func list(_ history: HistoryAsk.Answer) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(Self.days(history.jobs)) { day in
+                ForEach(Self.days(queue.pastJobs, now: today)) { day in
                     Text(day.title).font(.strong).accessibilityAddTraits(.isHeader)
                         .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 8)
                     ForEach(day.jobs, id: \.job) { job in
@@ -161,9 +167,9 @@ struct HistoryScreen: View {
                         HistoryRow(job: job, queue: queue)
                     }
                 }
-                if history.jobs.count < history.count {
+                if queue.pastJobs.count < history.count {
                     Color.clear.frame(height: 1).onAppear { queue.showMoreHistory() }
-                        .id(history.jobs.count)
+                        .id(queue.pastJobs.count)
                 }
             }
             .padding(.bottom, 14)
@@ -237,7 +243,8 @@ struct HistoryRow: View {
     }
     private var spoken: String {
         [
-            job.name, Reading.state(job), Reading.frames(job).map { "\($0) frames" },
+            job.name, Reading.state(job), job.state == .finished ? nil : job.reason,
+            Reading.frames(job).map { "\($0) frames" },
             job.secondsPerFrame.map { "\(Words.clock($0)) per frame" }, "submitted by \(job.submittedBy)",
             job.endedAt.map { "ended \(Reading.day($0))" },
         ].compactMap(\.self).joined(separator: ", ")

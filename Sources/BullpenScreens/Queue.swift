@@ -122,15 +122,7 @@ public final class Queue {
         }
     }
     /// The job whose box for changes is open. It stays on screen until the box is closed, also when the next one begins.
-    var writingAbout: JobID? {
-        didSet {
-            // Nobody can open the box of a job that has ended again, so its words go with it.
-            guard let oldValue, oldValue != writingAbout, report(of: oldValue)?.hasEnded == true else {
-                return
-            }
-            changes[oldValue] = nil
-        }
-    }
+    var writingAbout: JobID?
     /// What somebody has written about each job, until they send it.
     var changes: [JobID: String] = [:]
     func requestChanges(in job: JobID) async {
@@ -230,7 +222,7 @@ public final class Queue {
     /// As it was heard of last.
     private func report(of job: JobID) -> JobReport? {
         everyJob.first { $0.job == job } ?? (shown?.job == job ? shown : nil)
-            ?? history?.jobs.first { $0.job == job }
+            ?? pastJobs.first { $0.job == job }
     }
 
     /// The job of the request that somebody looks at.
@@ -380,6 +372,9 @@ public final class Queue {
             if self.status != status { self.status = status }
             if !news.isEmpty { onNews?(news) }
             connection = .connected
+            // Nobody can open the box of a job that has ended again, so its words go with it.
+            let goingOn = Set(unfinished.map(\.job))
+            for job in changes.keys where job != writingAbout && !goingOn.contains(job) { changes[job] = nil }
             if let job = current {
                 try await lookAt(job)
             } else {
@@ -451,22 +446,22 @@ public final class Queue {
         didSet { if historyFilter != oldValue { lookNow() } }
     }
     private(set) var history: HistoryAsk.Answer?
-    /// What `history` answers. It is asked for again only if that has changed, because it can be long.
-    private var historyFor: (filter: HistoryFilter, ended: [JobReport])?
+    /// Which filter `history` answers.
+    private var historyFor: HistoryFilter?
+    var pastJobs: [JobReport] { history?.jobs ?? [] }
 
     private func lookAtHistory() async throws {
-        let (filter, ended) = (historyFilter, ended)
-        guard history == nil || historyFor?.filter != filter || historyFor?.ended != ended else { return }
+        let filter = historyFilter
         let answer = try await service.ask(
             HistoryAsk(
-                state: filter.state, submittedBy: filter.submittedBy, text: filter.text, limit: filter.limit))
-        // Somebody may have typed on.
-        guard filter == historyFilter else { return }
-        (history, historyFor) = (answer, (filter, ended))
+                state: filter.state, submittedBy: filter.submittedBy, text: filter.text, limit: filter.limit,
+                since: historyFor == filter ? history?.version : nil))
+        // Somebody may have typed on, or nothing has changed.
+        guard filter == historyFilter, answer.jobs != nil else { return }
+        (history, historyFor) = (answer, filter)
     }
     func showMoreHistory() {
-        guard let history, history.jobs.count < history.count, history.jobs.count >= historyFilter.limit
-        else {
+        guard let history, pastJobs.count < history.count, pastJobs.count >= historyFilter.limit else {
             return
         }
         historyFilter.limit = min(HistoryFilter.most, historyFilter.limit + HistoryFilter.page)
@@ -500,7 +495,6 @@ public final class Queue {
         guard problem == nil else { return }
         // It goes from the screen too.
         if let shown, picked == shown.job, isGone(shown) { picked = nil }
-        historyFor = nil
         await look()
     }
 

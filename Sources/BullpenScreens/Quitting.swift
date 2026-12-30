@@ -13,17 +13,17 @@ struct Question: Equatable {
         (title, detail, yes, no) = ("Cancel \(job)?", loss, "Cancel Job", "Keep Job")
     }
     private static let stays =
-        "Rendered frames stay where they are, and Bullpen still uses the render times for estimates. This can't be undone."
+        "from Live, Frames, the history and the search. Rendered frames stay where they are, and Bullpen still uses the render times for estimates. This can't be undone."
     init(removing job: String) {
         title = "Remove \(job) from the history?"
-        (detail, yes, no) = ("It disappears from every list. \(Self.stays)", "Remove", "Keep")
+        (detail, yes, no) = ("It disappears \(Self.stays)", "Remove Job", "Keep Job")
     }
     init(removing count: Int, olderThan days: Int?) {
         let jobs = Words.count(count, "job")
         title = "Remove \(jobs) from the history?"
         let which = days.map { "They ended more than \($0) days ago" } ?? "These are all jobs that have ended"
-        detail = "\(which), whatever the filters show. They disappear from every list. \(Self.stays)"
-        (yes, no) = ("Remove \(jobs)", "Keep")
+        detail = "\(which), whatever the filters show. They disappear \(Self.stays)"
+        (yes, no) = ("Remove \(Words.count(count, "Job"))", count == 1 ? "Keep Job" : "Keep Jobs")
     }
 
     @MainActor static func ask(_ question: Question) async -> Bool {

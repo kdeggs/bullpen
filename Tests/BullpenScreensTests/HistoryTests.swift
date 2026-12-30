@@ -24,45 +24,57 @@ struct HistoryTests {
         await queue.look()
         return (queue, service)
     }
-    private func asks(_ service: PretendService) -> Int {
-        service.state.withLock { state in state.asked.count { $0 == HistoryAsk.name } }
-    }
-
     @Test("Filters go to the service, and it is asked again only when something has changed")
     func filters() async throws {
         let (queue, service) = try await queue()
-        #expect(queue.history?.jobs.map(\.name) == ["Old 1", "Old 2", "Old 3", "Old 4", "Old 5"])
+        #expect(queue.pastJobs.map(\.name) == ["Old 1", "Old 2", "Old 3", "Old 4", "Old 5"])
         #expect(queue.history?.submitters == ["Claude Code", "Codex"])
         await queue.look()
-        #expect(asks(service) == 1)
+        #expect(queue.pastJobs.count == 5, "an answer without news changes nothing")
+        // Also one that is on no other list.
+        service.state.withLock { $0.older[4].state = .cancelled }
+        await queue.look()
+        #expect(queue.pastJobs.last?.state == .cancelled)
         queue.historyFilter.state = .failed
         await queue.look()
-        #expect(queue.history?.jobs.map(\.name) == ["Old 3"] && queue.historyFilter.isOn)
+        #expect(queue.pastJobs.map(\.name) == ["Old 3"] && queue.historyFilter.isOn)
         queue.historyFilter = .init(submittedBy: "Codex", text: "old")
         await queue.look()
-        #expect(queue.history?.jobs.map(\.name) == ["Old 2", "Old 4"] && asks(service) == 3)
+        #expect(queue.pastJobs.map(\.name) == ["Old 2", "Old 4"])
         // A job that has just ended belongs there too.
         queue.historyFilter = .init()
         await queue.look()
         let new = try pretendJob(2000, "New", .finished) { $0.endedAt = Date() }
         service.state.withLock { $0.status.ended = [new] }
         await queue.look()
-        #expect(queue.history?.jobs.first?.name == "New" && queue.history?.count == 6)
+        #expect(queue.pastJobs.first?.name == "New" && queue.history?.count == 6)
+    }
+
+    @Test("An answer to an earlier filter never stands under the new one")
+    func lateAnswer() async throws {
+        let (queue, service) = try await queue()
+        service.state.withLock { $0.delays[HistoryAsk.name] = .milliseconds(200) }
+        queue.historyFilter.state = .failed
+        let looking = Task { await queue.look() }
+        try await Task.sleep(for: .milliseconds(80))
+        queue.historyFilter.state = nil
+        await looking.value
+        #expect(queue.pastJobs.count == 5)
     }
 
     @Test("A long history comes in parts, and says how much there is")
     func parts() async throws {
         let (queue, _) = try await queue(230)
         let first = try #require(queue.history)
-        #expect(first.jobs.count == 100 && HistoryScreen.count(first) == "The newest 100 of 230 jobs")
+        #expect(queue.pastJobs.count == 100 && HistoryScreen.count(first) == "The newest 100 of 230 jobs")
         for expected in [200, 230, 230] {
             queue.showMoreHistory()
             await queue.look()
-            #expect(queue.history?.jobs.count == expected)
+            #expect(queue.pastJobs.count == expected)
         }
         #expect(HistoryScreen.count(try #require(queue.history)) == "230 jobs")
         let many = HistoryAsk.Answer(
-            jobs: Array(repeating: first.jobs[0], count: 1000), count: 1200, submitters: [])
+            version: "1", jobs: Array(repeating: queue.pastJobs[0], count: 1000), count: 1200, submitters: [])
         #expect(HistoryScreen.count(many).hasSuffix("Filter them to see older ones."))
     }
 
@@ -100,7 +112,7 @@ struct HistoryTests {
             questions.append($0)
             return isSure
         }
-        let job = try #require(queue.history?.jobs[1])
+        let job = queue.pastJobs[1]
         await queue.remove(job)
         #expect(questions.last?.title == "Remove Old 2 from the history?")
         #expect(questions.last?.detail.contains("Rendered frames stay where they are") == true)
@@ -108,7 +120,7 @@ struct HistoryTests {
         isSure = true
         queue.pick(job.job)
         await queue.remove(job)
-        #expect(queue.history?.jobs.contains { $0.job == job.job } == false && queue.picked == nil)
+        #expect(!queue.pastJobs.contains { $0.job == job.job } && queue.picked == nil)
         // Of the four that are left, three ended at least three days ago.
         await queue.remove(olderThan: 3)
         #expect(questions.last?.title == "Remove 3 jobs from the history?" && queue.history?.count == 1)

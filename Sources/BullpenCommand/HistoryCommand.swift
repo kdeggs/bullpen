@@ -11,8 +11,8 @@ struct HistoryCommand: AsyncParsableCommand {
               bullpen history opening --failed
               bullpen history --by Codex --limit 100
 
-            Jobs that you remove disappear from every list. Their frames stay where they are, and Bullpen still uses
-            their render times for estimates.
+            Jobs that you remove disappear from the queue, the history and the search. Their frames stay where they are,
+            and Bullpen still uses their render times for estimates.
 
               bullpen history --remove 12
               bullpen history --remove-before 2026-06-30
@@ -32,6 +32,7 @@ struct HistoryCommand: AsyncParsableCommand {
         name: .long,
         help: ArgumentHelp("Remove all jobs that ended before a day.", valueName: "yyyy-mm-dd"))
     var removeBefore: String?
+    @Flag(name: .long, help: "Remove without asking.") var yes = false
     @OptionGroup var who: AsOption
     @OptionGroup var common: Common
 
@@ -62,10 +63,28 @@ struct HistoryCommand: AsyncParsableCommand {
 
     func run() async throws {
         if remove != nil || removeBefore != nil {
-            let answer = try await Service.ask(
-                RemoveAsk(
-                    job: remove.map { JobID($0) }, before: removeBefore.flatMap { Self.day($0) },
-                    sender: who.sender))
+            var ask = RemoveAsk(
+                job: remove.map { JobID($0) }, before: removeBefore.flatMap { Self.day($0) },
+                sender: who.sender)
+            if !yes {
+                ask.onlyCounts = true
+                let count = try await Service.ask(ask).jobs
+                guard count > 0 else { return Out.line(Self.text(.init(jobs: 0))) }
+                guard isatty(STDIN_FILENO) == 1 else {
+                    throw Problem(
+                        .badRequest,
+                        "Nobody is here to confirm it. To remove \(Words.count(count, "job")) without asking, use --yes"
+                    )
+                }
+                Out.write(
+                    "Remove \(Words.count(count, "job")) from the history? This can't be undone. [y/N] ",
+                    to: STDOUT_FILENO)
+                guard readLine()?.lowercased().hasPrefix("y") == true else {
+                    return Out.line("Nothing was removed.")
+                }
+                ask.onlyCounts = nil
+            }
+            let answer = try await Service.ask(ask)
             if common.json { return try printJSON(answer) }
             return Out.line(Self.text(answer))
         }
@@ -87,10 +106,11 @@ struct HistoryCommand: AsyncParsableCommand {
     static func text(
         _ answer: HistoryAsk.Answer, _ style: Style, isFiltered: Bool, now: Date = Date()
     ) -> String {
-        guard !answer.jobs.isEmpty else { return isFiltered ? "No job matches." : "No job has ended yet." }
+        let jobs = answer.jobs ?? []
+        guard !jobs.isEmpty else { return isFiltered ? "No job matches." : "No job has ended yet." }
         var lines: [String] = []
         var day = ""
-        for job in answer.jobs {
+        for job in jobs {
             let its = job.endedAt.map { Reading.dayTitle($0, now: now) } ?? ""
             if its != day {
                 if !lines.isEmpty { lines.append("") }
@@ -99,11 +119,15 @@ struct HistoryCommand: AsyncParsableCommand {
             }
             lines.append(StatusCommand.row(job, style, now: now) + style.dim("   \(job.submittedBy)"))
         }
-        let more = answer.count - answer.jobs.count
+        let more = answer.count - jobs.count
         if more > 0 {
             lines += [
                 "",
-                style.dim("  \(Words.count(more, "older job")). To see more:  bullpen history --limit 100"),
+                style.dim(
+                    "  \(Words.count(more, "older job")). "
+                        + (jobs.count < 1000
+                            ? "To see more, use --limit, up to 1,000" : "To see them, add words or --by")
+                ),
             ]
         }
         return lines.joined(separator: "\n")

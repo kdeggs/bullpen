@@ -91,6 +91,7 @@ final class PretendService: Answering {
                     settings: state.settings.filter { ask.name == nil || $0.name == ask.name })
             case let ask as HistoryAsk:
                 let all = state.status.ended + state.older
+                let version = "\(all.hashValue)"
                 let fitting = all.filter { job in
                     (ask.state.map { $0 == job.state } ?? true)
                         && (ask.submittedBy.map { $0 == job.submittedBy } ?? true)
@@ -99,7 +100,9 @@ final class PretendService: Answering {
                         }
                 }
                 answer = HistoryAsk.Answer(
-                    jobs: Array(fitting.prefix(ask.limit ?? 100)), count: fitting.count,
+                    version: version,
+                    jobs: ask.since == version ? nil : Array(fitting.prefix(ask.limit ?? 100)),
+                    count: fitting.count,
                     submitters: Set(all.map(\.submittedBy)).sorted())
             case let ask as RemoveAsk:
                 if let refusal = state.refusal { throw refusal }

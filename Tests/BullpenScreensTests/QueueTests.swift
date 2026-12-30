@@ -455,8 +455,8 @@ struct QueueTests {
         #expect(!ChangesForm.canSend("Warmer light", about: ended))
         // Once its box is closed, nobody could reach the words again.
         queue.writingAbout = nil
-        #expect(queue.changes.isEmpty && !queue.isInUse)
         await queue.look()
+        #expect(queue.changes.isEmpty && !queue.isInUse)
         let next = try #require(queue.rendering.first?.job)
         #expect(queue.current == next && next != first, "then it goes on with what renders")
         #expect(queue.changes[next] == nil)
@@ -471,6 +471,15 @@ struct QueueTests {
         await queue.requestChanges(in: next)
         #expect(service.state.withLock { $0.changes } == ["cancel \(next): Changes requested: Slower"])
         #expect(queue.changes.isEmpty && queue.writingAbout == nil)
+        // The same if the job ends later.
+        queue.changes[next] = "Darker"
+        service.state.withLock { state in
+            var done = state.status.rendering.removeFirst()
+            done.state = .finished
+            state.status.ended.insert(done, at: 0)
+        }
+        await queue.look()
+        #expect(queue.changes.isEmpty)
         // Whoever picks another job has closed the box.
         queue.writingAbout = next
         queue.pick(JobID(11))

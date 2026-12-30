@@ -701,14 +701,22 @@ struct DeskTests {
                 ($0.state, $0.endedAt) = (state, begin.addingTimeInterval(Double(place) * 60))
             }
         }
-        func names(_ ask: HistoryAsk) async throws -> [String] { try await client.ask(ask).jobs.map(\.name) }
+        func names(_ ask: HistoryAsk) async throws -> [String] {
+            try await client.ask(ask).jobs?.map(\.name) ?? []
+        }
         #expect(try await names(HistoryAsk()) == ["closing", "title", "opening"], "not the one that goes on")
         #expect(try await names(HistoryAsk(state: .finished)) == ["closing", "opening"])
         #expect(try await names(HistoryAsk(submittedBy: codex.name)) == ["closing", "title"])
         #expect(try await names(HistoryAsk(state: .finished, submittedBy: codex.name)) == ["closing"])
         #expect(try await names(HistoryAsk(text: "OPEN blend")) == ["opening"])
         let one = try await client.ask(HistoryAsk(limit: 1))
-        #expect(one.jobs.map(\.name) == ["closing"] && one.count == 3)
+        #expect(one.jobs?.map(\.name) == ["closing"] && one.count == 3)
+        // The same question again costs nothing until something changes.
+        #expect(try await client.ask(HistoryAsk(limit: 1, since: one.version)).jobs == nil)
+        try store.change(jobs[3]) { $0.request.note = "goes on" }
+        #expect(try await client.ask(HistoryAsk(limit: 1, since: one.version)).jobs == nil)
+        try store.change(jobs[0]) { $0.request.note = "ended long ago" }
+        #expect(try await client.ask(HistoryAsk(limit: 1, since: one.version)).jobs?.count == 1)
         #expect(one.submitters == [codex.name, me.name], "the busiest first, whatever is shown")
         for wrong in [HistoryAsk(state: .rendering), HistoryAsk(limit: 0), HistoryAsk(limit: 1001)] {
             await #expect(throws: Problem.self) { try await client.ask(wrong) }
@@ -727,8 +735,8 @@ struct DeskTests {
         for job in [opening, title] {
             _ = try await client.ask(ControlAsk(job: job, action: .cancel, sender: person))
         }
-        // An agent tidies up only its own jobs.
-        for ask in [RemoveAsk(job: opening, sender: codex), RemoveAsk(before: Date(), sender: codex)] {
+        // Also its own jobs, or the owner might never hear how they ended.
+        for ask in [RemoveAsk(job: title, sender: codex), RemoveAsk(before: Date(), sender: codex)] {
             let problem = await #expect(throws: Problem.self) { try await client.ask(ask) }
             #expect(problem?.code == .needsApproval)
         }
@@ -738,18 +746,23 @@ struct DeskTests {
         let later = Date().addingTimeInterval(60)
         #expect(try await client.ask(RemoveAsk(before: later, onlyCounts: true, sender: person)).jobs == 2)
         #expect(try await client.ask(HistoryAsk()).count == 2, "counting changes nothing")
-        #expect(try await client.ask(RemoveAsk(job: title, sender: codex)).jobs == 1)
-        #expect(try await client.ask(RemoveAsk(job: title, sender: codex)).jobs == 0, "it is gone already")
+        #expect(try await client.ask(RemoveAsk(job: title, sender: person)).jobs == 1)
+        #expect(try await client.ask(RemoveAsk(job: title, sender: person)).jobs == 0, "it is gone already")
         #expect(try await client.ask(RemoveAsk(before: later, sender: person)).jobs == 1)
         let status = try await client.ask(StatusAsk())
         let found = try await client.ask(FindAsk(text: "opening 1"))
         #expect(status.ended.isEmpty && found.jobs.isEmpty && found.frames.isEmpty)
-        #expect(try await client.ask(HistoryAsk()) == .init(jobs: [], count: 0, submitters: []))
+        let empty = try await client.ask(HistoryAsk())
+        #expect(empty.jobs == [] && empty.count == 0 && empty.submitters.isEmpty)
         // Whoever knows its number still gets everything about it.
         #expect(try await client.ask(ShowAsk(job: opening)).framesDone == 1)
         _ = try await client.ask(ControlAsk(job: opening, action: .resume, sender: person))
         _ = try await client.ask(ControlAsk(job: opening, action: .cancel, sender: person))
-        #expect(try await client.ask(HistoryAsk()).jobs.map(\.job) == [opening])
+        #expect(try await client.ask(HistoryAsk()).jobs?.map(\.job) == [opening])
+        // The same with chosen frames.
+        #expect(try await client.ask(RemoveAsk(job: opening, sender: person)).jobs == 1)
+        _ = try await client.ask(RerenderAsk(job: opening, frames: FrameSet([1]), sender: person))
+        #expect(try store.job(opening)?.findings.isRemoved == nil)
         try await close()
     }
 
