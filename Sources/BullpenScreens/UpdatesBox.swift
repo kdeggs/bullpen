@@ -267,7 +267,7 @@ struct UpdatesBox: View {
                 palette.line.frame(height: 1)
                 state(words)
             } else {
-                Text("Looking").foregroundStyle(palette.quiet).padding(.vertical, 9)
+                AfterAMoment { VStack(spacing: 0) { SkeletonLines(count: 2) } }
             }
         }
     }

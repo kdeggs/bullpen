@@ -231,7 +231,7 @@ struct JobRunTests {
         defer { remove() }
         let job = try add { $0.frames = FrameSet([1]) }
         let worker = commandWorker("/bin/sh", "-c", "ln -s nowhere \"$0/$1.png\"", "{into}", "{frame}")
-        #expect(await run(job, worker) == .failed("Frame 1 failed. All other frames finished"))
+        #expect(await run(job, worker) == .failed("Frame 1 failed"))
         #expect(try store.frames(of: job).first?.reason == "1.png is in the way. It isn't an ordinary file")
     }
 

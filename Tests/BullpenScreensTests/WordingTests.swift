@@ -1,3 +1,4 @@
+import AppKit
 import BullpenCore
 import BullpenProtocol
 import Foundation
@@ -25,6 +26,31 @@ struct WordingTests {
         #expect(Wording.end(pretendJob(1, "shot", .finished) { $0.endedAt = end }) == day)
         #expect(Wording.end(pretendJob(1, "shot", .failed) { $0.endedAt = end }) == "Failed, \(day)")
         #expect(Wording.end(pretendJob(1, "shot", .cancelled) { $0.endedAt = end }) == "Cancelled, \(day)")
+    }
+
+    @Test("A wide range leaves room for the name beside it")
+    func rowTime() {
+        func row(_ least: Double, _ most: Double) -> String {
+            Wording.rowTime(TimeLeft(leastSeconds: least, mostSeconds: most, basedOn: .recentFrames))
+        }
+        #expect(row(9900, 10800) == "2 h 45 to 3 h" && row(1320, 1560) == "22 to 26 min")
+        #expect(row(1020, 4140) == "up to 1 h 9 min")
+    }
+
+    @Test("The ball stands on its thread everywhere, and warms up within its ends")
+    func ball() {
+        #expect(Seam.height(0.5) == 10 && Seam.height(0) == 16 && Seam.height(1) == 16)
+        #expect(stride(from: 0, to: 10, by: 0.1).allSatisfy { 0...1 ~= WarmingUp.part(at: $0) })
+    }
+
+    @Test("Same as macOS takes back what was chosen before") @MainActor
+    func theme() {
+        let app = NSApplication.shared
+        defer { app.appearance = nil }
+        Theme.light.apply(to: app)
+        #expect(app.appearance?.name == .aqua)
+        Theme.system.apply(to: app)
+        #expect(app.appearance == nil)
     }
 
     @Test("What the Mac doesn't have isn't mentioned")

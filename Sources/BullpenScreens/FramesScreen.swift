@@ -40,11 +40,10 @@ struct FramesScreen: View {
         } else if let job = queue.shown, list.job != job.job, job.framesTotal != nil || job.latestFrame != nil
         {
             // Nothing of another job may stand under this name.
-            VStack(spacing: 10) {
+            FramesLoading(isSheet: isSheet) {
+                AppIcon(path: AppIcon.path(of: job.program), size: 22)
                 WhichJob(queue: queue)
-                Text("Reading the frames").foregroundStyle(palette.quiet)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity).background(palette.stage)
         } else if let job = queue.shown, list.job == job.job, job.framesTotal != nil || !list.all.isEmpty {
             if isSheet {
                 VStack(alignment: .leading, spacing: 10) {
@@ -151,7 +150,14 @@ struct FramesScreen: View {
         }
         .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow], phases: [.down, .repeat]) {
             press in
-            guard isFull, press.modifiers.contains(.shift) else { return .ignored }
+            guard press.modifiers.contains(.shift) else { return .ignored }
+            guard isFull else {
+                guard !queue.playback.isOpen, press.key == .leftArrow || press.key == .rightArrow else {
+                    return .ignored
+                }
+                queue.frames.extend(by: press.key == .leftArrow ? -1 : 1)
+                return .handled
+            }
             switch press.key {
             case .leftArrow: steps.x -= 1
             case .rightArrow: steps.x += 1
@@ -229,6 +235,10 @@ struct FramesScreen: View {
         HStack(spacing: 8) {
             AppIcon(path: AppIcon.path(of: job.program), size: 22)
             WhichJob(queue: queue)
+            if job.state == .paused || job.state == .held {
+                Button("Resume") { Task { await queue.control(job.job, .resume) } }.buttonStyle(PlainButton())
+                    .accessibilityLabel("Resume \(job.name)")
+            }
             Spacer(minLength: 12)
             ForEach(FrameList.Filter.allCases, id: \.self) { filter in
                 let count = list.count(filter)
@@ -258,7 +268,16 @@ struct FramesScreen: View {
 
     private func controls(_ job: JobReport) -> some View {
         HStack(spacing: 8) {
-            if let frame = list.current {
+            if !list.selected.isEmpty {
+                let isMarked = list.selected.subtracting(list.marked).isEmpty
+                Button("\(isMarked ? "Unmark" : "Mark") \(list.selected.count) frames") {
+                    // Looked up now, because a shortcut can keep what the button said for earlier frames.
+                    let now = queue.frames
+                    guard !now.selected.isEmpty else { return }
+                    Task { await queue.mark(now.selected, !now.selected.subtracting(now.marked).isEmpty) }
+                }
+                .buttonStyle(PlainButton(isOn: true)).keyboardShortcut("m", modifiers: [])
+            } else if let frame = list.current {
                 Button(frame.isMarked == true ? "Unmark frame" : "Mark for re-render") {
                     // Looked up now, because a shortcut can keep what the button said for an earlier frame.
                     guard let now = queue.frames.current else { return }
@@ -320,27 +339,47 @@ struct FramesScreen: View {
         return panel.runModal() == .OK ? panel.url?.path(percentEncoded: false) : nil
     }
 
-    private var strip: some View {
+    var strip: some View {
         ScrollView(.horizontal) {
             LazyHStack(spacing: 6) {
                 ForEach(list.shown) { frame in
                     StripFrame(
-                        frame: frame, look: queue.shown?.look, isPicked: frame.frame == list.picked,
+                        frame: frame, look: queue.shown?.look,
+                        isPicked: frame.frame == list.picked || list.selected.contains(frame.frame),
                         hasKeys: isFocused
                     ) {
-                        queue.frames.pick(frame.frame)
+                        let keys = NSEvent.modifierFlags
+                        if keys.contains(.command) {
+                            queue.frames.toggle(frame.frame)
+                        } else if keys.contains(.shift) {
+                            queue.frames.extend(to: frame.frame)
+                        } else {
+                            queue.frames.pick(frame.frame)
+                        }
                         isFocused = true
                     }
+                    .help("Hold Command or Shift to select several")
+                    .accessibilityAction(
+                        named: list.selected.contains(frame.frame)
+                            ? "Take out of selection" : "Add to selection"
+                    ) { queue.frames.toggle(frame.frame) }
                 }
             }
             .scrollTargetLayout()
             .padding(2)
+            // Frames of another job have the same numbers, and other pictures.
+            .id(list.job)
         }
         .scrollPosition($stripPlace, anchor: .center)
         .frame(height: 76)
         // Again when the list is another one, because the frame then stands somewhere else.
         .onChange(of: [list.picked, list.shown.count, list.shown.first?.frame], initial: true) {
-            if let picked = list.picked { stripPlace.scrollTo(id: picked, anchor: .center) }
+            if let picked = list.picked, list.shown.contains(where: { $0.frame == picked }) {
+                stripPlace.scrollTo(id: picked, anchor: .center)
+            } else {
+                // With fewer frames than before, the place where it stood may be past the last one.
+                stripPlace.scrollTo(edge: .leading)
+            }
         }
         .overlay {
             if list.shown.isEmpty {
@@ -349,6 +388,7 @@ struct FramesScreen: View {
                         palette.quietOnStage)
             }
         }
+        .onChange(of: list.end) { if let end = list.end { stripPlace.scrollTo(id: end) } }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Frames")
     }
@@ -437,8 +477,9 @@ struct FramesScreen: View {
 }
 
 /// The name of the job, to choose another one.
-private struct WhichJob: View {
+struct WhichJob: View {
     let queue: Queue
+    @Environment(\.palette) private var palette
 
     var body: some View {
         Menu {
@@ -446,13 +487,52 @@ private struct WhichJob: View {
                 Button("\(job.name), \(Reading.state(job))") { queue.pick(job.job) }
             }
         } label: {
-            HStack(spacing: 7) {
-                Text(queue.shown?.name ?? "Choose a job").font(.title)
-                Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold))
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 7) {
+                    Text(queue.shown?.name ?? "Choose a job").font(.title)
+                    Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold))
+                }
+                if let job = queue.shown {
+                    HStack(spacing: 6) {
+                        let isStill = job.state == .paused || job.state == .held
+                        if isStill { Image(systemName: "pause.fill").font(.system(size: 9)) }
+                        Text(Self.state(job)).font(.small)
+                    }
+                    .foregroundStyle(
+                        job.state == .paused || job.state == .held ? palette.amber : palette.quietOnStage)
+                }
             }
         }
         .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
-        .accessibilityLabel("Job").accessibilityValue(queue.shown?.name ?? "None")
+        .accessibilityLabel("Job")
+        .accessibilityValue(queue.shown.map { "\($0.name), \(Self.state($0))" } ?? "None")
+    }
+
+    static func state(_ job: JobReport) -> String {
+        let words = Reading.upper(Reading.state(job))
+        return [words, Reading.frames(job)].compactMap(\.self).joined(separator: ", ")
+    }
+}
+
+/// A small frame: the picture, a placeholder while it loads, or a sign that it can't be read. A black one is none of those.
+struct SmallPicture: View {
+    let picture: Pictures.Picture?
+    let isGone: Bool
+    let fills: Bool
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        ZStack {
+            if let picture {
+                Image(decorative: picture.image, scale: 1).resizable()
+                    .aspectRatio(contentMode: fills ? .fill : .fit).transition(.opacity)
+            } else if isGone {
+                Image(systemName: "eye.slash").foregroundStyle(Color.hex(0xa5aaa7))
+            } else {
+                AfterAMoment { Skeleton(height: nil, radius: 0) }
+            }
+        }
+        .animation(.easeOut(duration: 0.18), value: picture != nil)
     }
 }
 
@@ -465,6 +545,8 @@ struct StripFrame: View {
     let hasKeys: Bool
     let pick: () -> Void
     @State private var picture: Pictures.Picture?
+    /// It can't be read.
+    @State private var isGone = false
     @Environment(\.palette) private var palette
 
     private var key: Pictures.Key? {
@@ -483,9 +565,8 @@ struct StripFrame: View {
             VStack(spacing: 3) {
                 ZStack {
                     Color.hex(0x101111)
-                    if let picture = picture ?? key.flatMap(Pictures.shared.known) {
-                        Image(decorative: picture.image, scale: 1).resizable().scaledToFill()
-                    }
+                    SmallPicture(
+                        picture: picture ?? key.flatMap(Pictures.shared.known), isGone: isGone, fills: true)
                 }
                 .frame(width: 92, height: 52).clipped()
                 .overlay(alignment: .topTrailing) {
@@ -508,7 +589,15 @@ struct StripFrame: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .task(id: key) { if let key, let new = await Pictures.shared.picture(key) { picture = new } }
+        .task(id: key) {
+            guard let key else {
+                isGone = true
+                return
+            }
+            let new = await Pictures.shared.picture(key)
+            guard !Task.isCancelled else { return }
+            (picture, isGone) = (new ?? picture, new == nil)
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(words)
         .accessibilityAddTraits(isPicked ? [.isButton, .isSelected] : .isButton)
@@ -802,9 +891,11 @@ struct FrameFacts: View {
         if job.workload != .cpu {
             checks.append(check("GPU reset while rendering", [.gpuReset], passed: "None seen"))
         }
-        checks.append(
-            check(
-                "Scene version", [.olderScene], without: "Not known", passed: "Current"))
+        // A plain command has no scene.
+        if job.details?.scene?.isVersionKnown != nil {
+            checks.append(
+                check("Scene version", [.olderScene], without: "Not known", passed: "Current"))
+        }
         if frame.seconds != nil {
             checks.append(
                 check("Render time vs. adjacent frames", [.slow], without: "Too few frame times to compare"))

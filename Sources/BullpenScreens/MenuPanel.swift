@@ -5,6 +5,7 @@ import SwiftUI
 /// The item in the menu bar: the mark, and how far the render is.
 public struct MenuLabel: View {
     private let queue: Queue
+    @AppStorage("theme") private var theme = Theme.system
     public init(queue: Queue) { self.queue = queue }
 
     public var body: some View {
@@ -14,13 +15,25 @@ public struct MenuLabel: View {
             if let words { Text(words) }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(["Bullpen", words].compactMap(\.self).joined(separator: ", "))
+        // The app can start without its window.
+        .onChange(of: theme, initial: true) { theme.apply() }
+        .accessibilityLabel(Self.spoken(for: queue))
+    }
+
+    static func spoken(for queue: Queue) -> String {
+        let more = queue.rendering.count - 1
+        guard more > 0, let job = queue.rendering.first else {
+            return ["Bullpen", words(for: queue)].compactMap(\.self).joined(separator: ", ")
+        }
+        return "Bullpen, \(Words.count(more + 1, "render")) running, \(job.name) \(Reading.frames(job) ?? "")"
     }
 
     static func words(for queue: Queue) -> String? {
         if queue.paused != nil { return "Paused" }
         guard let job = queue.rendering.first, let total = job.framesTotal, total > 0 else { return nil }
-        return Wording.percent(Double(job.framesDone ?? 0) / Double(total) * 100)
+        let percent = Wording.percent(Double(job.framesDone ?? 0) / Double(total) * 100)
+        // The others are in the panel.
+        return queue.rendering.count > 1 ? "\(percent), \(queue.rendering.count - 1) more" : percent
     }
 }
 
@@ -45,13 +58,24 @@ public struct MenuPanel: View {
 struct MenuContent: View {
     let queue: Queue
     let open: () -> Void
+    /// The render that somebody wants to see large, if several run.
+    @State private var picked: JobID?
     @Environment(\.palette) private var palette
+
+    static let mostOthers = 4
+    /// The large one, and the rest in the order of the queue.
+    static func split(_ jobs: [JobReport], picked: JobID?) -> (main: JobReport?, others: [JobReport]) {
+        let main = jobs.first { $0.job == picked } ?? jobs.first
+        return (main, jobs.filter { $0.job != main?.job })
+    }
+    private var main: JobReport? { Self.split(queue.rendering, picked: picked).main }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             switch queue.connection {
             case .connected:
-                if let job = queue.rendering.first ?? queue.paused { render(job) } else { idle }
+                if let job = main ?? queue.paused { render(job) } else { idle }
+                others
                 if let next = queue.next, !queue.rendering.isEmpty { upNext(next) }
                 if !queue.requests.isEmpty || !queue.approvals.isEmpty { needsYou }
                 // An agent has asked for it, and that stands above already.
@@ -115,6 +139,26 @@ struct MenuContent: View {
                 Text(Wording.finish(left).map { "Estimated finish \($0)" } ?? "No estimated finish right now")
                     .foregroundStyle(palette.quiet)
             }
+        }
+    }
+
+    /// What renders beside the large one. A click changes places.
+    @ViewBuilder private var others: some View {
+        let others = Self.split(queue.rendering, picked: picked).others
+        if !others.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Also rendering").font(.strong).accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 4)
+                ForEach(others.prefix(Self.mostOthers), id: \.job) { job in
+                    OtherRender(job: job) { withAnimation(.easeOut(duration: 0.18)) { picked = job.job } }
+                }
+                if others.count > Self.mostOthers {
+                    Text("And \(others.count - Self.mostOthers) more in Bullpen").font(.small)
+                        .foregroundStyle(palette.quiet).padding(.horizontal, 16).padding(.vertical, 4)
+                }
+            }
+            .padding(.bottom, 8)
+            .overlay(alignment: .bottom) { palette.line.frame(height: 1) }
         }
     }
 
@@ -235,9 +279,11 @@ struct MenuContent: View {
 
     private var buttons: some View {
         HStack(spacing: 8) {
-            if let job = queue.rendering.first, job.framesTotal != nil, job.reason == nil {
+            if let job = main, job.framesTotal != nil, job.reason == nil {
                 Button("Pause job") { Task { await queue.control(job.job, .pause) } }.buttonStyle(
-                    PlainButton())
+                    PlainButton()
+                )
+                .accessibilityLabel("Pause \(job.name)")
             } else if let job = queue.paused, queue.rendering.isEmpty {
                 Button("Resume job") { Task { await queue.control(job.job, .resume) } }
                     .buttonStyle(PlainButton(isOn: true))
@@ -248,5 +294,42 @@ struct MenuContent: View {
                 .help("Jobs in the queue keep running, because the service runs them")
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
+    }
+}
+
+/// One render in a line, with how far it is.
+private struct OtherRender: View {
+    let job: JobReport
+    let pick: () -> Void
+    @State private var isHovered = false
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        Button(action: pick) {
+            HStack(spacing: 10) {
+                Thumbnail(job: job, width: 60, height: 34)
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 8) {
+                        Text(job.name).font(.strong).lineLimit(1)
+                        Spacer(minLength: 0)
+                        Text(job.timeLeft.map(Wording.rowTime) ?? Reading.frames(job) ?? "")
+                            .font(.small).foregroundStyle(palette.quiet).fixedSize()
+                    }
+                    if let done = job.framesDone, let total = job.framesTotal {
+                        ProgressBar(part: Double(done) / Double(max(1, total)))
+                    }
+                }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 6)
+            .background(isHovered ? palette.selected : .clear)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(job.name), \(Reading.frames(job) ?? "rendering")")
+        .accessibilityHint("Shows it large")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction(.default, pick)
     }
 }

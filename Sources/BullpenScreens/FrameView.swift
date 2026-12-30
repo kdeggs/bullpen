@@ -37,7 +37,10 @@ struct FrameView: View {
         ZStack {
             Color.hex(0x101111)
             if let known {
-                Image(decorative: known.picture.image, scale: 1).resizable().scaledToFit()
+                Image(decorative: known.picture.image, scale: 1).resizable().scaledToFit().transition(
+                    .opacity)
+            } else if isLoading {
+                AfterAMoment { WarmingUp(words: placeholder) }
             } else {
                 VStack(spacing: 10) {
                     AppIcon(path: AppIcon.path(of: job.program), size: 40)
@@ -48,6 +51,7 @@ struct FrameView: View {
                 Thirds().stroke(.white.opacity(0.7), lineWidth: 1).accessibilityHidden(true)
             }
         }
+        .animation(.easeOut(duration: 0.18), value: known != nil)
         .aspectRatio(shape, contentMode: .fit)
         .overlay { if let known, overlay != .off { facts(known) } }
         .accessibilityElement(children: .ignore)
@@ -81,12 +85,14 @@ struct FrameView: View {
         }
     }
 
+    private var isLoading: Bool { key != nil && key != unreadable }
     private var placeholder: String {
         if let chosen {
             if chosen.file == nil { return "No image available for frame \(chosen.frame)" }
             return key == unreadable
                 ? "Can't open frame \(chosen.frame)" : "Frame \(chosen.frame) is loading"
         }
+        if isLoading { return "The last frame is loading" }
         if shownFrame?.file != nil { return "The last frame can't be shown" }
         return job.framesTotal == nil ? "This job has no frames to show" : "No finished frames yet"
     }

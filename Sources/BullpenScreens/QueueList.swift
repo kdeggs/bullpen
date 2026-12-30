@@ -90,6 +90,7 @@ struct JobRow: View {
                         }, frames
                     )
                     .font(.small).foregroundStyle(palette.quiet)
+                    if let words = Wording.rerenders(job) { Chip(text: words).padding(.top, 3) }
                     if job.state == .rendering, let done = job.framesDone, let total = job.framesTotal {
                         ProgressBar(part: Double(done) / Double(max(1, total))).padding(.top, 5)
                     }
@@ -121,7 +122,7 @@ struct JobRow: View {
     /// Right of the name: how long it still takes, or how many frames came out.
     private var amount: String? {
         if job.hasEnded { return job.framesDone.map { Words.count($0, "frame") } }
-        return job.timeLeft.map { Wording.shortRange($0.leastSeconds, $0.mostSeconds) }
+        return job.timeLeft.map(Wording.rowTime)
     }
 
     private var about: String {
@@ -136,7 +137,8 @@ struct JobRow: View {
 
     private var spoken: String {
         [
-            job.name, Wording.engine(job), job.hasEnded ? Reading.state(job) : Wording.activity(job),
+            job.name, Wording.rerenders(job), Wording.engine(job),
+            job.hasEnded ? Reading.state(job) : Wording.activity(job),
             Reading.frames(job).map { $0.hasSuffix("frame") || $0.hasSuffix("frames") ? $0 : "\($0) frames" },
             job.hasEnded ? nil : job.timeLeft.map { "estimated \(Reading.timeLeft($0)) left" },
             "submitted by \(job.submittedBy)",

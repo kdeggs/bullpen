@@ -287,8 +287,7 @@ struct ReviewScreen: View {
                 if job.workload != .cpu {
                     check("GPU reset while rendering", wasReset ? "Detected" : "None seen", isGood: !wasReset)
                 }
-                if job.details?.scene != nil {
-                    let isKnown = job.details?.scene?.isVersionKnown != false
+                if let isKnown = job.details?.scene?.isVersionKnown {
                     check(
                         "Scene version",
                         !isKnown ? "Not known" : isOlder ? "Older than the current one" : "Current",
@@ -335,7 +334,6 @@ struct ReviewPanel: View {
     let job: JobReport
     let queue: Queue
     @State private var isAskingForChanges = false
-    @State private var changes = ""
     @Environment(\.palette) private var palette
 
     var body: some View {
@@ -380,35 +378,70 @@ struct ReviewPanel: View {
 
     @ViewBuilder private var decision: some View {
         if isAskingForChanges {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("What should change?").font(.strong)
-                TextField("The moon is too bright", text: $changes, axis: .vertical)
-                    .textFieldStyle(.plain).lineLimit(3...8)
-                    .padding(8)
-                    .background(palette.button, in: .rect(cornerRadius: 6))
-                    .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(palette.line) }
-                    .modifier(Typing(queue: queue))
-                Text(
-                    "The job ends, and this is kept with it"
-                        + (job.submittedBy == "You" ? "" : " for \(job.submittedBy)")
-                        + ". The test frames are kept too."
-                )
-                .font(.small).foregroundStyle(palette.quiet)
-                Button("Cancel job and request changes") {
-                    Task { await queue.control(job.job, .cancel, why: "Changes requested: \(changes)") }
-                }
-                .buttonStyle(PlainButton(isOn: true))
-                .disabled(changes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                Button("Back") { isAskingForChanges = false }.buttonStyle(PlainButton())
-            }
+            ChangesForm(job: job, queue: queue) { isAskingForChanges = false }
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 Button("Approve and render the rest") { Task { await queue.control(job.job, .approve) } }
                     .buttonStyle(PlainButton(isOn: true))
-                Button("Request changes…") { isAskingForChanges = true }.buttonStyle(PlainButton())
+                // Somebody who has started it themself has nobody to ask.
+                if Reading.isFromAgent(job) {
+                    Button("Request changes…") { isAskingForChanges = true }.buttonStyle(PlainButton())
+                }
                 Button("Cancel job") { Task { await queue.control(job.job, .cancel) } }.buttonStyle(
                     PlainButton())
             }
         }
+    }
+}
+
+/// What an agent should do differently. It reads that the next time it looks at its job.
+struct ChangesForm: View {
+    let job: JobReport
+    let queue: Queue
+    let close: () -> Void
+    @State private var changes = ""
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("What should change?").font(.strong)
+            TextField("The moon is too bright", text: $changes, axis: .vertical)
+                .textFieldStyle(.plain).lineLimit(3...8)
+                .padding(8)
+                .background(palette.button, in: .rect(cornerRadius: 6))
+                .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(palette.line) }
+                .modifier(Typing(queue: queue))
+            Text(Self.words(job)).font(.small).foregroundStyle(palette.quiet)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button("Cancel job and request changes") {
+                    close()
+                    Task { await queue.control(job.job, .cancel, why: "Changes requested: \(changes)") }
+                }
+                .buttonStyle(PlainButton(isOn: true))
+                .disabled(changes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            Button("Back", action: close).buttonStyle(PlainButton())
+        }
+    }
+
+    static func words(_ job: JobReport) -> String {
+        "The job ends now, and all finished frames are kept. \(job.submittedBy) reads this when it looks at the job, and can then add a new one."
+    }
+}
+
+/// The same for a job that renders already.
+struct RequestChanges: View {
+    let job: JobReport
+    let queue: Queue
+    @State private var isOpen = false
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        Button("Request changes…") { isOpen = true }.buttonStyle(PlainButton())
+            .popover(isPresented: $isOpen, arrowEdge: .bottom) {
+                ChangesForm(job: job, queue: queue) { isOpen = false }
+                    .padding(16).frame(width: 300).background(palette.panel).modifier(Looks())
+            }
     }
 }

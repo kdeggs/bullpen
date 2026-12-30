@@ -121,7 +121,7 @@ struct Requests: Sendable {
                     ? "Request \(request.id) is over, because "
                         + (request.kind == .update
                             ? "that version is installed, or isn't offered any more"
-                            : "a job it was about has ended or continued")
+                            : "a job it was about has started, continued or ended")
                     : "Request \(request.id) was \(request.state.rawValue) already")
         }
         // The change comes first. If the service stops in between, the request is still open, and allowing it once more

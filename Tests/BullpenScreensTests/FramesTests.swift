@@ -65,9 +65,7 @@ struct FramesTests {
         #expect(list.picked == 4)
         list.mark(1, true)
         list.filter = .marked
-        #expect(list.picked == 4, "the picture doesn't change under somebody's eyes")
-        list.move(by: -1)
-        #expect(list.picked == 1)
+        #expect(list.picked == 1, "whoever filters wants to see one of those")
         list.pick(99)
         #expect(list.picked == 1)
         // Taking a mark away goes on from there.
@@ -287,6 +285,137 @@ struct FramesTests {
             SheetFrame.label(frame(1) { ($0.isMarked, $0.flags) = (true, [.init(.jump)]) }) == "Marked, Jump")
     }
 
+    @Test("A filter goes to its first frame, and several can be chosen to mark them together")
+    func several() {
+        var list = FrameList()
+        let frames = (1...9).map { number in
+            frame(number) { if number == 4 || number == 7 { $0.flags = [.init(.slow, "1:41")] } }
+        }
+        list.take(.init(version: "1", frames: frames, framesLeft: 0), of: JobID(1))
+        #expect(list.picked == 9)
+        list.filter = .slow
+        #expect(list.picked == 4 && list.shown.map(\.frame) == [4, 7])
+        list.filter = .all
+        #expect(list.picked == 4, "that one is still there")
+        list.toggle(6)
+        list.toggle(8)
+        #expect(list.selected == FrameSet([4, 6, 8]))
+        list.toggle(6)
+        list.toggle(8)
+        #expect(list.selected.isEmpty && list.picked == 4, "one alone is the one on screen")
+        list.extend(to: 2)
+        #expect(list.selected == FrameSet(2...4))
+        list.move(by: 1)
+        #expect(list.selected.isEmpty && list.picked == 5)
+        // With the keys, from the frame on screen and back again.
+        for _ in 1...3 { list.extend(by: 1) }
+        #expect(list.selected == FrameSet(5...8) && list.end == 8 && list.picked == 5)
+        list.extend(by: -1)
+        #expect(list.selected == FrameSet(5...7))
+        // Taking out the one on screen puts another one there.
+        list.toggle(5)
+        #expect(list.selected == FrameSet(6...7) && list.picked == 6)
+        // A command is never for frames that nobody sees.
+        list.filter = .slow
+        #expect(list.selected.isEmpty && list.shown.map(\.frame) == [4, 7])
+        list.filter = .all
+        list.pick(4)
+        for frame in 6...8 { list.toggle(frame) }
+        list.filter = .slow
+        #expect(list.picked == 4 && list.selected == FrameSet([4, 7]))
+    }
+
+    @Test("The strip and the contact sheet never show the pictures of another job", arguments: [false, true])
+    func picturesOfTheirOwn(isSheet: Bool) async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "bullpen-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let context = try #require(
+            CGContext(
+                data: nil, width: 160, height: 90, bitsPerComponent: 8, bytesPerRow: 640,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 160, height: 90))
+        let file = folder.appending(path: "pink.png")
+        let target = CGImageDestinationCreateWithURL(file as CFURL, "public.png" as CFString, 1, nil)!
+        CGImageDestinationAddImage(target, context.makeImage()!, nil)
+        #expect(CGImageDestinationFinalize(target))
+        func frames(_ path: String) -> [FramesAsk.Frame] {
+            (1...4).map { number in frame(number) { $0.file = path } }
+        }
+        let service = try busyQueue()
+        let queue = Queue(service)
+        queue.screen = .frames
+        for (job, path) in [(11, "/no such file.png"), (12, file.path)] {
+            service.state.withLock { $0.frames = frames(path) }
+            queue.pick(JobID(job))
+            await queue.look()
+        }
+        #expect(queue.frames.job == JobID(12))
+        struct Shown: View {
+            let queue: Queue
+            let isSheet: Bool
+            var body: some View {
+                if isSheet {
+                    ContactSheet(queue: queue, rendered: nil) {}
+                } else {
+                    FramesScreen(queue: queue).strip
+                }
+            }
+        }
+        let content = Shown(queue: queue, isSheet: isSheet).environment(\.colorScheme, .dark)
+        let view = NSHostingView(rootView: content)
+        let window = NSWindow(
+            contentRect: CGRect(x: -9000, y: -9000, width: 700, height: 400), styleMask: [.borderless],
+            backing: .buffered, defer: false)
+        window.contentView = view
+        func pink() async throws -> Int {
+            for _ in 0..<8 {
+                view.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(80))
+            }
+            let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            var count = 0
+            for x in stride(from: 0, to: bitmap.pixelsWide, by: 6) {
+                for y in stride(from: 0, to: bitmap.pixelsHigh, by: 6) {
+                    guard let color = bitmap.colorAt(x: x, y: y) else { continue }
+                    if color.redComponent > 0.8, color.blueComponent > 0.8, color.greenComponent < 0.4 {
+                        count += 1
+                    }
+                }
+            }
+            return count
+        }
+        #expect(try await pink() > 50)
+        queue.pick(JobID(11))
+        #expect(queue.frames.job == JobID(11) && queue.frames.all.count == 4, "there at once")
+        #expect(try await pink() == 0)
+    }
+
+    @Test("The lamps move only while something renders, and never for whoever asks for less motion")
+    func lamps() async throws {
+        let field = Floodlights.Field(frame: CGRect(x: 0, y: 0, width: 800, height: 50))
+        func show(_ isLit: Bool, still: Bool = false) {
+            field.show(isLit: isLit, isDark: true, keepsStill: still)
+            field.layout()
+        }
+        show(false)
+        #expect(field.moving == 0)
+        show(true)
+        #expect(field.moving == 2)
+        show(true, still: true)
+        #expect(field.moving == 0)
+        show(true)
+        #expect(field.moving == 2)
+        // Off again while they are still going on: they move until it is dark.
+        show(false)
+        #expect(field.moving == 2)
+        for _ in 0..<100 where field.moving > 0 { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(field.moving == 0)
+    }
+
     @Test("The button says which frames its command is for")
     func command() {
         #expect(FrameFacts.copies(91, FrameSet()) == "Copy re-render command")
@@ -296,9 +425,15 @@ struct FramesTests {
 
     @Test("A check that nobody has made yet doesn't pass")
     func checks() {
-        let job = JobReport(
+        var job = JobReport(
             job: JobID(1), name: "Shot", state: .finished, submittedBy: "You", addedAt: Date(), command: ["x"]
         )
+        let plain = FrameFacts.checks(frame(1), job, isSeen: true).map(\.name)
+        #expect(!plain.contains("Scene version"), "a plain command has no scene")
+        var details = JobReport.Details()
+        details.scene = .init()
+        details.scene?.isVersionKnown = true
+        job.details = details
         func results(_ frame: FramesAsk.Frame, isSeen: Bool = true) -> [String: Bool?] {
             Dictionary(
                 uniqueKeysWithValues: FrameFacts.checks(frame, job, isSeen: isSeen).map {

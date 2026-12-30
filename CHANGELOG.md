@@ -34,6 +34,11 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 - A command of your own when a job ends, with what became of the job: `bullpen add --then`, presets, job files and New render.
 - A usual place for frames: as the scene says, next to the project or in one folder, with the name, the day or the next version as the name of the folder.
 - Contact sheet, histogram, and a wipe between two versions of a frame.
+- Several frames at once: choose them with Command or Shift, and mark them together.
+- Placeholders while something loads, in the size of what comes, and screens that somebody has seen are there at once.
+- The menu bar panel shows every render that runs, and any of them large.
+- A ceiling for GPU jobs at once that fits the GPU of the Mac, with what it can cost before somebody raises it.
+- Changes for an agent: say what should be different, also while its job renders. The agent reads it when it looks at the job.
 - OpenEXR frames in the colors of their scene, as Blender shows them.
 - Videos in H.264, HEVC and ProRes from any folder of frames, with audio, in the app and with `bullpen export`. Each one is opened again and counted.
 - Playback of the finished frames at the frame rate of the scene, with sound.

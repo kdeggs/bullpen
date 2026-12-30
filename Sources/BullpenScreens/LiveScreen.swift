@@ -33,13 +33,13 @@ struct LiveScreen: View {
                     } else if job.state == .needsApproval {
                         ReviewPanel(job: job, queue: queue).id(job.job)
                     } else {
-                        JobNumbers(job: job)
+                        JobNumbers(job: job, queue: queue)
                     }
                 }
                 .frame(width: 270)
             } else if queue.current != nil {
                 // The answer about it is on its way.
-                palette.stage
+                AfterAMoment { LiveLoading(hasQueue: false) }
             } else {
                 NoRenders(queue: queue).frame(maxWidth: .infinity, maxHeight: .infinity)
                 palette.line.frame(width: 1)
@@ -79,7 +79,11 @@ private struct JobScreen: View {
                 }
                 FrameView(job: job, chosen: queue.pickedOlderFrame, overlay: overlay, hasGrid: hasGrid)
                 if job.latestFrame?.file != nil { overlays }
-                if job.framesTotal != nil { TimingView(job: job, timing: timing) }
+                if job.framesTotal != nil {
+                    TimingView(job: job, timing: timing, picked: queue.pickedOlderFrame?.frame) { frame in
+                        Task { await queue.show(frame: frame, of: job.job) }
+                    }
+                }
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 16).padding(.vertical, 12)
@@ -112,6 +116,7 @@ private struct JobScreen: View {
                 HStack(spacing: 9) {
                     AppIcon(path: AppIcon.path(of: job.program), size: 22)
                     Text(job.name).font(.title).lineLimit(1).accessibilityAddTraits(.isHeader)
+                    if let words = Wording.rerenders(job) { Chip(text: words) }
                 }
                 HStack(spacing: 6) {
                     Text("\(state), submitted by")
@@ -199,6 +204,7 @@ struct Notice: View {
 /// The right column: time left, frame times, and how the job renders.
 struct JobNumbers: View {
     let job: JobReport
+    let queue: Queue
     @Environment(\.palette) private var palette
 
     var body: some View {
@@ -206,10 +212,21 @@ struct JobNumbers: View {
             VStack(alignment: .leading, spacing: 0) {
                 if let left = job.timeLeft { timeLeft(left) }
                 frames
+                if job.details == nil { AfterAMoment { SkeletonRows(count: 5) } }
                 if let scene = job.details?.scene, scene.engine != nil || scene.program != nil {
                     settings(scene)
                 }
                 output
+                if Self.takesChanges(job) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Not what you wanted?").font(.strong).accessibilityAddTraits(.isHeader)
+                        Text(
+                            "Tell \(job.submittedBy) what should change. That ends the job, and its finished frames stay."
+                        ).foregroundStyle(palette.quiet)
+                        RequestChanges(job: job, queue: queue)
+                    }
+                    .padding(.top, 18)
+                }
             }
             .padding(.horizontal, 16).padding(.vertical, 14)
         }
@@ -218,12 +235,19 @@ struct JobNumbers: View {
         .accessibilityLabel("Job progress and render settings")
     }
 
+    /// An agent can do something with it, and there is something to look at.
+    static func takesChanges(_ job: JobReport) -> Bool {
+        Reading.isFromAgent(job) && !job.hasEnded && (job.framesDone ?? 0) > 0
+    }
+
     private func timeLeft(_ left: TimeLeft) -> some View {
         let middle = (left.leastSeconds + left.mostSeconds) / 2
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .bottom, spacing: 8) {
                 ForEach(Array(Self.flaps(middle).enumerated()), id: \.offset) { _, flap in
-                    Flap(text: flap.number, size: 50, height: 64, width: flap.number.count > 1 ? 78 : 52)
+                    Flap(
+                        text: flap.number, size: 50, height: 64, width: flap.number.count > 1 ? 78 : 52,
+                        turns: true)
                     Text(flap.unit).foregroundStyle(palette.quiet).padding(.bottom, 4)
                 }
                 Text("left").foregroundStyle(palette.quiet).padding(.bottom, 4)

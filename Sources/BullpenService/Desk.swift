@@ -851,15 +851,19 @@ public actor Desk {
                         "Only the owner of this Mac decides whether Bullpen asks GitHub for new versions. They can turn it on in Settings of the app"
                     )
                 }
-                try await engine.set(name, to: value)
+                try await engine.set(name, to: value, isOwner: ask.sender?.isPerson == true)
             }
         } else if await !engine.hasBattery() {
             keys.removeAll { $0.name == "battery" }
         }
-        let settings = await engine.settings
+        var settings = await engine.settings
+        let most = await engine.mostGPUJobs
+        settings.limits.graphicsJobs = min(settings.limits.graphicsJobs, most)
         return .init(
             settings: keys.map {
-                .init(name: $0.name, title: $0.title, value: $0.typed(settings), text: $0.shown(settings))
+                .init(
+                    name: $0.name, title: $0.title, value: $0.typed(settings), text: $0.shown(settings),
+                    most: $0.name == "gpu-jobs" ? "\(most)" : nil)
             })
     }
 

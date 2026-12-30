@@ -285,7 +285,7 @@ struct DeskTests {
         await #expect(
             throws: Problem(
                 .notPossibleNow,
-                "Request \(cancel) is over, because a job it was about has ended or continued")
+                "Request \(cancel) is over, because a job it was about has started, continued or ended")
         ) {
             _ = try await client.ask(AnswerRequestAsk(request: cancel, allows: true, sender: person))
         }
@@ -874,9 +874,31 @@ struct DeskTests {
         _ = try await client.ask(add("opening"))
         _ = try await client.ask(add("closing"))
         #expect(jobs.withLock { $0["closing"] } == nil)
-        let answer = try await client.ask(SettingsAsk(name: "gpu-jobs", value: "2")).settings
-        #expect(answer == [.init(name: "gpu-jobs", title: "GPU jobs at once", value: "2", text: "2")])
+        func gpuJobs(_ value: String, by sender: Sender? = nil) async throws -> [SettingsAsk.Setting] {
+            try await client.ask(SettingsAsk(name: "gpu-jobs", value: value, sender: sender)).settings
+        }
+        // It can cost the renders of everybody else.
+        let refused = await #expect(throws: Problem.self) { try await gpuJobs("2", by: codex) }
+        #expect(refused?.code == .needsApproval)
+        let spaced = await #expect(throws: Problem.self) { try await gpuJobs(" 2", by: codex) }
+        #expect(spaced?.code == .needsApproval, "a space around it changes nothing")
+        let unknown = await #expect(throws: Problem.self) { try await gpuJobs("3", by: person) }
+        #expect(unknown?.message.hasPrefix("The number of GPU cores isn't known, so up to 2") == true)
+        mac.state.withLock { $0.gpuCores = 80 }
+        let answer = try await gpuJobs("2", by: person)
+        #expect(
+            answer == [.init(name: "gpu-jobs", title: "GPU jobs at once", value: "2", text: "2", most: "8")])
         _ = try await running("closing")
+        // A smaller GPU allows less, also for a queue that came from a larger Mac.
+        #expect(try await gpuJobs("6", by: person).first?.value == "6")
+        mac.state.withLock { $0.gpuCores = 40 }
+        #expect(try await gpuJobs("4", by: codex).first?.most == "4", "less is never a risk")
+        mac.state.withLock { $0.gpuCores = 20 }
+        let small = try #require(try await client.ask(SettingsAsk(name: "gpu-jobs")).settings.first)
+        #expect(small.value == "2" && small.most == "2")
+        let tooMany = await #expect(throws: Problem.self) { try await gpuJobs("3", by: person) }
+        #expect(tooMany?.message == "This Mac has 20 GPU cores, so up to 2 GPU jobs can run at once")
+        _ = try await gpuJobs("2", by: person)
         #expect(try Settings(from: store).limits.graphicsJobs == 2)
         await #expect(throws: Problem(.badRequest, "gpu-jobs takes a number from 1 to 8")) {
             try await client.ask(SettingsAsk(name: "gpu-jobs", value: "none"))

@@ -66,7 +66,7 @@ struct RequestsCommand: AsyncParsableCommand {
                     style.dim(
                         request.kind == .update
                             ? "Over, because that version is installed or isn't offered any more. "
-                            : "Over, because a job has ended or continued. ")
+                            : "Over, because a job has started, continued or ended. ")
                 default: request.state.rawValue + ". "
                 }
             let who = "\(request.requestedBy), \(Reading.day(request.answeredAt ?? request.at, now: now))"

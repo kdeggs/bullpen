@@ -242,12 +242,15 @@ public struct SettingsAsk: Ask {
         public var value: String
         /// The way it reads.
         public var text: String
+        /// The highest value on this Mac, if that depends on the Mac.
+        public var most: String?
 
-        public init(name: String, title: String, value: String, text: String) {
+        public init(name: String, title: String, value: String, text: String, most: String? = nil) {
             self.name = name
             self.title = title
             self.value = value
             self.text = text
+            self.most = most
         }
     }
     public struct Answer: Codable, Hashable, Sendable {

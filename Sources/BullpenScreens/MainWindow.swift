@@ -16,7 +16,7 @@ public struct MainWindow: View {
             Header(queue: queue)
             Group {
                 switch queue.connection {
-                case .looking: Color.clear.background { Stripes() }
+                case .looking: AfterAMoment { LiveLoading() }.background { Stripes() }
                 case .connected where queue.screen == .live:
                     LiveScreen(queue: queue, headings: Headings(isPlain: hasPlainHeadings))
                 case .connected where queue.screen == .frames: FramesScreen(queue: queue)
@@ -35,7 +35,7 @@ public struct MainWindow: View {
             LogSheet(job: $0.job, queue: queue).modifier(Looks()).modifier(Typing(queue: queue))
         }
         .modifier(Looks())
-        .preferredColorScheme(theme.scheme)
+        .onChange(of: theme, initial: true) { theme.apply() }
         .ignoresSafeArea(edges: .top)
         .frame(minWidth: 1120, minHeight: 680)
         // Nobody sees a hidden window, so it asks nothing.
@@ -77,27 +77,11 @@ private struct Header: View {
         .background {
             ZStack {
                 palette.panel
-                if isLit { lights }
+                Floodlights(isLit: isLit, isDark: scheme == .dark, keepsStill: keepsStill)
+                    .accessibilityHidden(true)
             }
-            .animation(keepsStill ? nil : .easeInOut(duration: 0.6), value: isLit)
         }
         .overlay(alignment: .bottom) { palette.line.frame(height: 1) }
-    }
-
-    private var lights: some View {
-        GeometryReader { place in
-            let glow = scheme == .dark ? Color.hex(0xfffae8).opacity(0.3) : .white.opacity(0.95)
-            ForEach([0.3, 0.7], id: \.self) { x in
-                EllipticalGradient(
-                    colors: [glow, .clear], center: UnitPoint(x: 0.5, y: 0), endRadiusFraction: 0.5
-                )
-                .frame(width: place.size.width * 0.52, height: place.size.height * 2.2)
-                .position(x: place.size.width * x, y: place.size.height * 1.1)
-            }
-        }
-        .clipped()
-        .overlay(alignment: .top) { Color.hex(0xfff6dc).frame(height: 2) }
-        .accessibilityHidden(true)
     }
 
     private func tab(_ title: String, _ screen: Queue.Screen) -> some View {

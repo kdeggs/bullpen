@@ -153,6 +153,10 @@ extension Settings {
         reading.idleSeconds.map { $0 < Self.inUse } ?? false
     }
 
+    /// How many GPU jobs this Mac may be asked to run at once: one for each 10 GPU cores, at least 2 and at most 8. Several
+    /// share one GPU, and a small one stops responding sooner. If the cores can't be read, it counts as a small one.
+    static func mostGPUJobs(cores: Int?) -> Int { min(8, max(2, (cores ?? 0) / 10)) }
+
     /// Keeps every job from starting, and pauses those that render after their frame.
     func hold(_ reading: MacReading) -> MacHold? {
         if let hold = reading.hold { return hold }

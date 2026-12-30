@@ -8,9 +8,32 @@ struct Flap: View {
     /// `nil` takes all the room there is.
     var width: CGFloat?
     var isLit = false
+    /// Whether it turns like the ones on a board when its number changes. Only for numbers that change slowly.
+    var turns = false
+    @State private var before: String?
+    /// From 0 to 1, how far it has turned.
+    @State private var part = 1.0
     @Environment(\.palette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var keepsStill
 
     var body: some View {
+        Turning(part: part, before: before.map(face), now: face(text))
+            .clipShape(.rect(cornerRadius: 4))
+            .overlay {
+                RoundedRectangle(cornerRadius: 4).strokeBorder(isLit ? Color.hex(0xd95050) : palette.line)
+            }
+            .onChange(of: text) { old, _ in
+                guard turns, !keepsStill else { return }
+                (before, part) = (old, 0)
+                withAnimation(.easeIn(duration: 0.42)) {
+                    part = 1
+                } completion: {
+                    before = nil
+                }
+            }
+    }
+
+    private func face(_ text: String) -> some View {
         Text(text)
             .font(.scoreboard(size))
             .lineLimit(1)
@@ -26,10 +49,45 @@ struct Flap: View {
                 }
             }
             .overlay { palette.flapFold.frame(height: 1) }
-            .clipShape(.rect(cornerRadius: 4))
-            .overlay {
-                RoundedRectangle(cornerRadius: 4).strokeBorder(isLit ? Color.hex(0xd95050) : palette.line)
+    }
+}
+
+/// The upper half of the old number falls over the fold, and its back is the lower half of the new one.
+private struct Turning<Face: View>: View, Animatable {
+    var part: Double
+    let before: Face?
+    let now: Face
+    nonisolated var animatableData: Double {
+        get { part }
+        set { part = newValue }
+    }
+
+    var body: some View {
+        if let before, part < 1 {
+            ZStack {
+                now
+                before.mask { Half(isLower: true) }
+                if part < 0.5 {
+                    before.mask { Half() }
+                        .rotation3DEffect(.degrees(-180 * part), axis: (1, 0, 0), perspective: 0.3)
+                } else {
+                    now.mask { Half(isLower: true) }
+                        .rotation3DEffect(.degrees(180 * (1 - part)), axis: (1, 0, 0), perspective: 0.3)
+                }
             }
+        } else {
+            now
+        }
+    }
+
+    private struct Half: View {
+        var isLower = false
+        var body: some View {
+            VStack(spacing: 0) {
+                Color.black.opacity(isLower ? 0 : 1)
+                Color.black.opacity(isLower ? 1 : 0)
+            }
+        }
     }
 }
 
@@ -66,20 +124,22 @@ struct Seam: View {
     var done: [ClosedRange<Double>]?
     @Environment(\.palette) private var palette
 
+    /// The thread is curved, so everything on it has to ask where it runs.
+    static func height(_ x: Double) -> Double {
+        let middle = 2 * x - 1
+        return 10 + 6 * middle * middle
+    }
+
     var body: some View {
         Canvas { context, size in
             let part = min(1, max(0, part ?? 1))
             let done = done ?? (part > 0 ? [0...part] : [])
-            func height(_ x: Double) -> Double {
-                let middle = 2 * x - 1
-                return 10 + 6 * middle * middle
-            }
             func thread(from start: Double = 0, to end: Double) -> Path {
                 Path { path in
-                    path.move(to: CGPoint(x: start * size.width, y: height(start)))
+                    path.move(to: CGPoint(x: start * size.width, y: Self.height(start)))
                     for step in 1...60 {
                         let x = start + Double(step) / 60 * (end - start)
-                        path.addLine(to: CGPoint(x: x * size.width, y: height(x)))
+                        path.addLine(to: CGPoint(x: x * size.width, y: Self.height(x)))
                     }
                 }
             }
@@ -94,7 +154,7 @@ struct Seam: View {
             let round = StrokeStyle(lineWidth: 1.7, lineCap: .round, lineJoin: .round)
             for index in 0..<count {
                 let x = (Double(index) + 0.4) / Double(count)
-                let (left0, y) = (x * size.width - 1.8, height(x))
+                let (left0, y) = (x * size.width - 1.8, Self.height(x))
                 let stitch = Path { path in
                     path.move(to: CGPoint(x: left0, y: y - 6.5))
                     path.addLine(to: CGPoint(x: left0 + 4, y: y))
@@ -107,8 +167,8 @@ struct Seam: View {
         .overlay(alignment: .topLeading) {
             if let part, hasBall {
                 GeometryReader { place in
-                    Ball(ground: palette.stage)
-                        .position(x: min(1, max(0, part)) * place.size.width, y: 12)
+                    let part = min(1, max(0, part))
+                    Ball(ground: palette.stage).position(x: part * place.size.width, y: Self.height(part))
                 }
             }
         }
@@ -119,6 +179,7 @@ struct Seam: View {
 struct Ball: View {
     let ground: Color
     @Environment(\.palette) private var palette
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Circle().fill(Color.hex(0xfffffe))
@@ -135,6 +196,10 @@ struct Ball: View {
                         context.stroke(arc, with: .color(palette.red), lineWidth: 1.3)
                     }
                 }.clipShape(.circle)
+            }
+            // White on a light ground needs an edge.
+            .overlay {
+                if scheme == .light { Circle().strokeBorder(palette.text.opacity(0.7), lineWidth: 1) }
             }
             .overlay { Circle().stroke(ground, lineWidth: 2).padding(-1) }
             .frame(width: 13, height: 13)
@@ -172,10 +237,22 @@ struct Mark: View {
     /// For the menu bar, where macOS picks the color and the seam is cut out.
     var isTemplate = false
     @Environment(\.palette) private var palette
+    @Environment(\.colorScheme) private var scheme
+
+    /// The plate is always white, as on a field. On a light ground it lies on a piece of green, like in the icon.
+    private var hasField: Bool { !isTemplate && scheme == .light }
 
     var body: some View {
         Canvas { context, size in
             context.scaleBy(x: size.width / 100, y: size.height / 100)
+            if hasField {
+                context.fill(
+                    Path(roundedRect: CGRect(x: 0, y: 0, width: 100, height: 100), cornerRadius: 24),
+                    with: .color(Palette.dark.panel))
+                context.translateBy(x: 50, y: 50)
+                context.scaleBy(x: 0.68, y: 0.68)
+                context.translateBy(x: -48, y: -50)
+            }
             let plate = Path { path in
                 path.move(to: CGPoint(x: 9, y: 10))
                 path.addLine(to: CGPoint(x: 59, y: 10))
@@ -184,7 +261,7 @@ struct Mark: View {
                 path.addLine(to: CGPoint(x: 9, y: 90))
                 path.closeSubpath()
             }
-            let color = GraphicsContext.Shading.color(isTemplate ? .black : palette.text)
+            let color = GraphicsContext.Shading.color(isTemplate ? .black : Palette.dark.text)
             context.fill(plate, with: color)
             context.stroke(plate, with: color, style: StrokeStyle(lineWidth: 6, lineJoin: .round))
             context.clip(to: plate)
@@ -203,9 +280,9 @@ struct Mark: View {
             if isTemplate { context.blendMode = .destinationOut }
             context.stroke(
                 seam, with: isTemplate ? .color(.black) : .color(.hex(0xd12f2f)),
-                style: StrokeStyle(lineWidth: isTemplate ? 6 : 4.5, lineCap: .round))
+                style: StrokeStyle(lineWidth: isTemplate ? 6 : hasField ? 6 : 4.5, lineCap: .round))
         }
-        .frame(width: isTemplate ? 18 : 26, height: isTemplate ? 18 : 26)
+        .frame(width: isTemplate ? 18 : hasField ? 30 : 26, height: isTemplate ? 18 : hasField ? 30 : 26)
         .accessibilityHidden(true)
     }
 
@@ -217,6 +294,18 @@ struct Mark: View {
         image.isTemplate = true
         return image
     }()
+}
+
+/// A word that says something about a job that nobody would expect.
+struct Chip: View {
+    let text: String
+    @Environment(\.palette) private var palette
+    var body: some View {
+        Text(text).font(.text(11, .medium)).lineLimit(1).fixedSize()
+            .padding(.horizontal, 7).padding(.vertical, 2)
+            .background(palette.button, in: .capsule)
+            .overlay { Capsule().strokeBorder(palette.line) }
+    }
 }
 
 /// Every button of the app. `isOn` marks the chosen one of a few, or the main one on a screen.

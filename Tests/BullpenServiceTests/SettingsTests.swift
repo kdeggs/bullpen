@@ -31,6 +31,7 @@ struct SettingsTests {
         let key = try Settings.key(name)
         #expect(key.typed(settings) == saved)
         #expect(key.shown(settings) == shown)
+        #expect([nil, 8, 10, 20, 40, 80, 200].map(Settings.mostGPUJobs) == [2, 2, 2, 2, 4, 8, 8])
         var again = Settings()
         try again.set(name, to: saved)
         #expect(again == settings)
