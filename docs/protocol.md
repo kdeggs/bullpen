@@ -46,7 +46,8 @@ Check `code` in programs and show `message` to people. If the service couldn't r
 | `requests` | What waits for the owner of the Mac to decide, and how the last requests were answered |
 | `answer_request` | The owner's answer: `"allows": true` does what was asked for, once |
 | `note` | Change the note a job carries |
-| `settings` | List the settings, or change one with `name` and `value` |
+| `updates` | New versions of Bullpen: this one, the `newest` if it is newer, and how far an update is. `moved_from` and `app_version` say that the app isn't where the service was installed from, or is another version by now. `looks` asks GitHub first. `installs` names the version to install and `calls_off` stops an update that still waits. Both need the owner as `sender`, and `installs` from anybody else becomes a request, with `why` |
+| `settings` | List the settings, or change one with `name` and `value`. Only the owner as `sender` turns on `look-for-updates` |
 | `prepare_update` | Makes room for another version of the service: nothing starts, renders pause after their frame, and the answer lists in `waits_for` what still has to end. It holds for 15 seconds, so keep asking until the list is empty. `is_called_off` ends it at once |
 | `issues` | What went wrong in the last days, over all jobs: crashes, GPU resets, full or missing drives |
 | `mac` | How this Mac is doing. `programs` adds the programs that use the most, and `history` the readings of the last five minutes, which can have gaps. `cpu_watts` is an estimate on some chips, and macOS doesn't say on which |

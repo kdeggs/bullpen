@@ -91,7 +91,8 @@ struct SettingsCommand: AsyncParsableCommand {
     @OptionGroup var common: Common
 
     func run() async throws {
-        let answer = try await Service.ask(SettingsAsk(name: name, value: value))
+        let answer = try await Service.ask(
+            SettingsAsk(name: name, value: value, sender: Caller.sender(as: nil)))
         if common.json { return try printJSON(answer) }
         let style = Style.usual()
         Out.line(Self.text(answer, style))
@@ -112,7 +113,8 @@ struct SettingsCommand: AsyncParsableCommand {
 struct ServiceCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "service", abstract: "Install, restart or remove the background service.",
-        subcommands: [Install.self, Restart.self, Remove.self, Status.self], defaultSubcommand: Status.self)
+        subcommands: [Install.self, Restart.self, Remove.self, Status.self, Log.self],
+        defaultSubcommand: Status.self)
 
     struct Install: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
@@ -149,35 +151,20 @@ struct ServiceCommand: AsyncParsableCommand {
         }
     }
 
-    /// Returns when nothing is cut off any more. If this command ends before, the queue goes on by itself.
+    /// Says what it waits for until nothing is cut off any more.
     static func waitForRoom() async throws {
         let style = Style.usual(for: STDERR_FILENO)
-        var last: [String] = []
-        while true {
-            let answer = await UninstallCommand.within(.seconds(30)) { () -> [JobReport]? in
-                do { return try await Service.ask(UpdateAsk()).waitsFor } catch Client.Unreachable.notRunning
-                {
-                    // It crashed, and what it started goes on without it.
-                    return []
-                } catch { return nil }
-            }
-            guard let left = answer ?? nil else {
-                throw ServiceAgent.Failure(
-                    description:
-                        "The service doesn't say what is running, so nothing was installed. To install it anyway, "
-                        + "which may cut off a frame:  bullpen service install --now")
-            }
-            guard !left.isEmpty else { return }
-            let words = left.map { job in
-                job.framesTotal == nil ? "\(job.name) to end" : "\(job.name) to finish its frame"
-            }
-            if words != last {
+        do {
+            try await Room(home: Service.home).wait { jobs in
+                guard !jobs.isEmpty else { return }
                 Out.aside(
-                    "Waiting for \(words.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))). "
+                    "Waiting for \(Reading.list(jobs.map(Reading.waits))). "
                         + style.dim("Ctrl-C calls the update off."))
-                last = words
             }
-            try await Task.sleep(for: .seconds(1))
+        } catch let failure as ServiceAgent.Failure {
+            throw ServiceAgent.Failure(
+                description: failure.description
+                    + ". To install it anyway, which may cut off a frame:  bullpen service install --now")
         }
     }
 
@@ -226,6 +213,19 @@ struct ServiceCommand: AsyncParsableCommand {
                         "This command is version \(Bullpen.version). To update the service:  bullpen service install"
                     ))
             }
+        }
+    }
+
+    struct Log: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "Show the last messages of the service itself.",
+            discussion: "What a job printed is in its own log:  bullpen log <job> --output")
+        @Option(name: .long, help: "How many lines.") var lines = 40
+        func run() async throws {
+            guard let text = try? String(contentsOfFile: Service.home.serviceLog, encoding: .utf8),
+                !text.isEmpty
+            else { return Out.line("The service has written no messages yet.") }
+            Out.line(text.split(separator: "\n").suffix(max(1, lines)).joined(separator: "\n"))
         }
     }
 

@@ -94,6 +94,18 @@ do {
             if !isMore { try? await Task.sleep(for: .seconds(3)) }
         }
     }
+    let updates = Updates(home: home, environment: ProcessInfo.processInfo.environment)
+    Task(priority: .utility) {
+        while true {
+            // A version on trial may still go, and then the one before finishes this.
+            if !(isOnTrial && versions.isOnTrial) {
+                await updates.settle()
+                try? await store.endUpdateRequests(running: updates.running) { await updates.offers($0) }
+                if await engine.settings.looksForUpdates { await updates.lookIfDue() }
+            }
+            try? await Task.sleep(for: .seconds(5))
+        }
+    }
     let afterwards = Afterwards(store: store, workshop: workshop, engine: engine)
     Task(priority: .utility) {
         while true {
@@ -127,7 +139,9 @@ do {
     }
     for await connection in listener.connections {
         let caller = connection.peer.flatMap { ProcessTable.identity(of: $0.process) }
-        let desk = Desk(engine: engine, store: store, workshop: workshop, station: station, caller: caller)
+        let desk = Desk(
+            engine: engine, store: store, workshop: workshop, station: station, updates: updates,
+            caller: caller)
         Task { await Desk.serve(connection, at: desk) }
     }
     withExtendedLifetime(signals) {}

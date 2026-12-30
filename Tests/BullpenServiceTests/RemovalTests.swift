@@ -53,7 +53,10 @@ struct RemovalTests {
             $0.findings.program = program
         }
         for name in [
-            "logs/job-1.log", "feedback/1.json", "looks/0a1b_-2.5.png", "looks/tmp8_x.png", "service.log",
+            "logs/job-1.log", "feedback/1.json", "looks/0a1b_-2.5.png", "looks/tmp8_x.png",
+            "updates/look.json", "updates/progress.json", "updates/lock", "updates/decision",
+            "updates/download-1/Bullpen.app/x",
+            "service.log",
         ] { try write("home/\(name)") }
         try write("out/0001.png")
         return "\(store.id)-job\(job.id)"

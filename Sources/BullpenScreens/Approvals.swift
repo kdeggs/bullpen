@@ -71,7 +71,8 @@ struct RequestPanel: View {
                 }
                 let steps = Consequences(request, in: queue.status).steps
                 if !steps.isEmpty {
-                    Text("If you allow it").font(.strong).padding(.top, 8).padding(.bottom, 8)
+                    Text(request.kind == .update ? "If you install it" : "If you allow it").font(.strong)
+                        .padding(.top, 8).padding(.bottom, 8)
                         .accessibilityAddTraits(.isHeader)
                     ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
                         palette.line.frame(height: 1)
@@ -138,6 +139,19 @@ struct Consequences {
             let ends = request.kind.action == .pause ? "pauses" : "ends"
             steps = [.init(title: "\(request.name) \(ends) after its frame", detail: kept(job(request.job)))]
         case .resume, .resumeReplacing, .approve, nil: break
+        }
+        if request.kind == .update, let version = request.version {
+            // Commands in one piece run to their end, and scripts don't notice.
+            let pausing = (status?.rendering ?? []).filter(Reading.hasFramesLeft)
+            steps = pausing.map { .init(title: "\($0.name) pauses after its frame", detail: kept($0)) }
+            steps.append(
+                .init(
+                    title: "Version \(version) is tried",
+                    detail: "If it doesn't start, version \(Bullpen.version) comes back with the same queue.")
+            )
+            steps += pausing.map {
+                .init(title: "\($0.name) resumes", detail: "It loads its scene again first.")
+            }
         }
         guard let effect = request.effect else { return }
         let paused = effect.pauses.flatMap(job)
@@ -341,6 +355,7 @@ struct ReviewPanel: View {
                     .padding(8)
                     .background(palette.button, in: .rect(cornerRadius: 6))
                     .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(palette.line) }
+                    .modifier(Typing(queue: queue))
                 Text(
                     "The job ends, and this is kept with it"
                         + (job.submittedBy == "You" ? "" : " for \(job.submittedBy)")

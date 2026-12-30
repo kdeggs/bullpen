@@ -98,6 +98,7 @@ enum Wording {
         case .stopAfterFrame: "Stop after this frame"
         case .approve: "Approve and render the rest"
         case nil where request.kind == .rerender: "Render again"
+        case nil where request.kind == .update: "Install \(request.version ?? "it")"
         case nil where request.kind != .move: "Allow it"
         case nil:
             switch request.placement {
@@ -115,6 +116,7 @@ enum Wording {
         case .stopAfterFrame: "Keep rendering"
         case .pause, .resume, .resumeReplacing: "Leave it as it is"
         case .approve: "Don't approve"
+        case nil where request.kind == .update: "Keep \(Bullpen.version)"
         case nil:
             request.kind == .move
                 ? "Keep current order" : request.kind == .rerender ? "Keep the frames" : "Decline"

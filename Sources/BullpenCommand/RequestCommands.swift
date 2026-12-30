@@ -62,7 +62,11 @@ struct RequestsCommand: AsyncParsableCommand {
                 case .open: ""
                 case .allowed: style.good("Allowed. ")
                 case .declined: style.warn("Declined. ")
-                case .expired: style.dim("Over, because a job has ended or gone on. ")
+                case .expired:
+                    style.dim(
+                        request.kind == .update
+                            ? "Over, because that version is installed or isn't offered any more. "
+                            : "Over, because a job has ended or gone on. ")
                 default: request.state.rawValue + ". "
                 }
             let who = "\(request.requestedBy), \(Reading.day(request.answeredAt ?? request.at, now: now))"

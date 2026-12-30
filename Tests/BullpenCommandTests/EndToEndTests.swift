@@ -46,7 +46,11 @@ final class EndToEndTests: Sendable {
     }
 
     private func environment(_ more: [String: String] = [:]) -> [String: String] {
-        ["BULLPEN_HOME": home, "PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory()].merging(more) { $1 }
+        [
+            "BULLPEN_HOME": home, "PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory(),
+            // No test asks GitHub.
+            "BULLPEN_TEST_FEED": folder.appending(path: "feed").absoluteString,
+        ].merging(more) { $1 }
     }
     private func start(_ process: Process) throws {
         process.executableURL = products.appending(path: "bullpend")
@@ -707,6 +711,37 @@ final class EndToEndTests: Sendable {
         try await until("it says why") {
             try await bullpen("log", "3").output.contains("The command for the end of the job didn't run")
         }
+    }
+
+    @Test("A new version is shown when somebody asks, and a copy that was built from source stays as it is")
+    func update() async throws {
+        let none = try await bullpen("update")
+        #expect(none.code == 1 && none.output.contains("GitHub can't be reached"), "\(none.output)")
+        try FileManager.default.createDirectory(
+            at: folder.appending(path: "feed"), withIntermediateDirectories: true)
+        try Data(
+            #"""
+            {"tag_name": "v99.0.0", "html_url": "https://github.com/kdeggs/bullpen/releases/tag/v99.0.0",
+             "body": "- Something new", "assets": [{"name": "Bullpen-99.0.0.zip", "size": 9,
+             "browser_download_url": "https://github.com/kdeggs/bullpen/x.zip"}]}
+            """#.utf8
+        ).write(to: folder.appending(path: "feed/latest"))
+        let found = try await bullpen("update")
+        #expect(
+            found.code == 0
+                && found.output.contains("Version 99.0.0 is available. This copy was built from source"))
+        #expect(found.output.contains("git pull && make install"))
+        let report = try await bullpen("update", "--json").json(UpdateReport.self)
+        #expect(report.isBuiltFromSource && report.newest?.changes == ["Something new"] && !report.looksDaily)
+        #expect(try await bullpen("update", "--install").code == 1)
+        #expect(try await bullpen("update", "--install", "--json").aside.contains("built from source"))
+        #expect(try await bullpen("update", "--cancel").code != 0)
+        #expect(try await bullpen("update", "--why", "x").code == 2)
+        #expect(
+            try await bullpen("settings", "look-for-updates", "on").code == 4, "only the owner decides that")
+        #expect(try await bullpen("settings", "look-for-updates", "off").code == 0)
+        #expect(try await bullpen("settings", "look-for-updates", "maybe").code == 4)
+        #expect(try await bullpen("service", "log").output == "The service has written no messages yet.\n")
     }
 
     private func until(_ what: String, _ condition: () async throws -> Bool) async throws {

@@ -23,6 +23,7 @@ public struct MainWindow: View {
                 case .connected where queue.screen == .mac: MacScreen(queue: queue)
                 case .connected where queue.screen == .settings: SettingsScreen(queue: queue)
                 case .connected: NewRenderScreen(queue: queue)
+                case .notRunning where queue.isUpdating: Updating(queue: queue)
                 case .notRunning: NotConnected(reason: nil)
                 case .refused(let reason): NotConnected(reason: reason)
                 }
@@ -30,7 +31,9 @@ public struct MainWindow: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             if let mac = queue.mac { Footer(mac: mac, senders: queue.senders) }
         }
-        .sheet(item: $queue.logOf) { LogSheet(job: $0.job, queue: queue).modifier(Looks()) }
+        .sheet(item: $queue.logOf) {
+            LogSheet(job: $0.job, queue: queue).modifier(Looks()).modifier(Typing(queue: queue))
+        }
         .modifier(Looks())
         .preferredColorScheme(theme.scheme)
         .ignoresSafeArea(edges: .top)
@@ -158,6 +161,25 @@ struct Footer: View {
             }
             .accessibilityElement(children: .combine)
         }
+    }
+}
+
+/// For the few seconds in which one service has ended and the next one hasn't answered yet.
+struct Updating: View {
+    let queue: Queue
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Installing version \(queue.coming)")
+                .font(.text(24, .semibold)).accessibilityAddTraits(.isHeader)
+            Text("This takes less than a minute. The queue and all finished frames stay as they are.")
+                .foregroundStyle(palette.quiet)
+            Spacer()
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background { Stripes() }
     }
 }
 

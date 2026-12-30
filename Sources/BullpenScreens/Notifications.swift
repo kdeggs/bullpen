@@ -30,6 +30,9 @@ public final class Notifications: NSObject {
         guard !wanted.isEmpty else { return }
         Task {
             guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return }
+            // Buttons that name a version are only known now.
+            let own = wanted.compactMap(\.request).filter { $0.kind == .update }.map(Self.category(for:))
+            if !own.isEmpty { center.setNotificationCategories(Self.categories.union(own)) }
             for one in wanted { try? await center.add(Self.request(for: one)) }
         }
     }
@@ -47,13 +50,16 @@ public final class Notifications: NSObject {
                 let request = ChangeRequest(
                     id: 0, state: .open, kind: kind, job: JobID(0), name: "", placement: placement,
                     requestedBy: "", at: Date())
-                return UNNotificationCategory(
-                    identifier: category(of: request),
-                    actions: [
-                        .init(identifier: "allow", title: Wording.allows(request)),
-                        .init(identifier: "decline", title: Wording.declines(request)),
-                    ], intentIdentifiers: [])
+                return category(for: request)
             })
+    }
+    private static func category(for request: ChangeRequest) -> UNNotificationCategory {
+        UNNotificationCategory(
+            identifier: category(of: request),
+            actions: [
+                .init(identifier: "allow", title: Wording.allows(request)),
+                .init(identifier: "decline", title: Wording.declines(request)),
+            ], intentIdentifiers: [])
     }
     /// Requests with the same buttons share one.
     static func category(of request: ChangeRequest) -> String {
@@ -85,7 +91,7 @@ extension Notifications: UNUserNotificationCenterDelegate {
             open()
             if let open = queue.requests.first(where: { $0.id == request }) {
                 queue.pick(open)
-            } else {
+            } else if job != .noJob {
                 queue.open(job)
             }
         }

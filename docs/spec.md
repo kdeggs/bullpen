@@ -317,6 +317,7 @@ A crash at any point leaves either a finished frame or none. After a restart, Bu
 | Job settings kept with a project | `bullpen.json`, only if someone makes one |
 | Feedback drafts | `~/Library/Application Support/Bullpen/feedback` |
 | The service, and the version before while a new one is tried | With the queue |
+| What GitHub said about new versions, and how far an update is | With the queue |
 | Plug-ins, copied from the folder they were added from | With the queue |
 | A copy of the queue | With the queue, while a new version is tried |
 
@@ -351,7 +352,7 @@ The `bullpen` command is an equal way in, for people, scripts and AI agents. It 
 | `bullpen export <folder>` | Encode frames and audio to video |
 | `bullpen mac` | Live readings for this Mac |
 | `bullpen settings` | See or change limits |
-| `bullpen service` | Install, restart or remove the background service |
+| `bullpen service` | Install, restart or remove the background service, and show its messages |
 | `bullpen update` | Look for a new version, see what changed and install it |
 | `bullpen uninstall` | Remove Bullpen from this Mac. Rendered frames stay |
 | `bullpen guide` | How scripts and AI agents use Bullpen |

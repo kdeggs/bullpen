@@ -226,10 +226,13 @@ public struct SettingsAsk: Ask {
 
     public var name: String?
     public var value: String?
+    /// Needed for a setting that only the owner of the Mac may turn on, such as `look-for-updates`.
+    public var sender: Sender?
 
-    public init(name: String? = nil, value: String? = nil) {
+    public init(name: String? = nil, value: String? = nil, sender: Sender? = nil) {
         self.name = name
         self.value = value
+        self.sender = sender
     }
 
     public struct Setting: Codable, Hashable, Sendable {

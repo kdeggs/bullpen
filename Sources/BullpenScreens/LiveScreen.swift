@@ -41,11 +41,16 @@ struct LiveScreen: View {
                 // The answer about it is on its way.
                 palette.stage
             } else {
-                NoRenders().frame(maxWidth: .infinity, maxHeight: .infinity)
-                if let mac = queue.mac {
-                    palette.line.frame(width: 1)
-                    MacColumn(mac: mac).frame(width: 270)
+                NoRenders(queue: queue).frame(maxWidth: .infinity, maxHeight: .infinity)
+                palette.line.frame(width: 1)
+                Group {
+                    if let request = queue.request {
+                        RequestPanel(request: request, queue: queue)
+                    } else if let mac = queue.mac {
+                        MacColumn(mac: mac)
+                    }
                 }
+                .frame(width: 270)
             }
         }
     }
@@ -301,16 +306,19 @@ struct JobNumbers: View {
 
 /// What to do when the queue is empty.
 struct NoRenders: View {
+    let queue: Queue
     static let command = "bullpen add -- blender -b scene.blend -a"
     @Environment(\.palette) private var palette
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("No renders yet").font(.text(24, .semibold)).accessibilityAddTraits(.isHeader)
-            Text("Add one in Terminal, or let an AI agent do it. It appears here right away.")
+            Text("Start one here or in Terminal, or let an AI agent do it. It appears here right away.")
                 .foregroundStyle(palette.quiet)
             Seam(part: nil)
+            Button("New render") { queue.screen = .new }.buttonStyle(PlainButton(isOn: true))
             CommandBox(command: Self.command)
+            OptionalSetup(queue: queue).padding(.top, 10)
             Spacer()
         }
         .padding(24)

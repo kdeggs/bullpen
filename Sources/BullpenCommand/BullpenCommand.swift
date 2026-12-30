@@ -20,7 +20,7 @@ public struct BullpenCommand: AsyncParsableCommand {
             ExportCommand.self,
             GuideCommand.self,
             AgentsCommand.self,
-            FeedbackCommand.self, ServiceCommand.self, UninstallCommand.self,
+            FeedbackCommand.self, UpdateCommand.self, ServiceCommand.self, UninstallCommand.self,
         ])
 
     public init() {}

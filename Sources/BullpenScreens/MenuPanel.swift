@@ -54,8 +54,21 @@ struct MenuContent: View {
                 if let job = queue.rendering.first ?? queue.paused { render(job) } else { idle }
                 if let next = queue.next, !queue.rendering.isEmpty { upNext(next) }
                 if !queue.requests.isEmpty || !queue.approvals.isEmpty { needsYou }
+                // An agent has asked for it, and that stands above already.
+                if let updates = queue.updates, !queue.requests.contains(where: { $0.kind == .update }) {
+                    update(
+                        UpdateWords(
+                            menu: updates, rendering: queue.rendering, canReopen: queue.canReopen,
+                            isExporting: queue.isExporting))
+                }
                 if let mac = queue.mac { numbers(mac) }
             case .looking: part { Text("Looking for the service").foregroundStyle(palette.quiet) }
+            case .notRunning where queue.isUpdating:
+                part {
+                    Text("Installing version \(queue.coming)").font(
+                        .text(15, .semibold))
+                    Text("This takes less than a minute.").foregroundStyle(palette.quiet)
+                }
             case .notRunning, .refused:
                 part {
                     Text("The Bullpen service isn't running").font(.text(15, .semibold))
@@ -132,6 +145,23 @@ struct MenuContent: View {
                 .foregroundStyle(palette.quiet)
             }
             .accessibilityElement(children: .combine)
+        }
+    }
+
+    @ViewBuilder private func update(_ words: UpdateWords?) -> some View {
+        if let words {
+            part {
+                HStack(alignment: .top, spacing: 10) {
+                    Light(kind: words.isGood == true ? .good : .look).padding(.top, 4)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(words.title).font(.strong)
+                        Text(words.detail).font(.small).foregroundStyle(palette.quiet)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
+                HStack(spacing: 8) { UpdateButtons(words.actions, queue: queue) }.padding(.top, 6)
+            }
         }
     }
 

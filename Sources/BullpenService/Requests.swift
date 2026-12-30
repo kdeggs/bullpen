@@ -28,6 +28,22 @@ struct Requests: Sendable {
                 + "Request \(request.id) waits for them", request: request.id)
     }
 
+    /// The same for a new version of Bullpen.
+    func ask(update version: String, by sender: Sender, why: String?) throws -> Problem {
+        try check(.update, nil, by: sender, why: why)
+        let why = why.flatMap { $0.isEmpty ? nil : $0 }
+        let same = try open(by: sender).first { $0.kind == .update && $0.version == version }
+        if let same, let why { try store.change(request: same.id, why: why) }
+        let request =
+            try same
+            ?? store.add(
+                .init(kind: .update, job: .noJob, version: version, sender: sender, why: why, at: Date()))
+        return Problem(
+            .needsApproval,
+            "Only the owner of this Mac installs a new version. Request \(request.id) waits for them",
+            request: request.id)
+    }
+
     /// Whether a request would be kept. Asked before anything else happens, so that a refusal changes nothing.
     func check(
         _ kind: ChangeRequest.Kind, _ job: JobID?, to placement: Placement? = nil,
@@ -102,7 +118,10 @@ struct Requests: Sendable {
             throw Problem(
                 .notPossibleNow,
                 request.state == .expired
-                    ? "Request \(request.id) is over, because a job it was about has ended or gone on"
+                    ? "Request \(request.id) is over, because "
+                        + (request.kind == .update
+                            ? "that version is installed, or isn't offered any more"
+                            : "a job it was about has ended or gone on")
                     : "Request \(request.id) was \(request.state.rawValue) already")
         }
         // The change comes first. If the service stops in between, the request is still open, and allowing it once more
@@ -113,7 +132,10 @@ struct Requests: Sendable {
         if try !store.change(request: request.id, from: .open, to: answer, at: Date()) {
             _ = try store.change(request: request.id, from: .expired, to: answer, at: Date())
         }
-        store.note(.answered, "Request \(request.id) was \(answer.rawValue)", for: request.job, at: Date())
+        if request.job != .noJob {
+            store.note(
+                .answered, "Request \(request.id) was \(answer.rawValue)", for: request.job, at: Date())
+        }
         guard let answered = try store.request(request.id).flatMap(shown) else {
             throw Problem(.internalError, "The answer is saved, and the request can't be read")
         }
@@ -125,6 +147,12 @@ struct Requests: Sendable {
     }
 
     func shown(_ request: Store.RequestRecord) throws -> ChangeRequest? {
+        if request.kind == .update, let version = request.version {
+            return ChangeRequest(
+                id: request.id, state: request.state, kind: .update, job: .noJob, name: "Bullpen \(version)",
+                version: version, requestedBy: request.sender.name, why: request.why, at: request.at,
+                answeredAt: request.answeredAt)
+        }
         guard let job = try store.job(request.job) else { return nil }
         return ChangeRequest(
             id: request.id, state: request.state, kind: request.kind, job: request.job,

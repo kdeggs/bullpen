@@ -31,6 +31,6 @@ flowchart LR
 | `BullpenPictures` | Opening frames, with the colors of their scene, and finding sequences in a folder | In progress |
 | `BullpenVideo` | Making videos from frames, with the encoders of macOS. It runs in the app or the command, not in the service | In progress |
 | `BullpenScreens` | The screens of the Mac app. They ask the service like any other client. `App/` holds only the Xcode project around them | In progress |
-| `BullpenSetup` | Installing the service with launchd, and going back to the version before | In progress |
+| `BullpenSetup` | Installing the service with launchd, going back to the version before, and [updating](decisions/0010-bullpen-updates-itself.md) from a release | In progress |
 | `bullpend` | The service itself: a socket in front of `BullpenService` | In progress |
 | `BullpenCommand` | The `bullpen` command. It uses only the socket | In progress |
