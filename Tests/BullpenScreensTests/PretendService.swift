@@ -39,6 +39,8 @@ final class PretendService: Answering {
         var unreachable: Client.Unreachable?
         /// What the next change is answered with, instead of being done.
         var refusal: Problem?
+        /// How long the answers to some questions take.
+        var delays: [String: Duration] = [:]
         var asked: [String] = []
         var changes: [String] = []
     }
@@ -49,7 +51,8 @@ final class PretendService: Answering {
     init(_ state: State = State()) { self.state = Mutex(state) }
 
     func ask<A: Ask>(_ ask: A) async throws -> A.Answer {
-        try state.withLock { state in
+        if let delay = state.withLock({ $0.delays[A.name] }) { try? await Task.sleep(for: delay) }
+        return try state.withLock { state in
             state.asked.append(A.name)
             if let why = state.unreachable { throw why }
             func job(_ id: JobID) throws -> JobReport {

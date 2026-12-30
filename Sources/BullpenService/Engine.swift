@@ -922,7 +922,7 @@ public actor Engine {
             active[id]!.framesStarted += 1
             // Now it has all it needs to render. Early frames, a trial frame or a gap between two frames of another job
             // don't bring the rest forward, so somebody may still have to decide about that.
-            if job.framesStarted == 0, !job.isTrial, job.guestOf == nil, let record = try? store.job(id),
+            if !job.isTrial, job.guestOf == nil, let record = try? store.job(id),
                 record.request.testFrames == nil || record.isApproved
             {
                 try? store.endRequestsToStart(id)

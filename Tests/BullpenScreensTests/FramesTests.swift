@@ -318,6 +318,11 @@ struct FramesTests {
         // A command is never for frames that nobody sees.
         list.filter = .slow
         #expect(list.selected.isEmpty && list.shown.map(\.frame) == [4, 7])
+        list.filter = .all
+        list.pick(4)
+        for frame in 6...8 { list.toggle(frame) }
+        list.filter = .slow
+        #expect(list.picked == 4 && list.selected == FrameSet([4, 7]))
     }
 
     @Test("The strip and the contact sheet never show the pictures of another job", arguments: [false, true])
@@ -404,7 +409,9 @@ struct FramesTests {
         #expect(field.moving == 0)
         show(true)
         #expect(field.moving == 2)
+        // Off again while they are still going on: they move until it is dark.
         show(false)
+        #expect(field.moving == 2)
         for _ in 0..<100 where field.moving > 0 { try await Task.sleep(for: .milliseconds(100)) }
         #expect(field.moving == 0)
     }

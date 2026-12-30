@@ -76,6 +76,45 @@ struct QueueTests {
         #expect(queue.pickedOlderFrame == nil && queue.picked == nil)
     }
 
+    @Test("An answer that comes late doesn't take somebody back to a frame they have left")
+    func lateFrame() async throws {
+        let service = try busyQueue()
+        service.state.withLock { state in
+            state.frames = [7, 8].map { .init(frame: $0, file: "/x/\($0).png", seconds: 1, at: Date()) }
+            state.delays[FramesAsk.name] = .milliseconds(200)
+        }
+        let queue = Queue(service)
+        await queue.look()
+        let late = Task { await queue.show(frame: 7, of: JobID(12)) }
+        try await Task.sleep(for: .milliseconds(50))
+        queue.showNewestFrame()
+        await late.value
+        #expect(queue.pickedOlderFrame == nil)
+        async let one: Void = queue.show(frame: 7, of: JobID(12))
+        async let two: Void = queue.show(frame: 8, of: JobID(12))
+        _ = await (one, two)
+        #expect(queue.pickedOlderFrame != nil)
+    }
+
+    @Test("What somebody chooses during a look is asked for right after it")
+    func looksAgain() async throws {
+        let service = try busyQueue()
+        service.state.withLock { $0.delays[UpdatesAsk.name] = .milliseconds(300) }
+        let queue = Queue(service)
+        let following = Task { await queue.follow() }
+        defer { following.cancel() }
+        func looks() -> Int { service.state.withLock { state in state.asked.count { $0 == StatusAsk.name } } }
+        for _ in 0..<200 where looks() == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(looks() == 1)
+        queue.pick(JobID(11))
+        // Without a window, the next regular look is 10 seconds away.
+        for _ in 0..<300 where looks() < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(looks() == 2)
+        try await Task.sleep(for: .seconds(1))
+        #expect(looks() == 2, "once is enough")
+    }
+
     @Test("Several marks go to the service at once, and a refusal takes back only what was new")
     func markSeveral() async throws {
         let service = try busyQueue()

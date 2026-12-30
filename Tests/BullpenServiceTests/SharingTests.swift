@@ -77,7 +77,7 @@ struct SharingTests {
     @Test("A request to go first stays as long as the job hasn't really begun")
     func requestStays() async throws {
         defer { remove() }
-        // Neither has room for its frames, so each is started and stands in line again.
+        // Its drive is missing, so it is started and stands in line again.
         let engine = try Engine(store: store, mac: mac) { [store] job in
             JobRun(job.id, store: store, worker: PretendWorker())
         }
@@ -107,8 +107,13 @@ struct SharingTests {
             .init(kind: .move, job: job.id, placement: .first, sender: Sender(name: "Codex"), at: Date()))
         mac.state.withLock { $0.hold = nil }
         await engine.decide()
-        _ = try await running("shot")
+        let shot = try await running("shot")
         #expect(try store.openRequests().count == 1)
+        // Approved while one of them renders, it goes on with the rest.
+        try await engine.approve(job.id)
+        await shot.finishFrame()
+        await shot.frameBegins()
+        #expect(try store.openRequests().isEmpty)
         try await engine.cancel(job.id)
     }
 

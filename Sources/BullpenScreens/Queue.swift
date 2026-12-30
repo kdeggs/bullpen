@@ -31,7 +31,7 @@ public final class Queue {
     private var pickedFound: FindAsk.Frame?
     var pickedOlderFrame: JobReport.LatestFrame? { pickedFound?.job == current ? pickedFound?.frame : nil }
     func showNewestFrame() {
-        pickedFound = nil
+        (pickedFound, wantedFrame) = (nil, nil)
         // Goes on with the next render again, as before the search.
         if let running = rendering.first?.job, running == picked { picked = nil }
     }
@@ -281,7 +281,7 @@ public final class Queue {
     }
 
     func pick(_ job: JobID) {
-        (pickedRequest, pickedFound) = (nil, nil)
+        (pickedRequest, pickedFound, wantedFrame) = (nil, nil, nil)
         // Whoever picks the render that is running wants to go on with the next one afterwards.
         (picked, isHeldByFrames) = (job == rendering.first?.job ? nil : job, false)
         if frames.job != job {
@@ -466,10 +466,7 @@ public final class Queue {
     @ObservationIgnored private var wantedFrame: Int?
     /// Shows one frame of a job on the Live screen, until somebody goes back to the newest one.
     func show(frame number: Int, of job: JobID) async {
-        if shown?.latestFrame?.frame == number {
-            wantedFrame = nil
-            return showNewestFrame()
-        }
+        if shown?.latestFrame?.frame == number { return showNewestFrame() }
         wantedFrame = number
         // A frame may have been rendered again since the list was read. Without news, the answer is short.
         let since = seen.has(job) ? seen.frames(of: job, order: frames.order).version : nil

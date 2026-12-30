@@ -27,6 +27,9 @@ struct Floodlights: NSViewRepresentable {
         private let edge = CALayer()
         private(set) var isLit: Bool?
         private var keepsStill = false
+        /// Counts how often they went on or off, so that only the last change ends what moves.
+        private var changes = 0
+        private var isFading = false
 
         override init(frame: NSRect) {
             super.init(frame: frame)
@@ -80,7 +83,7 @@ struct Floodlights: NSViewRepresentable {
             CATransaction.setDisableActions(true)
             light.opacity = isLit ? 1 : 0
             CATransaction.commit()
-            if isLit || isFirst { move() }
+            if isFirst || isNew || isLit && moving == 0 { move() }
             guard !isFirst else { return }
             let change = CAKeyframeAnimation(keyPath: "opacity")
             if keepsStill {
@@ -96,8 +99,14 @@ struct Floodlights: NSViewRepresentable {
             }
             CATransaction.begin()
             // Once it is dark, unless somebody has started a render meanwhile.
-            CATransaction.setCompletionBlock { [weak self] in
-                MainActor.assumeIsolated { if self?.isLit == false { self?.move() } }
+            changes += 1
+            isFading = true
+            CATransaction.setCompletionBlock { [weak self, changes] in
+                MainActor.assumeIsolated {
+                    guard let self, self.changes == changes else { return }
+                    self.isFading = false
+                    if self.isLit == false { self.move() }
+                }
             }
             light.add(change, forKey: "light")
             CATransaction.commit()
@@ -110,7 +119,7 @@ struct Floodlights: NSViewRepresentable {
         private func move() {
             for (lamp, pace) in zip(lamps, [7.0, 9.5]) {
                 lamp.removeAllAnimations()
-                guard isLit == true, !keepsStill, bounds.width > 0 else { continue }
+                guard isLit == true || isFading, !keepsStill, bounds.width > 0 else { continue }
                 let drift = CABasicAnimation(keyPath: "position.x")
                 (drift.fromValue, drift.toValue) = (
                     lamp.position.x - bounds.width * 0.02, lamp.position.x + bounds.width * 0.02

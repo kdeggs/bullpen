@@ -47,7 +47,10 @@ struct WarmingUp: View {
     var width: CGFloat = 200
     var hasWords = true
     @Environment(\.palette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var keepsStill
+    @Environment(\.accessibilityReduceMotion) private var wantsLessMotion
+    /// An answer that never comes keeps nothing moving.
+    @State private var isTired = false
+    private var keepsStill: Bool { wantsLessMotion || isTired }
 
     /// Back and forth, slower at both ends.
     static func part(at time: TimeInterval) -> Double { 0.5 - 0.5 * cos(time / 2.6 * 2 * .pi) }
@@ -67,6 +70,7 @@ struct WarmingUp: View {
             .frame(width: width, height: 26)
             if hasWords { Text(words).foregroundStyle(palette.quietOnStage) }
         }
+        .task { if (try? await Task.sleep(for: .seconds(20))) != nil { isTired = true } }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(words)
     }
