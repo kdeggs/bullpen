@@ -90,10 +90,11 @@ struct QueueTests {
         queue.showNewestFrame()
         await late.value
         #expect(queue.pickedOlderFrame == nil)
-        async let one: Void = queue.show(frame: 7, of: JobID(12))
-        async let two: Void = queue.show(frame: 8, of: JobID(12))
-        _ = await (one, two)
-        #expect(queue.pickedOlderFrame != nil)
+        let first = Task { await queue.show(frame: 7, of: JobID(12)) }
+        try await Task.sleep(for: .milliseconds(50))
+        await queue.show(frame: 8, of: JobID(12))
+        await first.value
+        #expect(queue.pickedOlderFrame?.frame == 8, "the last click counts")
     }
 
     @Test("What somebody chooses during a look is asked for right after it")

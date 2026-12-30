@@ -40,6 +40,9 @@ public actor Engine {
         var isTrial = false
         /// Its trial frame failed and has tries left.
         var triesAgain = false
+        /// It renders frames of its own right, so the requests to start it are over. One that comes later isn't: a job in the
+        /// background still gives way to others.
+        var hasBegun = false
         var framesStarted = 0
         /// Its script ended, and only its task still has to find out.
         var isOver = false
@@ -653,7 +656,10 @@ public actor Engine {
         active[id] = one
         Task { await drive(started) }
         // A job of single frames may still find its drive missing. See `shouldPause`.
-        if host == nil, !job.canSplit { try? store.endRequestsToStart(id) }
+        if host == nil, !job.canSplit {
+            active[id]!.hasBegun = true
+            try? store.endRequestsToStart(id)
+        }
         if isTrial { stopTrial(of: id, began: one.program, after: limits.quickJob) }
     }
 
@@ -922,9 +928,10 @@ public actor Engine {
             active[id]!.framesStarted += 1
             // Now it has all it needs to render. Early frames, a trial frame or a gap between two frames of another job
             // don't bring the rest forward, so somebody may still have to decide about that.
-            if !job.isTrial, job.guestOf == nil, let record = try? store.job(id),
+            if !job.hasBegun, !job.isTrial, job.guestOf == nil, let record = try? store.job(id),
                 record.request.testFrames == nil || record.isApproved
             {
+                active[id]!.hasBegun = true
                 try? store.endRequestsToStart(id)
             }
         }

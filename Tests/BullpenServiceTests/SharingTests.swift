@@ -114,6 +114,12 @@ struct SharingTests {
         await shot.finishFrame()
         await shot.frameBegins()
         #expect(try store.openRequests().isEmpty)
+        // One that comes now is about its place among the others, which can still change.
+        _ = try store.add(
+            .init(kind: .move, job: job.id, placement: .first, sender: Sender(name: "Codex"), at: Date()))
+        await shot.finishFrame()
+        await shot.frameBegins()
+        #expect(try store.openRequests().count == 1)
         try await engine.cancel(job.id)
     }
 
