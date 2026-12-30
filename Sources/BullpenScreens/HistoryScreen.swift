@@ -21,6 +21,8 @@ struct HistoryScreen: View {
                 if history.jobs.isEmpty {
                     empty.frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
+                    headings
+                    palette.line.frame(height: 1)
                     list(history)
                 }
                 palette.line.frame(height: 1)
@@ -133,13 +135,31 @@ struct HistoryScreen: View {
             : "The newest \(history.jobs.count.formatted()) of \(all)"
     }
 
+    /// They stay in place above the list. Each row says all of it to a screen reader.
+    private var headings: some View {
+        HStack(spacing: 14) {
+            Text("Job").frame(maxWidth: .infinity, alignment: .leading)
+            Text("Result").frame(width: HistoryRow.result, alignment: .leading)
+            Text("Frames").frame(width: HistoryRow.frames, alignment: .leading)
+            Text("Per frame").frame(width: HistoryRow.each, alignment: .leading)
+            Text("Ended").frame(width: HistoryRow.ended, alignment: .trailing)
+            Color.clear.frame(width: 28, height: 1)
+        }
+        .font(.small).foregroundStyle(palette.quiet).lineLimit(1)
+        .padding(.horizontal, 18).padding(.vertical, 8)
+        .accessibilityHidden(true)
+    }
+
     private func list(_ history: HistoryAsk.Answer) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(Self.days(history.jobs)) { day in
                     Text(day.title).font(.strong).accessibilityAddTraits(.isHeader)
-                        .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 6)
-                    ForEach(day.jobs, id: \.job) { HistoryRow(job: $0, queue: queue) }
+                        .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 8)
+                    ForEach(day.jobs, id: \.job) { job in
+                        palette.line.frame(height: 1).padding(.horizontal, 18)
+                        HistoryRow(job: job, queue: queue)
+                    }
                 }
                 if history.jobs.count < history.count {
                     Color.clear.frame(height: 1).onAppear { queue.showMoreHistory() }
@@ -154,6 +174,8 @@ struct HistoryScreen: View {
 }
 
 struct HistoryRow: View {
+    /// How wide the columns are, also for their headings.
+    static let (result, frames, each, ended): (CGFloat, CGFloat, CGFloat, CGFloat) = (84, 130, 84, 66)
     let job: JobReport
     let queue: Queue
     @State private var isHovered = false
@@ -173,13 +195,13 @@ struct HistoryRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     Text(Reading.upper(Reading.state(job)))
                         .foregroundStyle(job.state == .failed ? palette.flagged : palette.text)
-                        .frame(width: 84, alignment: .leading)
-                    Text(Self.frames(job))
-                        .frame(width: 130, alignment: .leading)
-                    Text(job.secondsPerFrame.map { "\(Words.clock($0)) per frame" } ?? "")
-                        .foregroundStyle(palette.quiet).frame(width: 118, alignment: .leading)
+                        .frame(width: Self.result, alignment: .leading)
+                    Text(Self.amount(job))
+                        .frame(width: Self.frames, alignment: .leading)
+                    Text(job.secondsPerFrame.map { Words.clock($0) } ?? "")
+                        .foregroundStyle(palette.quiet).frame(width: Self.each, alignment: .leading)
                     Text(job.endedAt.map { Reading.time($0) } ?? "")
-                        .foregroundStyle(palette.quiet).frame(width: 66, alignment: .trailing)
+                        .foregroundStyle(palette.quiet).frame(width: Self.ended, alignment: .trailing)
                 }
                 .lineLimit(1)
                 .contentShape(.rect)
@@ -204,7 +226,7 @@ struct HistoryRow: View {
         .accessibilityActions { HistoryMenu(job: job, queue: queue) }
     }
 
-    static func frames(_ job: JobReport) -> String {
+    static func amount(_ job: JobReport) -> String {
         guard let done = job.framesDone, let total = job.framesTotal else { return "" }
         return done == total ? Words.count(done, "frame") : "\(done) of \(Words.count(total, "frame"))"
     }

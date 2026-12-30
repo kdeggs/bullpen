@@ -84,7 +84,7 @@ struct HistoryTests {
         #expect(days.map(\.title) == ["Today", "Yesterday", "February 27", "December 24, 2026"])
         #expect(days.map { $0.jobs.count } == [1, 2, 1, 1])
         func frames(_ done: Int?, _ total: Int?) throws -> String {
-            HistoryRow.frames(
+            HistoryRow.amount(
                 try pretendJob(1, "", .failed) { ($0.framesDone, $0.framesTotal) = (done, total) })
         }
         #expect(try frames(240, 240) == "240 frames" && frames(31, 240) == "31 of 240 frames")
