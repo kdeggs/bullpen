@@ -179,6 +179,7 @@ struct Seam: View {
 struct Ball: View {
     let ground: Color
     @Environment(\.palette) private var palette
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Circle().fill(Color.hex(0xfffffe))
@@ -195,6 +196,10 @@ struct Ball: View {
                         context.stroke(arc, with: .color(palette.red), lineWidth: 1.3)
                     }
                 }.clipShape(.circle)
+            }
+            // White on a light ground needs an edge.
+            .overlay {
+                if scheme == .light { Circle().strokeBorder(palette.text.opacity(0.7), lineWidth: 1) }
             }
             .overlay { Circle().stroke(ground, lineWidth: 2).padding(-1) }
             .frame(width: 13, height: 13)
