@@ -25,7 +25,7 @@ struct UpdateWords: Equatable {
             case .report: "Report a problem"
             case .showApp: "Show in Finder"
             case .reopen: "Open again"
-            case .copy: "Copy"
+            case .copy: "Copy command"
             }
         }
         var isMain: Bool {
@@ -42,6 +42,8 @@ struct UpdateWords: Equatable {
     var changes: [String] = []
     /// To be typed in Terminal.
     var command: String?
+    /// The detail for a place that has no room for the command.
+    var withoutCommand: String?
     var note: String?
     var actions: [Action] = []
     /// Whether the switch for the daily look stands above it. Not while something else matters more.
@@ -71,6 +73,7 @@ struct UpdateWords: Equatable {
                 detail += "To connect it to this one, run this in Terminal:"
                 let words = "\(CommandLineText.quoted([own])) service install"
                 (command, actions) = (words, [.copy(words)])
+                withoutCommand = "The command to connect it again is in Settings"
             } else {
                 detail += "Move it back there."
             }
@@ -88,6 +91,7 @@ struct UpdateWords: Equatable {
             detail = "To bring them together, run this in Terminal:"
             let words = "\(own.map { CommandLineText.quoted([$0]) } ?? "bullpen") service install"
             (command, actions) = (words, [.copy(words)])
+            withoutCommand = "The command to bring them together is in Settings"
             return
         }
         let newest = report.newest
@@ -152,12 +156,14 @@ struct UpdateWords: Equatable {
                 detail =
                     "Version \(report.version) was built from source. To update it, run this in its source folder:"
                 command = "git pull && make install\nbullpen service install"
+                withoutCommand =
+                    "You have version \(report.version). The command to update it is in Settings."
                 actions = [.copy("git pull && make install && bullpen service install"), .notes(newest.page)]
             } else if let blocked = report.blocked {
                 detail = blocked
                 actions = [.showApp, .notes(newest.page)]
             } else {
-                (detail, changes) = ("You have \(report.version)", newest.changes)
+                (detail, changes) = ("You have version \(report.version)", newest.changes)
                 actions = [.install(newest.version), .notes(newest.page)]
                 let pausing = rendering.filter(Reading.hasFramesLeft).map(\.name)
                 if pausing.count == 1 {
@@ -208,6 +214,7 @@ struct UpdateWords: Equatable {
             return nil
         }
         (changes, note, command) = ([], nil, nil)
+        detail = withoutCommand ?? detail
         // The rest is in Settings.
         actions = Array(actions.filter { $0 != .look }.prefix(2))
         if case .install? = actions.first {
@@ -218,7 +225,7 @@ struct UpdateWords: Equatable {
                     ? "Installs after the current frame" : "Installs once nothing would be cut off"
         }
         if report.movedFrom != nil || report.appVersion != nil {
-            (detail, actions) = ("Settings shows what to do", [])
+            actions = []
         }
         if let progress = report.progress, progress.state == .waiting, !progress.waitsFor.isEmpty {
             detail = "Waiting for \(Reading.list(progress.waitsFor))"
