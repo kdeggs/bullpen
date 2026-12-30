@@ -717,6 +717,11 @@ struct DeskTests {
         #expect(try await client.ask(HistoryAsk(limit: 1, since: one.version)).jobs == nil)
         try store.change(jobs[0]) { $0.request.note = "ended long ago" }
         #expect(try await client.ask(HistoryAsk(limit: 1, since: one.version)).jobs?.count == 1)
+        // Frames that went to the Trash are no newest frame any more.
+        let now = store.historyVersion
+        try store.forgetFiles(
+            of: FrameRecord(job: jobs[0], frame: 1, state: .done, files: ["1.png"], attempts: 1, at: Date()))
+        #expect(store.historyVersion != now)
         #expect(one.submitters == [codex.name, me.name], "the busiest first, whatever is shown")
         for wrong in [HistoryAsk(state: .rendering), HistoryAsk(limit: 0), HistoryAsk(limit: 1001)] {
             await #expect(throws: Problem.self) { try await client.ask(wrong) }

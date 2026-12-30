@@ -312,7 +312,7 @@ A crash at any point leaves either a finished frame or none. After a restart, Bu
 
 | What | Where |
 | --- | --- |
-| Queue, history and settings | `~/Library/Application Support/Bullpen`, open only to the owner |
+| Queue, history and settings | `~/Library/Application Support/Bullpen`, open only to the owner. It stops growing with old jobs: two weeks after one has ended, the small pictures go that the checks compare. Opening the job makes them again from its frames, as long as those are still there. Render times and logs stay |
 | A job's log, and what its program printed | With the queue. A drive that is full or gone can't hold up a log, and no file of yours is touched |
 | Frames being rendered, and replaced frames | A hidden `.bullpen` folder in the output folder |
 | Job settings kept with a project | `bullpen.json`, only if someone makes one |

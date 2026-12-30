@@ -16,17 +16,38 @@ public actor Looks {
     private static let mostAtOnce = 10
     /// The history can be long, so without being asked it looks only at what is new.
     private static let isNew: Double = 7 * 86400
+    /// How long it remembers them after a job has ended. Longer than they count as new, or it would look again right away.
+    static let isOld: Double = 14 * 86400
+    /// When somebody asked about each job last.
+    private var askedAt: [JobID: Date] = [:]
+    /// When it forgets old ones again. Not right after a start, because what was due when the service ended comes first.
+    private var tidiesAt: Date?
 
     public init(store: Store, clock: @escaping @Sendable () -> Date = { Date() }) {
         (self.store, self.clock) = (store, clock)
     }
 
-    public func want(_ job: JobID) { wanted.insert(job) }
+    public func want(_ job: JobID) {
+        wanted.insert(job)
+        askedAt[job] = clock()
+    }
+
+    /// Once a day. What somebody has looked at lately stays for another day.
+    private func forgetOld(_ now: Date) {
+        let due = tidiesAt ?? now.addingTimeInterval(3600)
+        // A clock that was wrong doesn't put it off for long.
+        tidiesAt = min(due, now.addingTimeInterval(86400))
+        guard due <= now else { return }
+        askedAt = askedAt.filter { now.timeIntervalSince($0.value) < 86400 }
+        try? store.forgetLooks(endedBefore: now.addingTimeInterval(-Self.isOld), except: Set(askedAt.keys))
+        tidiesAt = now.addingTimeInterval(86400)
+    }
 
     /// Returns whether there may be more right away.
     @discardableResult
     public func lookAtDue() async -> Bool {
         let now = clock()
+        forgetOld(now)
         let due = try? store.framesToSee(
             since: now.addingTimeInterval(-Self.isNew), or: wanted, limit: Self.mostAtOnce,
             except: Set(rests.filter { $0.value > now }.keys))

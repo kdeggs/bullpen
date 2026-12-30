@@ -268,6 +268,69 @@ final class LooksTests {
         #expect(try store.framesWithLooks(of: old)[0].look != nil)
     }
 
+    @Test("Two weeks after a job has ended, only what somebody still looks at keeps its small pictures")
+    func forgetting() async throws {
+        func days(_ count: Double) { time.withLock { $0 += count * 86400 } }
+        func seen(_ job: JobID) throws -> Bool { try store.framesWithLooks(of: job)[0].isSeen }
+        let looks = looks()
+        let (old, asked, running) = (try job(), try job(), try job())
+        for job in [old, asked, running] { try finish(1, of: job, gray: 0.5) }
+        while await looks.lookAtDue() {}
+        for job in [old, asked] {
+            try store.change(job) {
+                ($0.state, $0.endedAt) = (.finished, time.withLock { $0 })
+                $0.findings.sendsBack = true
+            }
+        }
+        days(13)
+        while await looks.lookAtDue() {}
+        #expect(try seen(old) && seen(asked))
+        days(1.5)
+        await looks.want(asked)
+        while await looks.lookAtDue() {}
+        #expect(try !seen(old) && seen(asked) && seen(running))
+        #expect(try store.job(old)?.findings.sendsBack == nil, "nothing goes back after that")
+        #expect(try store.frames(of: old).count == 1 && store.frameTimes(of: old).first?.seconds == 10)
+        // It stays away by itself, and comes back for whoever opens the job.
+        days(1)
+        while await looks.lookAtDue() {}
+        #expect(try !seen(old) && !seen(asked))
+        await looks.want(old)
+        while await looks.lookAtDue() {}
+        #expect(try store.framesWithLooks(of: old)[0].look != nil)
+    }
+
+    @Test("What a check or a command still has to do after a long time off comes before forgetting")
+    func dueFirst() async throws {
+        func end(_ job: JobID, then command: [String]? = nil) throws {
+            try store.change(job) {
+                ($0.state, $0.endedAt, $0.findings.sendsBack) = (.finished, time.withLock { $0 }, true)
+                $0.request.afterwards = command
+            }
+        }
+        let (unseen, waits, seen) = (try job(), try job(), try job())
+        for job in [unseen, waits, seen] { for frame in 1...2 { try finish(frame, of: job, gray: 0.5) } }
+        let before = looks()
+        while await before.lookAtDue() {}
+        // One more came in, and then the Mac was off for a while.
+        try finish(3, of: unseen, gray: 0)
+        for job in [unseen, seen] { try end(job) }
+        try end(waits, then: ["./done.sh"])
+        time.withLock { $0 += 15 * 86400 }
+        let looks = looks()
+        await looks.lookAtDue()
+        for job in [unseen, waits, seen] {
+            #expect(try store.framesWithLooks(of: job)[0].isSeen, "nothing goes right after a start")
+        }
+        time.withLock { $0 += 3700 }
+        await looks.lookAtDue()
+        for job in [unseen, waits] {
+            #expect(try store.framesWithLooks(of: job)[0].isSeen)
+            #expect(try store.job(job)?.findings.sendsBack == true)
+        }
+        #expect(try !store.framesWithLooks(of: seen)[0].isSeen)
+    }
+
     @Test("A file that macOS can't open is tried once")
     func unknown() async throws {
         let job = try job()

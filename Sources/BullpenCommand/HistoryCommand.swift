@@ -69,7 +69,10 @@ struct HistoryCommand: AsyncParsableCommand {
             if !yes {
                 ask.onlyCounts = true
                 let count = try await Service.ask(ask).jobs
-                guard count > 0 else { return Out.line(Self.text(.init(jobs: 0))) }
+                guard count > 0 else {
+                    let nothing = RemoveAsk.Answer(jobs: 0)
+                    return common.json ? try printJSON(nothing) : Out.line(Self.text(nothing))
+                }
                 guard isatty(STDIN_FILENO) == 1 else {
                     throw Problem(
                         .badRequest,
@@ -78,7 +81,7 @@ struct HistoryCommand: AsyncParsableCommand {
                 }
                 Out.write(
                     "Remove \(Words.count(count, "job")) from the history? This can't be undone. [y/N] ",
-                    to: STDOUT_FILENO)
+                    to: STDERR_FILENO)
                 guard readLine()?.lowercased().hasPrefix("y") == true else {
                     return Out.line("Nothing was removed.")
                 }
