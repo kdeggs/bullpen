@@ -29,7 +29,11 @@ struct ContrastTests {
         }
         #expect(contrast(palette.quietOnStage, palette.stage) >= 4.5)
         for ground in [palette.panel, palette.box] {
-            #expect(contrast(palette.amber, ground) >= 4.5, "a value that is pointed out")
+            #expect(contrast(palette.amber, ground) >= 4.5, "a warning")
+            #expect(contrast(palette.flagged, ground) >= 4.5, "a value that is pointed out")
+        }
+        for label in [palette.amber, palette.flagged] {
+            #expect(contrast(palette.box, label) >= 4.5, "a label")
         }
         #expect(contrast(palette.panel, palette.text) >= 4.5, "the chosen button")
         for part in [0xb32a2a, 0xc93232] { #expect(contrast(.white, .hex(UInt32(part))) >= 4.5) }

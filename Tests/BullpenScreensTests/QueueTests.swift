@@ -57,6 +57,36 @@ struct QueueTests {
         #expect(seen.job(JobID(1)) == nil && seen.job(JobID(20)) != nil, "a night of jobs doesn't pile up")
     }
 
+    @Test("Every job that hasn't ended can be cancelled, and only one at work asks first")
+    func cancelling() async throws {
+        func actions(_ state: JobReport.State, _ total: Int? = 9, _ reason: String? = nil) throws -> [String]
+        {
+            JobScreen.actions(
+                for: try pretendJob(1, "Shot", state) { ($0.framesTotal, $0.reason) = (total, reason) }
+            ).map(\.title)
+        }
+        for state in [JobReport.State.paused, .held] {
+            #expect(try actions(state) == ["Resume", "Cancel job"])
+        }
+        #expect(try actions(.waiting) == ["Pause", "Cancel job"])
+        #expect(try actions(.rendering) == ["Pause", "Stop after this frame"])
+        #expect(try actions(.rendering, 9, "Pausing after this frame") == ["Keep rendering"])
+        #expect(try actions(.rendering, nil) == ["Cancel job"], "a command has no frame to stop after")
+        #expect(try actions(.finished).isEmpty && actions(.cancelled) == ["Resume"])
+        let service = try busyQueue()
+        let queue = Queue(service)
+        await queue.look()
+        func cancelled() -> Int {
+            service.state.withLock { state in state.changes.count { $0.contains("cancel") } }
+        }
+        let atWork = try #require(queue.rendering.first)
+        await queue.cancel(atWork)
+        #expect(queue.asksToCancel?.job == atWork.job && cancelled() == 0)
+        queue.asksToCancel = nil
+        await queue.cancel(try #require(queue.waiting.first))
+        #expect(queue.asksToCancel == nil && cancelled() == 1)
+    }
+
     @Test("A click on a frame time shows that frame, and the newest one comes back")
     func showFrame() async throws {
         let service = try busyQueue()

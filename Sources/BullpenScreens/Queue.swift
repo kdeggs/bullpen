@@ -568,6 +568,18 @@ public final class Queue {
         await change { try await $0.ask(ControlAsk(job: job, action: action, sender: Self.person, why: why)) }
     }
 
+    /// The job that somebody wants to cancel while its program runs, until they have confirmed it.
+    var asksToCancel: JobReport?
+    /// Cancels a job that stands still right away, because it keeps its frames and can be resumed. One that is at work would
+    /// lose something.
+    func cancel(_ job: JobReport) async {
+        if Wording.lossOfCancelling(job) != nil {
+            asksToCancel = job
+        } else {
+            await control(job.job, .cancel)
+        }
+    }
+
     /// Asks GitHub now.
     func lookForUpdates() async { await tell { updates = try await $0.ask(UpdatesAsk(looks: true)) } }
     func looksForUpdates(_ isOn: Bool) async {

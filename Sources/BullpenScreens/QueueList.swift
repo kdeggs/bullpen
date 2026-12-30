@@ -179,6 +179,8 @@ struct JobMenu: View {
                     button("Place Automatically") { await queue.place(job.job, .automatic) }
                 }
             }
+            Divider()
+            button("Cancel Job") { await queue.cancel(job) }
         } else if job.state != .finished {
             button("Resume") { await queue.control(job.job, .resume) }
         }

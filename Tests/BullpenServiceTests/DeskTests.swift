@@ -882,27 +882,17 @@ struct DeskTests {
         #expect(refused?.code == .needsApproval)
         let spaced = await #expect(throws: Problem.self) { try await gpuJobs(" 2", by: codex) }
         #expect(spaced?.code == .needsApproval, "a space around it changes nothing")
-        let unknown = await #expect(throws: Problem.self) { try await gpuJobs("3", by: person) }
-        #expect(unknown?.message.hasPrefix("The number of GPU cores isn't known, so up to 2") == true)
-        mac.state.withLock { $0.gpuCores = 80 }
         let answer = try await gpuJobs("2", by: person)
         #expect(
-            answer == [.init(name: "gpu-jobs", title: "GPU jobs at once", value: "2", text: "2", most: "8")])
+            answer == [.init(name: "gpu-jobs", title: "GPU jobs at once", value: "2", text: "2", most: "2")])
         _ = try await running("closing")
-        // A smaller GPU allows less, also for a queue that came from a larger Mac.
-        #expect(try await gpuJobs("6", by: person).first?.value == "6")
-        mac.state.withLock { $0.gpuCores = 40 }
-        #expect(try await gpuJobs("4", by: codex).first?.most == "4", "less is never a risk")
-        mac.state.withLock { $0.gpuCores = 20 }
-        let small = try #require(try await client.ask(SettingsAsk(name: "gpu-jobs")).settings.first)
-        #expect(small.value == "2" && small.most == "2")
-        let tooMany = await #expect(throws: Problem.self) { try await gpuJobs("3", by: person) }
-        #expect(tooMany?.message == "This Mac has 20 GPU cores, so up to 2 GPU jobs can run at once")
-        _ = try await gpuJobs("2", by: person)
-        #expect(try Settings(from: store).limits.graphicsJobs == 2)
-        await #expect(throws: Problem(.badRequest, "gpu-jobs takes a number from 1 to 8")) {
-            try await client.ask(SettingsAsk(name: "gpu-jobs", value: "none"))
+        for value in ["3", "none"] {
+            await #expect(throws: Problem(.badRequest, "gpu-jobs takes 1 or 2")) {
+                try await gpuJobs(value, by: person)
+            }
         }
+        #expect(try Settings(from: store).limits.graphicsJobs == 2)
+        #expect(try await gpuJobs("1", by: codex).first?.value == "1", "less is never a risk")
         try await close()
     }
 

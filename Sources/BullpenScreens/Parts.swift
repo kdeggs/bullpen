@@ -356,7 +356,7 @@ struct Row: View {
                 Spacer(minLength: 0)
                 Text(value)
                     .font(isStrong ? .strong : .body13)
-                    .foregroundStyle(isPointedOut ? palette.amber : palette.text)
+                    .foregroundStyle(isPointedOut ? palette.flagged : palette.text)
                     .multilineTextAlignment(.trailing)
                     .textSelection(.enabled)
             }
@@ -368,7 +368,7 @@ struct Row: View {
 
 /// A light with its word. The word says everything, and the light helps to find it.
 struct Light: View {
-    enum Kind { case good, look, off }
+    enum Kind { case good, look, flagged, off }
     let kind: Kind
     @Environment(\.palette) private var palette
 
@@ -377,6 +377,7 @@ struct Light: View {
             switch kind {
             case .good: palette.green
             case .look: palette.amber
+            case .flagged: palette.flagged
             case .off: palette.quiet
             }
         Circle().fill(color).frame(width: 10, height: 10).shadow(color: color.opacity(0.6), radius: 3)

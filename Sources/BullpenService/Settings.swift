@@ -153,9 +153,17 @@ extension Settings {
         reading.idleSeconds.map { $0 < Self.inUse } ?? false
     }
 
-    /// How many GPU jobs this Mac may be asked to run at once: one for each 10 GPU cores, at least 2 and at most 8. Several
-    /// share one GPU, and a small one stops responding sooner. If the cores can't be read, it counts as a small one.
-    static func mostGPUJobs(cores: Int?) -> Int { min(8, max(2, (cores ?? 0) / 10)) }
+    static let mostGPUJobs = forTests("BULLPEN_TEST_GPU_JOBS") ?? Limits.mostGraphicsJobs
+    static let leastMemoryToKeepFree =
+        forTests("BULLPEN_TEST_LEAST_MEMORY").map(Int64.init) ?? Limits.leastMemoryToKeepFree
+    /// Tests of the whole service go further than an owner can, so that nothing else on this Mac holds them up.
+    private static func forTests(_ name: String) -> Int? {
+        #if DEBUG
+            return ProcessInfo.processInfo.environment[name].flatMap { Int($0) }
+        #else
+            return nil
+        #endif
+    }
 
     /// Keeps every job from starting, and pauses those that render after their frame.
     func hold(_ reading: MacReading) -> MacHold? {
@@ -190,19 +198,20 @@ extension Settings {
 
     static let keys: [Key] = [
         Key(
-            name: "gpu-jobs", title: "GPU jobs at once", hint: "a number from 1 to 8",
+            name: "gpu-jobs", title: "GPU jobs at once", hint: "1 or 2",
             typed: { "\($0.limits.graphicsJobs)" }, shown: { "\($0.limits.graphicsJobs)" },
             set: { settings, text in
-                guard let number = Int(text), 1...8 ~= number else { return false }
+                guard let number = Int(text), 1...mostGPUJobs ~= number else { return false }
                 settings.limits.graphicsJobs = number
                 return true
             }),
         Key(
-            name: "memory-free", title: "Free memory to keep", hint: "an amount such as 8GB",
+            name: "memory-free", title: "Free memory to keep", hint: "at least 2GB, such as 8GB",
             typed: { TypedAmount.text($0.limits.memoryToKeepFree, step: 1024) },
             shown: { Words.memory($0.limits.memoryToKeepFree) },
             set: { settings, text in
-                guard let bytes = TypedAmount.bytes(text, step: 1024) else { return false }
+                guard let bytes = TypedAmount.bytes(text, step: 1024), bytes >= leastMemoryToKeepFree
+                else { return false }
                 settings.limits.memoryToKeepFree = bytes
                 return true
             }),
@@ -420,8 +429,13 @@ extension Settings {
     }
 
     /// Reads what was saved. A value that a newer version wrote, and this one doesn't know, stays at the usual one.
-    public init(from store: Store) throws {
+    ///
+    /// - Parameter totalMemory: Of this Mac, for how much of it to keep free until the owner says so.
+    public init(from store: Store, totalMemory: Int64? = nil) throws {
         self.init()
+        if let totalMemory {
+            limits.memoryToKeepFree = Limits.usualMemoryToKeepFree(total: totalMemory)
+        }
         for key in Self.keys {
             if let text = try store.setting(key.name) { _ = key.set(&self, text) }
         }

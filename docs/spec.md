@@ -104,7 +104,7 @@ Every waiting job says why it is waiting and what has to happen next. Settings c
 ### Sharing the Mac
 
 - Decide what can run together from free memory, GPU load and what each job used last time.
-- Start careful: one GPU job at a time, until the owner raises the limit. The app says first what that can cost. A Mac allows one GPU job for each 10 GPU cores, at least 2 and at most 8, and 2 if the cores can't be read.
+- Start careful: one GPU job at a time, until the owner raises the limit. The app says first what that can cost. At most 2 share the GPU, whatever its size.
 - Set limits by hand at any time: jobs at once, memory to keep free, lowest disk space.
 - While someone is using the Mac, set no limits, run one job at a time, or pause. Limit long renders to set hours: any job estimated at more than an hour, or with no estimate.
 - On laptops, pause at a chosen battery level and continue on power.
@@ -257,7 +257,7 @@ One part of the service decides every start, one job at a time. Two senders can'
 **A job fits when all of these are true**
 
 1. GPU jobs running, including ones started outside Bullpen, are below the limit. It starts at 1.
-2. Its memory need leaves the free memory you asked to keep, 8 GB to start with. The need is the most this job has used before, or what the sender says.
+2. Its memory need leaves the free memory you asked to keep. It starts at a quarter of the Mac's memory, 8 GB at most, and can't go below 2 GB. The need is the most this job has used before, or what the sender says.
 3. A job with an unknown memory need runs alone the first time, and Bullpen measures it.
 4. Its disk has room above the lowest limit, 50 GB to start with.
 5. Battery, set hours, a wait after a GPU reset and other jobs it waits for don't hold it.

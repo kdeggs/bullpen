@@ -465,7 +465,7 @@ struct FramesScreen: View {
                 Text("\(first)")
                 Spacer()
                 Text(
-                    "\(scheme == .dark ? "White" : "Black"): this frame. Amber: marked for re-render. Gray: not rendered yet. A dot: flagged or slow"
+                    "\(scheme == .dark ? "White" : "Black"): this frame. Amber: marked for re-render. Gray: not rendered yet. Red dot: flagged or slow"
                 )
                 Spacer()
                 Text("\(last)")
@@ -570,7 +570,7 @@ struct StripFrame: View {
                 }
                 .frame(width: 92, height: 52).clipped()
                 .overlay(alignment: .topTrailing) {
-                    if frame.flags?.isEmpty == false { Light(kind: .look).padding(4) }
+                    if frame.flags?.isEmpty == false { Light(kind: .flagged).padding(4) }
                 }
                 .overlay(alignment: .bottom) {
                     if frame.isMarked == true { palette.amber.frame(height: 5) }
@@ -760,7 +760,7 @@ struct FrameFacts: View {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Text(check.name).foregroundStyle(palette.quiet)
                             Spacer(minLength: 0)
-                            if let isGood = check.isGood { Light(kind: isGood ? .good : .look) }
+                            if let isGood = check.isGood { Light(kind: isGood ? .good : .flagged) }
                             Text(check.result).multilineTextAlignment(.trailing)
                         }
                         .padding(.vertical, 4)

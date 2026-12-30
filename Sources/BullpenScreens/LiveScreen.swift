@@ -56,7 +56,7 @@ struct LiveScreen: View {
     }
 }
 
-private struct JobScreen: View {
+struct JobScreen: View {
     let job: JobReport
     let queue: Queue
     @AppStorage("overlay") private var overlay = Overlay.basic
@@ -144,23 +144,36 @@ private struct JobScreen: View {
         return job.endedAt.map { "\(ended) \(Reading.day($0))" } ?? ended
     }
 
-    @ViewBuilder private var buttons: some View {
-        switch job.state {
-        case .needsApproval: button("Approve test frames", .approve, isMain: true)
-        case .paused, .held, .failed, .cancelled: button("Resume", .resume)
-        case .finished: EmptyView()
-        case .rendering where job.reason == nil:
-            if job.framesTotal != nil {
-                button("Pause", .pause)
-                button("Stop after this frame", .stopAfterFrame)
+    private var buttons: some View {
+        ForEach(Self.actions(for: job), id: \.title) { title, action in
+            Button(title) {
+                Task {
+                    if action == .cancel {
+                        await queue.cancel(job)
+                    } else {
+                        await queue.control(job.job, action)
+                    }
+                }
             }
-        case .rendering: button("Keep rendering", .resume)
-        default: button("Pause", .pause)
+            .buttonStyle(PlainButton(isOn: action == .approve))
         }
     }
 
-    private func button(_ title: String, _ action: ControlAsk.Action, isMain: Bool = false) -> some View {
-        Button(title) { Task { await queue.control(job.job, action) } }.buttonStyle(PlainButton(isOn: isMain))
+    /// What somebody can do with a job in each state. The menu of the job has more.
+    static func actions(for job: JobReport) -> [(title: String, action: ControlAsk.Action)] {
+        switch job.state {
+        // The rest of the choices stand beside the test frames.
+        case .needsApproval: [("Approve test frames", .approve)]
+        case .failed, .cancelled: [("Resume", .resume)]
+        case .finished: []
+        case .paused, .held: [("Resume", .resume), ("Cancel job", .cancel)]
+        // A command in one piece has no frame to stop after.
+        case .rendering where job.framesTotal == nil: [("Cancel job", .cancel)]
+        case .rendering where job.reason == nil:
+            [("Pause", .pause), ("Stop after this frame", .stopAfterFrame)]
+        case .rendering: [("Keep rendering", .resume)]
+        default: [("Pause", .pause), ("Cancel job", .cancel)]
+        }
     }
 
     private var overlays: some View {

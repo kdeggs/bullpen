@@ -34,6 +34,20 @@ public struct MainWindow: View {
         .sheet(item: $queue.logOf) {
             LogSheet(job: $0.job, queue: queue).modifier(Looks()).modifier(Typing(queue: queue))
         }
+        .alert(
+            "Cancel \(queue.asksToCancel?.name ?? "this job")?",
+            isPresented: Binding {
+                queue.asksToCancel != nil
+            } set: {
+                if !$0 { queue.asksToCancel = nil }
+            },
+            presenting: queue.asksToCancel
+        ) { job in
+            Button("Cancel Job", role: .destructive) { Task { await queue.control(job.job, .cancel) } }
+            Button("Keep Job", role: .cancel) {}
+        } message: {
+            Text(Wording.lossOfCancelling($0) ?? "All finished frames stay.")
+        }
         .modifier(Looks())
         .onChange(of: theme, initial: true) { theme.apply() }
         .ignoresSafeArea(edges: .top)

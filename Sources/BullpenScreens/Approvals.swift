@@ -387,7 +387,7 @@ struct ReviewPanel: View {
                 if Reading.isFromAgent(job) {
                     Button("Request changes…") { isAskingForChanges = true }.buttonStyle(PlainButton())
                 }
-                Button("Cancel job") { Task { await queue.control(job.job, .cancel) } }.buttonStyle(
+                Button("Cancel job") { Task { await queue.cancel(job) } }.buttonStyle(
                     PlainButton())
             }
         }

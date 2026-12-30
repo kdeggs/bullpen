@@ -131,7 +131,8 @@ struct TimingView: View {
                 let height = bar.seconds.map { max(2, $0 / most * size.height) } ?? 2
                 let color =
                     bar.seconds == nil
-                    ? palette.line : place == index ? palette.text : bar.isSlow ? palette.amber : palette.bar
+                    ? palette.line
+                    : place == index ? palette.text : bar.isSlow ? palette.flagged : palette.bar
                 context.fill(
                     Path(
                         CGRect(

@@ -45,7 +45,7 @@ struct RealInstallTests {
         #expect(agent.isInstalled && agent.isLoaded)
         #expect(try await ask(AboutAsk()).isOnTrial == nil, "jobs start right away")
         for (name, value) in [
-            ("memory-free", "1MB"), ("in-use", "no-limits"), ("battery", "off"), ("disk-free", "1MB"),
+            ("memory-free", "2GB"), ("in-use", "no-limits"), ("battery", "off"), ("disk-free", "1MB"),
         ] {
             _ = try await ask(SettingsAsk(name: name, value: value))
         }
@@ -203,7 +203,7 @@ struct RealInstallTests {
             try? FileManager.default.removeItem(at: home.folder)
         }
         try await agent.install(program: try #require(program))
-        for (name, value) in [("memory-free", "1MB"), ("in-use", "no-limits"), ("disk-free", "1MB")] {
+        for (name, value) in [("memory-free", "2GB"), ("in-use", "no-limits"), ("disk-free", "1MB")] {
             _ = try await ask(SettingsAsk(name: name, value: value))
         }
         // As after an install that was interrupted.
@@ -237,7 +237,7 @@ struct RealInstallTests {
             try? FileManager.default.removeItem(at: home.folder)
         }
         try await agent.install(program: try #require(program))
-        for (name, value) in [("memory-free", "1MB"), ("in-use", "no-limits"), ("disk-free", "1MB")] {
+        for (name, value) in [("memory-free", "2GB"), ("in-use", "no-limits"), ("disk-free", "1MB")] {
             _ = try await ask(SettingsAsk(name: name, value: value))
         }
         var add = AddAsk(command: ["/bin/sleep", "8"], directory: "/", environment: [:], sender: me)
