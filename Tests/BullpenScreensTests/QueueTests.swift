@@ -846,6 +846,21 @@ struct TimingTests {
         #expect(Timing(frames: nil, times: [], rendering: nil, done: nil).bars.isEmpty)
     }
 
+    @Test("Until the render times are there, the strip doesn't say that there are none")
+    @MainActor func timesOnTheirWay() {
+        func strip(_ details: JobReport.Details?) -> TimingView {
+            let job = pretendJob(7, "Shot", .finished) {
+                ($0.framesDone, $0.framesTotal, $0.details) = (60, 240, details)
+            }
+            let timing = Timing(frames: details?.frames, times: [], rendering: nil, done: 60)
+            return TimingView(job: job, timing: timing, picked: nil) { _ in }
+        }
+        #expect(strip(nil).words.isEmpty && strip(nil).part == 0.25, "how far it is, is known already")
+        var details = JobReport.Details()
+        details.frames = FrameSet(1...240)
+        #expect(strip(details).words == "No frame times" && strip(details).part == 0.25)
+    }
+
     @Test("A gap between readings is no line")
     func gaps() {
         let now = Date()
