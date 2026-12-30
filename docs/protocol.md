@@ -43,7 +43,7 @@ Check `code` in programs and show `message` to people. If the service couldn't r
 | `preview` | Where the same job would stand if it were added now. Nothing is saved |
 | `control` | An `action`: `pause`, `resume`, `cancel`, `approve`, or `stop_after_frame`. `resume_replacing` resumes and lets files that are in the way make room |
 | `priority` | Give a job another place in line: `automatic`, `first`, `background`, `next`, `after:12` or `hold` |
-| `requests` | What waits for the owner of the Mac to decide, and how the last requests were answered |
+| `requests` | What waits for the owner of the Mac to decide, and how the last requests were answered. `owned_by` names whoever submitted the job, if it isn't the one who asks |
 | `answer_request` | The owner's answer: `"allows": true` does what was asked for, once |
 | `note` | Change the note a job carries |
 | `updates` | New versions of Bullpen: this one, the `newest` if it is newer, and how far an update is. `moved_from` and `app_version` say that the app isn't where the service was installed from, or is another version by now. `looks` asks GitHub first. `installs` names the version to install and `calls_off` stops an update that still waits. Both need the owner as `sender`, and `installs` from anybody else becomes a request, with `why` |

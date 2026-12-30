@@ -160,6 +160,7 @@ struct Requests: Sendable {
             placement: request.placement, behindName: try behind(request.placement), ahead: request.ahead,
             aheadName: try request.ahead.flatMap(store.job)?.request.name, frames: request.frames,
             requestedBy: request.sender.name,
+            ownedBy: request.sender.owns(job.request.sender) ? nil : job.request.sender.name,
             why: request.why, at: request.at, answeredAt: request.answeredAt)
     }
 

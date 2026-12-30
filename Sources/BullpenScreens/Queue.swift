@@ -78,7 +78,8 @@ public final class Queue {
     var isInUse: Bool {
         var fresh = NewRender()
         (fresh.hasUsualPlace, fresh.plugins) = (draft.hasUsualPlace, draft.plugins)
-        return draft != fresh || isExporting || openForms > 0 || !search.isEmpty || playback.isOpen
+        return draft != fresh || isExporting || openForms > 0 || !changes.isEmpty || !search.isEmpty
+            || playback.isOpen
     }
     /// Videos are made in this app, so they end with it.
     var isExporting: Bool { exports.values.contains(where: \.isRunning) }
@@ -117,6 +118,17 @@ public final class Queue {
             // Elsewhere the app goes on with whatever renders.
             if oldValue == .frames, isHeldByFrames { (picked, isHeldByFrames) = (nil, false) }
         }
+    }
+    /// The job whose box for changes is open. It stays on screen until the box is closed, also when the next one begins.
+    var writingAbout: JobID?
+    /// What somebody has written about each job, until they send it.
+    var changes: [JobID: String] = [:]
+    func requestChanges(in job: JobID) async {
+        guard let words = changes[job] else { return }
+        writingAbout = nil
+        await control(job, .cancel, why: "Changes requested: \(words)")
+        // If it was refused, nothing that was typed is lost.
+        if problem == nil { changes[job] = nil }
     }
     /// Whoever looks through the frames of a job stays with it, also when it ends and the next one begins.
     private var isHeldByFrames = false
@@ -205,9 +217,12 @@ public final class Queue {
     var ended: [JobReport] { status?.ended ?? [] }
     private var everyJob: [JobReport] { rendering + (status?.line ?? []) + ended }
 
+    /// The job of the request that somebody looks at.
+    private var asked: JobID? { request.flatMap { $0.job == .noJob ? nil : $0.job } }
     /// The picked job, or else what renders, what comes next, and what ended last.
     var current: JobID? {
-        picked ?? (rendering.first ?? next ?? approvals.first ?? waiting.first ?? ended.first)?.job
+        picked ?? writingAbout ?? asked
+            ?? (rendering.first ?? next ?? approvals.first ?? waiting.first ?? ended.first)?.job
     }
 
     /// How many unfinished jobs each sender has, the busiest one first.
@@ -284,6 +299,7 @@ public final class Queue {
         (pickedRequest, pickedFound, wantedFrame) = (nil, nil, nil)
         // Whoever picks the render that is running wants to go on with the next one afterwards.
         (picked, isHeldByFrames) = (job == rendering.first?.job ? nil : job, false)
+        if writingAbout != job { writingAbout = nil }
         if frames.job != job {
             frames = seen.frames(of: job, order: frames.order)
             playback.close()
@@ -555,7 +571,7 @@ public final class Queue {
             }
             seen.keep(report, frameTimes)
         } catch let refusal as Problem where refusal.code == .noSuchJob {
-            (shown, picked) = (nil, nil)
+            (shown, picked, writingAbout) = (nil, nil, nil)
         }
     }
 

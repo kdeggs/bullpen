@@ -79,6 +79,8 @@ public struct ChangeRequest: Codable, Hashable, Sendable, Identifiable {
     public var ahead: JobID?
     public var aheadName: String?
     public var requestedBy: String
+    /// Whoever submitted the job, if it doesn't belong to the one who asks.
+    public var ownedBy: String?
     /// In the words of whoever asks.
     public var why: String?
     public var at: Date
@@ -89,7 +91,7 @@ public struct ChangeRequest: Codable, Hashable, Sendable, Identifiable {
     public init(
         id: Int, state: State, kind: Kind, job: JobID, name: String, placement: Placement? = nil,
         behindName: String? = nil, ahead: JobID? = nil, aheadName: String? = nil, frames: FrameSet? = nil,
-        version: String? = nil, requestedBy: String,
+        version: String? = nil, requestedBy: String, ownedBy: String? = nil,
         why: String? = nil, at: Date,
         answeredAt: Date? = nil
     ) {
@@ -105,6 +107,7 @@ public struct ChangeRequest: Codable, Hashable, Sendable, Identifiable {
         self.aheadName = aheadName
         self.frames = frames
         self.requestedBy = requestedBy
+        self.ownedBy = ownedBy
         self.why = why
         self.at = at
         self.answeredAt = answeredAt

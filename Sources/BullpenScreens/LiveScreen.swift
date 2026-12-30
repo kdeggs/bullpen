@@ -24,7 +24,9 @@ struct LiveScreen: View {
                     ReviewScreen(job: job, queue: queue).id(job.job)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    JobScreen(job: job, queue: queue).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // Nothing goes over from one job to the next: no number that turns, and no form that somebody has open.
+                    JobScreen(job: job, queue: queue).id(job.job)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 palette.line.frame(width: 1)
                 Group {
@@ -33,7 +35,7 @@ struct LiveScreen: View {
                     } else if job.state == .needsApproval {
                         ReviewPanel(job: job, queue: queue).id(job.job)
                     } else {
-                        JobNumbers(job: job, queue: queue)
+                        JobNumbers(job: job, queue: queue).id(job.job)
                     }
                 }
                 .frame(width: 270)
@@ -231,7 +233,7 @@ struct JobNumbers: View {
                     settings(scene)
                 }
                 output
-                if Self.takesChanges(job) {
+                if Self.takesChanges(job) || queue.writingAbout == job.job {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Not what you wanted?").font(.strong).accessibilityAddTraits(.isHeader)
                         Text(

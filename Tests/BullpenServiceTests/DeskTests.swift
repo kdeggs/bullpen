@@ -225,7 +225,7 @@ struct DeskTests {
         let (openingNow, openingThen) = (try #require(opening.finishNow), try #require(opening.finishThen))
         #expect(titleThen.latest < titleNow.latest && openingThen.latest > openingNow.latest)
         #expect(
-            open[0].requestedBy == "Codex"
+            open[0].requestedBy == "Codex" && open[0].ownedBy == nil
                 && Reading.question(open[0]) == "Start title first, ahead of opening?")
         for agent in [codex, me] {
             await #expect(throws: Problem(.needsApproval, "Only the owner of this Mac can answer a request"))
@@ -457,6 +457,7 @@ struct DeskTests {
         try await ask(.resume)
         _ = try await client.ask(ControlAsk(job: job, action: .pause, sender: me))
         #expect(try open() == ["resume"], "it is paused already")
+        #expect(try await client.ask(RequestsAsk()).open.first?.ownedBy == me.name, "whose job it is")
         // Resuming a paused job isn't starting a cancelled one again.
         _ = try await client.ask(ControlAsk(job: job, action: .cancel, sender: person))
         #expect(try open().isEmpty)

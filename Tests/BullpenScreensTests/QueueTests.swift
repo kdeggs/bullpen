@@ -1,6 +1,8 @@
+import AppKit
 import BullpenCore
 import BullpenProtocol
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import BullpenScreens
@@ -389,6 +391,135 @@ struct QueueTests {
             Consequences(request, in: status).steps == [
                 .init(title: "Opening shot ends right away", detail: "All 96 finished frames are kept.")
             ])
+        // One that hasn't begun has no frame to finish.
+        let waiting = try #require(status.line.first { $0.state == .waiting })
+        for (action, title) in [
+            (ControlAsk.Action.pause, "stays paused until somebody resumes it"),
+            (.stopAfterFrame, "ends right away"),
+        ] {
+            (request.kind, request.job, request.name) = (.init(action), waiting.job, waiting.name)
+            #expect(Consequences(request, in: status).steps.map(\.title) == ["\(waiting.name) \(title)"])
+        }
+        (request.kind, request.job, request.name) = (.init(.pause), JobID(12), "Opening shot")
+        #expect(
+            Consequences(request, in: status).steps.map(\.title) == ["Opening shot pauses after its frame"])
+    }
+
+    @Test("A request says whose job it is about, unless it is their own")
+    func askers() {
+        func asker(_ owner: String?) -> String {
+            Wording.asker(
+                ChangeRequest(
+                    id: 1, state: .open, kind: .move, job: JobID(1), name: "Shot", requestedBy: "Codex",
+                    ownedBy: owner, at: Date()))
+        }
+        #expect(asker(nil) == "Requested by Codex")
+        #expect(asker("Claude Code") == "Requested by Codex, about a job from Claude Code")
+        #expect(asker("You") == "Requested by Codex, about your job")
+        #expect(asker("Codex") == "Requested by Codex, about a job from another Codex")
+    }
+
+    /// The first render ends, and the next job in line begins.
+    private func goOn(_ service: PretendService) {
+        service.state.withLock { state in
+            var done = state.status.rendering.removeFirst()
+            done.state = .finished
+            state.status.ended.insert(done, at: 0)
+            var next = state.status.line.remove(at: state.status.line.firstIndex { $0.state == .waiting }!)
+            next.state = .rendering
+            state.status.rendering = [next]
+        }
+    }
+
+    @Test("What somebody writes about a job never reaches the next one, and isn't lost")
+    func staysWhileWriting() async throws {
+        let service = try busyQueue()
+        let queue = Queue(service)
+        await queue.look()
+        let first = JobID(12)
+        #expect(queue.current == first && queue.picked == nil)
+        queue.writingAbout = first
+        queue.changes[first] = "Warmer light"
+        goOn(service)
+        await queue.look()
+        #expect(queue.current == first && queue.shown?.job == first && queue.shown?.hasEnded == true)
+        #expect(ChangesForm.words(try #require(queue.shown)).hasPrefix("The job has ended meanwhile"))
+        #expect(queue.isInUse, "so the app doesn't open again and lose it")
+        // Refused, it stays there.
+        service.state.withLock { $0.refusal = Problem(.notPossibleNow, "Opening shot has ended already") }
+        await queue.requestChanges(in: first)
+        #expect(queue.changes[first] == "Warmer light" && service.state.withLock { $0.changes }.isEmpty)
+        await queue.look()
+        let next = try #require(queue.rendering.first?.job)
+        #expect(queue.current == next && next != first, "then it goes on with what renders")
+        #expect(queue.changes[next] == nil)
+        service.state.withLock { $0.refusal = nil }
+        (queue.writingAbout, queue.changes) = (next, [next: "Slower"])
+        await queue.requestChanges(in: next)
+        #expect(service.state.withLock { $0.changes } == ["cancel \(next): Changes requested: Slower"])
+        #expect(queue.changes.isEmpty && queue.writingAbout == nil)
+        // Whoever picks another job has closed the box.
+        queue.writingAbout = next
+        queue.pick(JobID(11))
+        #expect(queue.writingAbout == nil && queue.current == JobID(11))
+    }
+
+    @Test("The numbers of one job never turn into those of another")
+    func numbersOfTheirOwn() async throws {
+        let service = try busyQueue()
+        service.state.withLock { state in
+            let next = state.status.line.firstIndex { $0.job == JobID(13) }!
+            (state.status.line[next].framesDone, state.status.line[next].framesTotal) = (3, 240)
+            state.details[JobID(13)] = .init()
+        }
+        let queue = Queue(service)
+        // Both have been on screen, so going back shows all of it at once.
+        for job in [13, 12] {
+            queue.pick(JobID(job))
+            await queue.look()
+        }
+        let size = CGSize(width: 1360, height: 880)
+        let view = NSHostingView(rootView: LiveScreen(queue: queue, headings: Headings(isPlain: false)))
+        let window = NSWindow(
+            contentRect: CGRect(origin: CGPoint(x: -9000, y: -9000), size: size), styleMask: [.borderless],
+            backing: .buffered, defer: false)
+        window.contentView = view
+        view.frame = CGRect(origin: .zero, size: size)
+        /// The numbers below the chart and in the right column.
+        func numbers(after seconds: Double) async throws -> [Data] {
+            view.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .seconds(seconds))
+            view.layoutSubtreeIfNeeded()
+            return try [
+                CGRect(x: 830, y: 0, width: 250, height: 880), CGRect(x: 1090, y: 0, width: 270, height: 880),
+            ].map { part in
+                let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: part))
+                view.cacheDisplay(in: part, to: bitmap)
+                return try #require(bitmap.tiffRepresentation)
+            }
+        }
+        let before = try await numbers(after: 1.5)
+        queue.pick(JobID(13))
+        let atOnce = try await numbers(after: 0.15)
+        let later = try await numbers(after: 1.5)
+        for part in 0...1 { #expect(atOnce[part] == later[part] && before[part] != later[part]) }
+    }
+
+    @Test("A request stands beside the job that it is about, also when that job takes a break")
+    func requestKeepsItsJob() async throws {
+        let service = try busyQueue()
+        let request = ChangeRequest(
+            id: 9, state: .open, kind: .init(.cancel), job: JobID(12), name: "Opening shot",
+            requestedBy: "Codex", ownedBy: "Claude Code", at: Date())
+        service.state.withLock { $0.status.requests = [request] }
+        let queue = Queue(service)
+        await queue.look()
+        queue.pick(try #require(queue.requests.first { $0.id == 9 }))
+        goOn(service)
+        await queue.look()
+        #expect(queue.request?.id == 9 && queue.current == JobID(12))
+        queue.pick(JobID(11))
+        #expect(queue.request == nil && queue.current == JobID(11))
     }
 
     @Test("It tells what happened once, and nothing that was so before it looked")
@@ -427,10 +558,12 @@ struct QueueTests {
         #expect(await change { ($0.line[1].state, $0.line[1].reason) = (.cancelled, nil) }.isEmpty)
         let request = ChangeRequest(
             id: 9, state: .open, kind: .init(.cancel), job: JobID(12), name: "Opening shot",
-            requestedBy: "Codex",
+            requestedBy: "Codex", ownedBy: "Claude Code",
             at: Date())
         #expect(await change { $0.requests!.append(request) } == ["needs_you: Cancel Opening shot?"])
-        #expect(heard.first?.text == "Requested by Codex" && heard.first?.id == "request-9")
+        #expect(
+            heard.first?.text == "Requested by Codex, about a job from Claude Code"
+                && heard.first?.id == "request-9")
     }
 
     @Test("A new render is added as it was filled in, and nothing typed is lost if that fails")

@@ -60,7 +60,7 @@ public struct News: Hashable, Sendable {
             news.append(
                 .init(
                     kind: .needsYou, title: Reading.question(request),
-                    text: request.why ?? "Requested by \(request.requestedBy)", job: request.job,
+                    text: request.why ?? Wording.asker(request), job: request.job,
                     request: request))
         }
         return news
