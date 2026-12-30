@@ -46,6 +46,7 @@ struct SettingsScreen: View {
                         AgentsBox()
                         notifications
                         appearance
+                        PluginsBox(queue: queue)
                     }
                 }
             }

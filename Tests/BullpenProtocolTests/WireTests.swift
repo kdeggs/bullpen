@@ -103,6 +103,23 @@ struct WireTests {
         #expect(text(try Wire.line(asking: read, id: 2)) == expected)
     }
 
+    @Test("Plug-ins, with every field")
+    func plugins() throws {
+        let ask = PluginsAsk(
+            add: "/a", replaces: true, onlyLooks: true, remove: "b",
+            sender: Sender(name: "You", isPerson: true))
+        #expect(
+            text(try Wire.line(asking: ask, id: 3))
+                == #"{"ask":"plugins","id":3,"v":"1.0","with":{"add":"/a","only_looks":true,"remove":"b","#
+                + #""replaces":true,"sender":{"is_person":true,"name":"You"}}}"#)
+        let one = PluginReport(name: "Sample", version: "1.0", programs: ["sampler"], gpu: true, folder: "/p")
+        let shown = #"{"folder":"/p","gpu":true,"name":"Sample","programs":["sampler"],"version":"1.0"}"#
+        #expect(
+            text(try Wire.line(answering: 3, with: PluginsAsk.Answer(plugins: [one], plugin: one)))
+                == #"{"answer":{"plugin":\#(shown),"plugins":[\#(shown)]},"id":3,"v":"1.0"}"#)
+        #expect(one.takes(["/opt/bin/Sampler", "x"]) && !one.takes(["sampler2"]) && !one.takes([]))
+    }
+
     @Test("Control, with every action")
     func control() throws {
         let words = ControlAsk.Action.allCases.map(\.rawValue)

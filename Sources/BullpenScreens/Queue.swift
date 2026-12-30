@@ -48,6 +48,9 @@ public final class Queue {
     /// What somebody has filled in for a new job. It stays while they look at another screen.
     var draft = NewRender()
     private(set) var presets: [Preset] = []
+    private(set) var plugins: [PluginReport] = [] {
+        didSet { if draft.plugins != plugins { draft.plugins = plugins } }
+    }
     /// By name, as the service has them.
     private(set) var settings: [String: SettingsAsk.Setting] = [:]
     /// What waits for the owner, with what it would change.
@@ -271,6 +274,9 @@ public final class Queue {
                 let hasPlace = settings["frames-go-to"].map { $0.value != "scene" } ?? false
                 if draft.hasUsualPlace != hasPlace { draft.hasUsualPlace = hasPlace }
             }
+            if screen == .settings || screen == .new, isDue {
+                plugins = try await service.ask(PluginsAsk()).plugins
+            }
             if screen == .mac, issuesReadAt.map({ ContinuousClock.now - $0 > .seconds(20) }) ?? true {
                 issues = try await service.ask(IssuesAsk())
                 lookAtSpace()
@@ -440,6 +446,26 @@ public final class Queue {
         await tell { presets = try await $0.ask(PresetsAsk(preset: name, options: options)).presets }
     }
 
+    /// What a folder would add. Nothing changes yet. `nil` if it can't be added, and `problem` says why.
+    func look(atPlugin folder: String) async -> PluginsAsk.Answer? {
+        var found: PluginsAsk.Answer?
+        await tell { found = try await $0.ask(PluginsAsk(add: folder, onlyLooks: true)) }
+        return found
+    }
+
+    func add(plugin folder: String, replaces: Bool, expects: PluginReport) async {
+        await tell {
+            plugins = try await $0.ask(
+                PluginsAsk(
+                    add: folder, replaces: replaces ? true : nil, expects: expects, sender: Self.person)
+            ).plugins
+        }
+    }
+
+    func remove(plugin name: String) async {
+        await tell { plugins = try await $0.ask(PluginsAsk(remove: name, sender: Self.person)).plugins }
+    }
+
     /// Where the job that is filled in would stand.
     func preview() async throws -> PreviewAsk.Answer {
         try await service.ask(PreviewAsk(job: try draft.ask(Self.person, path: NewRender.searchPath())))
@@ -451,7 +477,7 @@ public final class Queue {
         do {
             let job = try await service.ask(try draft.ask(Self.person, path: NewRender.searchPath()))
             var fresh = NewRender()
-            fresh.hasUsualPlace = draft.hasUsualPlace
+            (fresh.hasUsualPlace, fresh.plugins) = (draft.hasUsualPlace, plugins)
             draft = fresh
             await look()
             open(job.job)

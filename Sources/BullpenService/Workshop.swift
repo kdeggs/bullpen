@@ -7,12 +7,14 @@ public struct Workshop: Sendable {
     private let home: BullpenHome
     private let store: Store
     private let driver: String
+    let plugins: PluginStore
     /// What every program gets from the service's own surroundings. None of it is saved with a job.
     private let surroundings: [String: String]
 
     public init(home: BullpenHome, store: Store, environment: [String: String]) throws {
         self.home = home
         self.store = store
+        plugins = PluginStore(folder: home.plugins)
         surroundings = environment.filter {
             ["HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL"].contains($0.key)
         }
@@ -43,6 +45,8 @@ public struct Workshop: Sendable {
         let setup = ChildProcess.Setup(
             command: job.request.command, directory: job.request.directory, environment: environment,
             log: log(of: job))
+        // Drivers write down there how their scene shows its light.
+        let driven = environment.merging(["BULLPEN_LOOKS": home.looks.path(percentEncoded: false)]) { $1 }
         let retries = try Settings(from: store).retries
         var rules = JobRun.Rules()
         rules.retries = retries
@@ -51,10 +55,15 @@ public struct Workshop: Sendable {
             return JobRun(job.id, store: store, worker: worker, rules: rules)
         }
         if let command = try? BlenderCommand(job.request.command) {
-            var environment = environment
-            environment["BULLPEN_LOOKS"] = home.looks.path(percentEncoded: false)
             let worker = BlenderWorker(
-                command, driver: driver, directory: setup.directory, environment: environment, log: setup.log)
+                command, driver: driver, directory: setup.directory, environment: driven, log: setup.log)
+            return JobRun(job.id, store: store, worker: worker, rules: rules)
+        }
+        if let name = job.request.plugin {
+            let plugin = try plugins.plugin(named: name)
+            var setup = setup
+            (setup.command, setup.environment) = (plugin.driven(job.request.command), driven)
+            let worker = DriverWorker(setup, name: plugin.name, frames: job.request.frames)
             return JobRun(job.id, store: store, worker: worker, rules: rules)
         }
         return CommandRun(setup, retries: retries)

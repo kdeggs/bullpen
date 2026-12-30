@@ -125,6 +125,21 @@ struct RemovalTests {
         #expect(!exists("home/bullpen.sqlite") && !exists("home/logs/job-1.log") && !exists("home/feedback"))
     }
 
+    @Test("Plug-ins go with everything in them, and other folders beside them stay")
+    func plugins() async throws {
+        defer { clean() }
+        _ = try leaveQueue()
+        for name in ["Sample/plugin.json", "Sample/lib/draw.py", ".passing-1/half"] {
+            try write("home/plugins/\(name)")
+        }
+        #expect(try await remove().hasOtherFiles == false)
+        #expect(!exists("home"))
+        _ = try leaveQueue()
+        for name in ["Sample/plugin.json", "mine/letter.txt"] { try write("home/plugins/\(name)") }
+        #expect(try await remove().hasOtherFiles)
+        #expect(!exists("home/plugins/Sample") && exists("home/plugins/mine/letter.txt"))
+    }
+
     @Test("A program that a job left running is ended before its files go")
     func leftOver() async throws {
         defer { clean() }

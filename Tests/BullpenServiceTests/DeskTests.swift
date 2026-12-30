@@ -569,6 +569,79 @@ struct DeskTests {
         try await close()
     }
 
+    @Test("Only the owner adds and removes plug-ins, and one that is needed stays")
+    func plugins() async throws {
+        let client = try client()
+        let mine = URL.temporaryDirectory.appending(path: "bullpen-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: mine) }
+        try FileManager.default.createDirectory(at: mine, withIntermediateDirectories: true)
+        func write(_ version: String) throws {
+            try Data(
+                #"{"format": 1, "name": "Sample", "version": "\#(version)", "programs": ["sampler"], "driver": ["true"], "gpu": false}"#
+                    .utf8
+            ).write(to: mine.appending(path: "plugin.json"))
+        }
+        func problem(_ ask: some Ask) async -> Problem? {
+            do {
+                _ = try await client.ask(ask)
+                return nil
+            } catch { return error as? Problem }
+        }
+        func sampler(_ name: String) -> AddAsk {
+            add(name) { ($0.name, $0.command, $0.frames) = (name, ["Sampler", "x.json"], FrameSet(1...9)) }
+        }
+        try write("1.0")
+        #expect(await problem(sampler("early"))?.message.contains("runs as one piece") == true)
+        for sender in [nil, me, Sender(name: "Script")] {
+            let refused = await problem(PluginsAsk(add: mine.path, sender: sender))
+            #expect(
+                refused?.code == .needsApproval && refused?.message.contains("only they can add it") == true)
+        }
+        #expect(try await client.ask(PluginsAsk(add: mine.path, onlyLooks: true)).plugin?.version == "1.0")
+        #expect(try await client.ask(PluginsAsk()).plugins.isEmpty, "it only looked")
+        let added = try await client.ask(PluginsAsk(add: mine.path, sender: person))
+        #expect(added.plugin?.programs == ["sampler"] && added.plugins == [added.plugin])
+
+        // Everything that needs single frames can be used, and the plug-in says that the GPU is free.
+        var full = sampler("shot")
+        (full.testFrames, full.everyNth) = (FrameSet([5]), 3)
+        #expect(try await client.ask(PreviewAsk(job: full)).name == "shot")
+        let job = try await client.ask(full)
+        #expect(job.workload == .cpu && job.framesTotal == 9)
+        #expect(try store.job(job.job)?.isWhole == false)
+        let turn = try await client.ask(TurnAsk(command: ["sampler"], directory: "/", sender: me))
+        #expect(turn.workload == .cpu)
+        (full.name, full.workload) = ("held", .gpu)
+        full.placement = .byHand(.hold)
+        let held = try await client.ask(full)
+        #expect(held.workload == .gpu, "the job says so itself")
+        _ = try await running("shot")
+
+        try write("2.0")
+        let looked = try await client.ask(PluginsAsk(add: mine.path, onlyLooks: true))
+        #expect(looked.plugin?.version == "2.0" && looked.replaced?.version == "1.0")
+        #expect(
+            await problem(PluginsAsk(add: mine.path, sender: person))?.message.contains("--replace") == true)
+        let replacing = PluginsAsk(add: mine.path, replaces: true, sender: person)
+        #expect(await problem(replacing)?.message.contains("shot renders with Sample 1.0 right now") == true)
+        #expect(await problem(PluginsAsk(remove: "sample", sender: me))?.code == .needsApproval)
+        #expect(
+            await problem(PluginsAsk(remove: "sample", sender: person))?.message.hasPrefix(
+                "Jobs \(job.job), \(held.job) still need Sample.") == true)
+
+        _ = try await client.ask(ControlAsk(job: job.job, action: .cancel, sender: person))
+        try await waitUntil("it is gone") { await !engine.withPrograms().contains(job.job) }
+        #expect(
+            try await client.ask(replacing).plugins.map(\.version) == ["2.0"], "a job that waits is no reason"
+        )
+        _ = try await client.ask(ControlAsk(job: held.job, action: .cancel, sender: person))
+        #expect(try await client.ask(PluginsAsk(remove: "sample", sender: person)).plugins.isEmpty)
+        #expect(await problem(PluginsAsk(remove: "sample", sender: person))?.code == .badRequest)
+        #expect(await problem(PluginsAsk(add: "/a", remove: "b", sender: person))?.code == .badRequest)
+        #expect(try store.job(job.job)?.isWhole == false, "its frames can still render again")
+        try await close()
+    }
+
     @Test("Jobs are found by every word, and a frame by its number, also long after they ended")
     func find() async throws {
         let client = try client()

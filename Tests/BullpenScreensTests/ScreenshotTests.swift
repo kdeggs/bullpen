@@ -45,6 +45,7 @@ struct ScreenshotTests {
         try FileManager.default.createDirectory(at: pictures, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: pictures) }
         let service = try busyQueue(frames: pictures)
+        service.state.withLock { $0.plugins = [PretendService.sample] }
         let queue = Queue(service)
         await queue.look()
         try await draw("live-\(look)", queue, isDark: isDark)
@@ -112,6 +113,7 @@ struct ScreenshotTests {
                 size: CGSize(width: 1360, height: 980))
         }
         queue.screen = .new
+        await queue.look()
         (queue.draft.scene, queue.draft.frames) = ("~/Movies/shot07.blend", "1-240")
         (queue.draft.testFrames, queue.draft.folder) = ("1, 120, 240", "~/Movies/shot07/frames")
         try await draw("new-\(look)", queue, isDark: isDark)
@@ -120,6 +122,8 @@ struct ScreenshotTests {
         queue.draft.further = JobOptions()
         (queue.draft.source, queue.draft.priority) = (.command, .manual)
         try await draw("new-command-\(look)", queue, isDark: isDark)
+        (queue.draft.command, queue.draft.directory) = ("sampler shot07.json", "~/Movies/shot07")
+        try await draw("new-plugin-\(look)", queue, isDark: isDark)
         queue.screen = .settings
         await queue.look()
         let folder = URL.temporaryDirectory.appending(path: "bullpen-\(UUID().uuidString)")

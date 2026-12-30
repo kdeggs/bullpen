@@ -63,6 +63,16 @@ struct NewRenderTests {
         drafts.append(own)
         own.command = "./render.sh --frame {frame} --out {into}"
         (own.frames, own.folder) = ("1,5,9", "/tmp/out here")
+        // The scene knows its frames and its folder, as with Blender.
+        var plugin = NewRender()
+        plugin.plugins = [
+            .init(name: "Sample", version: "1", programs: ["sampler"], gpu: true, folder: "/")
+        ]
+        (plugin.source, plugin.directory, plugin.command) = (.command, "/usr/share", "sampler shot.json")
+        drafts.append(plugin)
+        (plugin.frames, plugin.testFrames, plugin.folder) = ("1-9", "5", "/tmp/out")
+        (plugin.everyNth, plugin.allowsPauses) = (3, false)
+        drafts.append(plugin)
         return drafts + [own]
     }()
 

@@ -128,7 +128,7 @@ Every waiting job says why it is waiting and what has to happen next. Settings c
 - **Blender:** scene files and Python scripts, with live samples, timing and settings.
 - **ffmpeg:** encoding and conversion.
 - **Any command:** give it a command and an output folder, and it gets the queue, logs, frame view and checks.
-- New programs are added as small plug-ins, with a documented format.
+- New programs are added as small plug-ins, with a [documented format](plugins.md). Only the owner adds one, because it runs under their account.
 
 **What a job needs for frame features.** Re-render, resume, breaks and "stop after this frame" need a frame range and a way to render one frame. Blender jobs have both. Any other command can give them. If it doesn't, Bullpen says which features are off for that job.
 
@@ -317,9 +317,10 @@ A crash at any point leaves either a finished frame or none. After a restart, Bu
 | Job settings kept with a project | `bullpen.json`, only if someone makes one |
 | Feedback drafts | `~/Library/Application Support/Bullpen/feedback` |
 | The service, and the version before while a new one is tried | With the queue |
+| Plug-ins, copied from the folder they were added from | With the queue |
 | A copy of the queue | With the queue, while a new version is tried |
 
-**Uninstalling** removes all of it: the service, the app, the command, the queue with its history and logs, the settings and the drafts. It refuses while jobs haven't ended, unless the owner says that they may be cancelled. Rendered frames stay, and so do replaced frames and ones that never got into place, with a note where they are. Files that aren't from Bullpen are never touched.
+**Uninstalling** removes all of it: the service, the app, the command, the queue with its history and logs, the plug-ins, the settings and the drafts. It refuses while jobs haven't ended, unless the owner says that they may be cancelled. Rendered frames stay, and so do replaced frames and ones that never got into place, with a note where they are. Files that aren't from Bullpen are never touched.
 
 A job saves its command, its folder, `PATH` and the variables its sender names. It never saves the sender's whole environment, which often holds passwords and keys.
 
@@ -355,6 +356,7 @@ The `bullpen` command is an equal way in, for people, scripts and AI agents. It 
 | `bullpen uninstall` | Remove Bullpen from this Mac. Rendered frames stay |
 | `bullpen guide` | How scripts and AI agents use Bullpen |
 | `bullpen presets` | Save options for jobs under a name. `bullpen add --preset` uses them, and `--file` a job file |
+| `bullpen plugins` | Render programs that plug-ins add. `add` and `remove` are for the owner |
 | `bullpen find <words>` | Find jobs by name, sender, folder or command, and frames by number |
 | `bullpen agents` | Which AI agents know the guide. `on` and `off` add and remove it |
 | `bullpen checkpoint` | Called by a script between its frames, to allow a break there |

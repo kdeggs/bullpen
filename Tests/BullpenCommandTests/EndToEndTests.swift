@@ -519,8 +519,8 @@ final class EndToEndTests: Sendable {
         struct Version: Decodable { let v: ProtocolVersion }
         for command in [
             ["status"], ["settings"], ["settings", "retries"], ["mac"], ["feedback"],
-            ["watch", ".", "--once"], ["service"], ["agents"], ["presets"], ["find", "x"], ["requests"],
-            ["space"],
+            ["watch", ".", "--once"], ["service"], ["agents"], ["presets"], ["plugins"], ["find", "x"],
+            ["requests"], ["space"],
         ] {
             let result = try await bullpen(all: command + ["--json"])
             #expect(try result.json(Version.self).v == .current, "\(command)")
@@ -797,6 +797,162 @@ final class EndToEndTests: Sendable {
         #expect(wrong.code == 2 && wrong.aside.contains("There is Two each"), "\(wrong.aside)")
         #expect(try await bullpen("presets", "delete", "two each").code == 0)
         #expect(try await bullpen("presets", "delete", "two each").code == 2)
+    }
+
+    /// Runs the command in a terminal of its own, as the person who owns this Mac does.
+    private func asOwner(_ arguments: String...) async throws -> Result {
+        let (environment, folder) = (environment(), folder)
+        return try await withCheckedThrowingContinuation { continuation in
+            Thread.detachNewThread {
+                continuation.resume(
+                    with: Swift.Result {
+                        let (process, output) = (Process(), Pipe())
+                        process.executableURL = URL(filePath: "/usr/bin/script")
+                        process.arguments =
+                            ["-q", "/dev/null", products.appending(path: "bullpen").path] + arguments
+                        process.environment = environment
+                        process.currentDirectoryURL = folder
+                        process.standardInput = FileHandle.nullDevice
+                        process.standardOutput = output
+                        try process.run()
+                        let text = try output.fileHandleForReading.readToEnd() ?? Data()
+                        process.waitUntilExit()
+                        return Result(
+                            code: process.terminationStatus, output: String(decoding: text, as: UTF8.self),
+                            aside: "")
+                    })
+            }
+        }
+    }
+
+    private static let sample = URL(filePath: #filePath).appending(path: "../../../Programs/sample")
+        .standardized
+
+    private func saveScene(last: Int, seconds: Double) throws {
+        try Data(
+            #"{"width": 32, "height": 18, "last": \#(last), "seconds": \#(seconds), "folder": "ball"}"#.utf8
+        ).write(to: folder.appending(path: "scene.json"))
+    }
+
+    private func pictures(in name: String) throws -> [String: Date] {
+        let out = folder.appending(path: name)
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: out.path)) ?? []
+        return try Dictionary(
+            uniqueKeysWithValues: names.filter { !$0.hasPrefix(".") }.map {
+                let file = try FileManager.default.attributesOfItem(atPath: out.appending(path: $0).path)
+                return ($0, file[.modificationDate] as! Date)
+            })
+    }
+
+    @Test(
+        "A plug-in from outside gives its program frames, progress, a pause, resume and single frames again")
+    func plugin() async throws {
+        try saveScene(last: 5, seconds: 0.8)
+        let whole = try await bullpen("add", "--cpu", "--frames", "1-3", "--", "sampler", "scene.json")
+        #expect(whole.code == 2 && whole.aside.contains("runs as one piece"), "\(whole.aside)")
+
+        #expect(try await bullpen("plugins").output.hasPrefix("No plug-ins yet."))
+        let agent = try await bullpen("plugins", "add", Self.sample.path, "--as", "Codex")
+        #expect(agent.code == 4 && agent.aside.contains("only they can add it"), "\(agent.aside)")
+        let added = try await asOwner("plugins", "add", Self.sample.path)
+        #expect(added.code == 0 && added.output.contains("Added Sample 1.0."), "\(added.output)")
+        let list = try await bullpen("plugins", "--json").json(PluginsAsk.Answer.self).plugins
+        #expect(list.map(\.name) == ["Sample"] && list.first?.programs == ["sampler"])
+
+        // Everything else comes from the plug-in: which frames there are, where they go, and that it needs no GPU.
+        let add = try await bullpen("add", "--memory", "1MB", "--json", "--", "sampler", "scene.json")
+        #expect(add.code == 0, "\(add.aside)")
+        func report() async throws -> JobReport {
+            try await bullpen("show", "1", "--json").json(JobReport.self)
+        }
+        var progress: JobReport.Details.Current?
+        for _ in 0..<200 where progress == nil {
+            let now = try await report()
+            if now.framesDone ?? 0 >= 1, now.details?.current?.sample != nil {
+                progress = now.details?.current
+            } else {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+        }
+        #expect(progress?.samples == 8)
+        #expect(try await bullpen("pause", "1").code == 0)
+        let paused = try await bullpen("wait", "1", "--timeout", "20s")
+        #expect(paused.code == 7, "\(paused.output)")
+        let half = try await report()
+        let before = try pictures(in: "ball")
+        #expect(half.program == "Sampler 1.0" && half.workload == .cpu && half.framesTotal == 5)
+        #expect((1..<5).contains(before.count) && half.framesDone == before.count)
+
+        #expect(try await bullpen("resume", "1").code == 0)
+        #expect(try await bullpen("wait", "1", "--timeout", "30s").code == 0)
+        let after = try pictures(in: "ball")
+        #expect(after.keys.sorted() == (1...5).map { "000\($0).png" })
+        #expect(before.allSatisfy { after[$0.key] == $0.value }, "finished frames didn't render again")
+
+        try await Task.sleep(for: .milliseconds(1100))
+        #expect(try await bullpen("rerender", "1", "2").code == 0)
+        #expect(try await bullpen("wait", "1", "--timeout", "30s").code == 0)
+        let again = try pictures(in: "ball")
+        #expect(again.keys.filter { again[$0] != after[$0] } == ["0002.png"])
+
+        #expect(try await bullpen("plugins", "remove", "Sample").code == 4)
+        #expect(try await asOwner("plugins", "remove", "sample").code == 0)
+        #expect(try await bullpen("plugins").output.hasPrefix("No plug-ins yet."))
+        // It rendered frame by frame, and it still does once the plug-in is back.
+        #expect(try await bullpen("rerender", "1", "3").code == 0)
+        let missing = try await bullpen("wait", "1", "--timeout", "3s")
+        #expect(missing.output.contains("The plug-in Sample isn't installed"), "\(missing.output)")
+        #expect(try await asOwner("plugins", "add", Self.sample.path).code == 0)
+        #expect(
+            try await bullpen("wait", "1", "--timeout", "20s").code == 0, "it doesn't wait for the next look")
+        #expect(try pictures(in: "ball")["0003.png"] != again["0003.png"])
+    }
+
+    @Test(
+        "A quick job runs between two frames of a plug-in, whose program finishes its frame without the service"
+    )
+    func pluginShares() async throws {
+        try saveScene(last: 9000, seconds: 1)
+        #expect(try await asOwner("plugins", "add", Self.sample.path).code == 0)
+        // As many places as other renders on this Mac take, and one for these two.
+        let rendering = try await bullpen("mac", "--json").json(MacReport.self).rendering.count
+        try #require(rendering < 8)
+        #expect(try await bullpen("settings", "gpu-jobs", "\(rendering + 1)").code == 0)
+        func add(_ estimate: String, _ command: String...) async throws -> Int32 {
+            try await bullpen(
+                all: ["add", "--memory", "1MB", "--gpu", "--estimate", estimate, "--"] + command
+            ).code
+        }
+        func hasFrames(_ count: Int) async throws -> Bool {
+            for _ in 0..<200 {
+                if try pictures(in: "ball").count >= count { return true }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            return false
+        }
+        #expect(try await add("3h", "sampler", "scene.json") == 0)
+        #expect(try await hasFrames(2))
+        #expect(try await add("2s", "/bin/echo", "quick") == 0)
+        #expect(try await bullpen("wait", "2", "--timeout", "30s").code == 0)
+        #expect(try await bullpen("log", "1").output.contains("Paused for echo"))
+
+        let count = try pictures(in: "ball").count
+        #expect(try await hasFrames(count + 1))
+        // In the middle of the next frame, which the program still finishes.
+        try await Task.sleep(for: .milliseconds(300))
+        kill(service.processIdentifier, SIGKILL)
+        try await Task.sleep(for: .milliseconds(1500))
+        let next = Process()
+        try start(next)
+        defer { next.terminate() }
+        #expect(try await hasFrames(count + 4))
+        #expect(try await bullpen("cancel", "1").code == 0)
+        _ = try await bullpen("wait", "1", "--timeout", "20s")
+        let log = try await bullpen("log", "1").output
+        for frame in 1...(count + 3) {
+            #expect(
+                log.components(separatedBy: "Frame \(frame) finished").count == 2, "frame \(frame)\n\(log)")
+        }
     }
 
     @Test("An agent learns the guide only after somebody agreed, and forgets it without a trace")

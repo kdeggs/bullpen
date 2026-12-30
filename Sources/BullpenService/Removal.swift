@@ -1,6 +1,7 @@
 import BullpenCore
 import BullpenFrames
 import BullpenMac
+import BullpenPrograms
 import BullpenProtocol
 import BullpenSetup
 import Foundation
@@ -142,6 +143,7 @@ public enum Removal {
         }
         try clear(home.logs) { $0.wholeMatch(of: /job-\d+\.log/) != nil }
         try clear(folder.appending(path: "programs")) { $0.hasPrefix("blender-driver.py") }
+        try deletePlugins(home.plugins)
         try clear(home.looks) { $0.wholeMatch(of: /[\da-z_.\-]+\.png/) != nil }
         try clear(home.feedback) { $0.wholeMatch(of: /\d+\.json/) != nil }
         // The service may run from here, so that it can come back if anything before this fails.
@@ -169,6 +171,25 @@ public enum Removal {
         }
         // Does nothing if something is left in it.
         rmdir(folder.path(percentEncoded: false))
+    }
+
+    /// Everything with a `plugin.json` is a copy that Bullpen made. Other folders there are somebody else's.
+    private static func deletePlugins(_ folder: URL) throws {
+        var info = stat()
+        guard lstat(folder.path(percentEncoded: false), &info) == 0, info.st_mode & S_IFMT == S_IFDIR else {
+            return
+        }
+        for name in try FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false)) {
+            let one = folder.appending(path: name)
+            guard lstat(one.path(percentEncoded: false), &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
+                PluginStore.isPassing(name) || exists(one.appending(path: Plugin.fileName))
+            else { continue }
+            do { try FileManager.default.removeItem(at: one) } catch {
+                throw Database.Failure(
+                    message: "The plug-in \(name) can't be deleted: \(error.localizedDescription)")
+            }
+        }
+        try clear(folder) { _ in false }
     }
 
     /// Only a file. A folder with the same name is somebody else's.

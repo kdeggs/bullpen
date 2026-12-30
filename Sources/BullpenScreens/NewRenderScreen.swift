@@ -111,7 +111,10 @@ struct NewRenderScreen: View {
                     title: "Command", text: $queue.draft.command,
                     hint: "./render.sh --frame {frame} --out {into}")
                 Text(
-                    "With {frame} and {into} in it, it runs once for each frame. Then it can resume, retry and let quick jobs in between."
+                    draft.plugin.map {
+                        "The plug-in \($0.name) renders this frame by frame. It can resume, retry and let quick jobs in between."
+                    }
+                        ?? "With {frame} and {into} in it, it runs once for each frame. Then it can resume, retry and let quick jobs in between."
                 )
                 .font(.small).foregroundStyle(palette.quiet).fixedSize(horizontal: false, vertical: true)
                 HStack(alignment: .top, spacing: 16) {
@@ -119,7 +122,10 @@ struct NewRenderScreen: View {
                         title: "Folder it runs in", text: $queue.draft.directory,
                         kind: .folder("Choose a folder"))
                     if draft.hasFrames {
-                        Field(title: "Frames", text: $queue.draft.frames, hint: "1-240").frame(width: 190)
+                        Field(
+                            title: "Frames", text: $queue.draft.frames,
+                            hint: draft.plugin == nil ? "1-240" : "All in the scene"
+                        ).frame(width: 190)
                         Field(title: "Test frames first", text: $queue.draft.testFrames, hint: "None")
                             .frame(width: 190)
                     }
@@ -136,7 +142,8 @@ struct NewRenderScreen: View {
             FileField(
                 title: "Output folder", text: $queue.draft.folder,
                 hint: draft.hasUsualPlace
-                    ? "The usual place" : draft.source == .blender ? "The one set in the scene" : "",
+                    ? "The usual place"
+                    : draft.source == .blender || draft.plugin != nil ? "The one set in the scene" : "",
                 kind: .folder("Choose an output folder"))
             FileField(
                 title: "Copy finished frames to", text: $queue.draft.copyTo, hint: "Off",
@@ -432,6 +439,7 @@ private struct PresetMenu: View {
         guard panel.runModal() == .OK, let file = panel.url else { return }
         do {
             var draft = NewRender()
+            draft.plugins = queue.plugins
             try draft.open(
                 JobOptions(file: Data(contentsOf: file)),
                 in: file.deletingLastPathComponent().path(percentEncoded: false))

@@ -59,6 +59,38 @@ struct EngineTests {
         await engine.state(of: try #require(try store.job(id))).state
     }
 
+    @Test("A job whose plug-in is gone waits and says so, and starts as soon as it is back")
+    func missingPlugin() async throws {
+        defer { remove() }
+        let place = home.appending(path: "plugins/Sample")
+        let workshop = try Workshop(
+            home: BullpenHome(environment: ["BULLPEN_HOME": home.path]), store: store, environment: [:])
+        let engine = try Engine(store: store, mac: mac) { try workshop.stage($0) }
+        let job = try await engine.add(
+            request("shot") {
+                ($0.command, $0.plugin, $0.folder) = (["sampler"], "Sample", home.path + "/out")
+                $0.environment = ["PATH": "/usr/bin:/bin"]
+            })
+        let sentence = "The plug-in Sample isn't installed. This job goes on once it is added again"
+        try await waitUntil("it waits") {
+            await engine.state(of: try #require(try store.job(job.id))).reason == sentence
+        }
+        #expect(try store.job(job.id)?.state == .waiting)
+        try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+        let driver =
+            #"echo '{"event":"ready"}' >&4; while read -r ask <&3; do case $ask in *quit*) exit;; esac; echo '{"event":"failed","message":"Enough"}' >&4; done"#
+        try JSONSerialization.data(withJSONObject: [
+            "format": 1, "name": "Sample", "version": "1", "programs": ["sampler"],
+            "driver": ["/bin/sh", "-c", driver],
+        ]).write(to: place.appending(path: "plugin.json"))
+        await engine.lookAgain(at: [job.id])
+        try await waitUntil("its driver answers") {
+            try store.events(of: job.id, after: 0).contains { $0.text.contains("Frame 1 failed: Enough") }
+        }
+        try await engine.cancel(job.id)
+        try await waitUntil("it is over") { await engine.withPrograms().isEmpty }
+    }
+
     @Test("100 jobs submitted at the same moment never go over the GPU limit, and all finish")
     func hundredAtOnce() async throws {
         defer { remove() }
