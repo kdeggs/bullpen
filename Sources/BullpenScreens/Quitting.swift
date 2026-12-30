@@ -19,7 +19,7 @@ struct Question: Equatable {
         // Everything but "there is nothing newer" goes on in Settings, if there is something to do.
         let isNews = words.isGood != true && !words.actions.isEmpty && words.actions != [.look]
         // Commands stand where they can be copied.
-        let detail = words.command == nil ? Reading.sentence(words.detail) : "Settings shows what to do."
+        let detail = Reading.sentence(words.withoutCommand ?? words.detail)
         self.init(
             noUpdateCheck: problem.map { Reading.sentence($0) + (isNews ? " \(words.title)." : "") } ?? "")
         if problem == nil { (title, self.detail) = (words.title, detail) }

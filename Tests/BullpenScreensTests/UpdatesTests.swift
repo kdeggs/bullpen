@@ -117,8 +117,15 @@ struct UpdatesTests {
             #expect(question.buttons == ["Show in Settings", "Close"], "\(name): Return goes on")
             #expect(question.detail.hasSuffix("."), "\(name)")
         }
+        #expect(Self.question("available").detail == "You have version 1.0.0.")
         // A command can't be copied from there.
-        #expect(Self.question("source").detail == "Settings shows what to do.")
+        #expect(
+            Self.question("source").detail
+                == "You have version 1.0.0. The command to update it is in Settings.")
+        #expect(
+            UpdateWords(menu: Self.report(source: true), now: Self.now)?.detail
+                == "You have version 1.0.0. The command to update it is in Settings.",
+            "two sentences, two periods")
     }
 
     @Test("A look that failed never seems to have worked, whatever was known before")
@@ -257,7 +264,9 @@ struct UpdatesTests {
         let words = UpdateWords(report, own: own, now: Self.now)
         #expect(words.command == "'\(own)' service install" && words.title == "The Bullpen app was moved")
         #expect(UpdateWords(report, own: nil, now: Self.now).detail.hasSuffix("Move it back there."))
-        #expect(UpdateWords(menu: report, now: Self.now)?.detail == "Settings shows what to do")
+        #expect(
+            UpdateWords(menu: report, now: Self.now)?.detail.hasPrefix("The service was installed from")
+                == true)
         report = Self.report()
         report.appVersion = "1.1.0"
         let replaced = UpdateWords(report, own: own, now: Self.now)
@@ -267,7 +276,9 @@ struct UpdatesTests {
         report.progress = Self.progress(.failed)
         #expect(UpdateWords(report, own: own, now: Self.now) == replaced)
         let menu = UpdateWords(menu: report, now: Self.now)
-        #expect(menu?.detail.hasPrefix("Settings shows") == true && menu?.actions.isEmpty == true)
+        #expect(
+            menu?.detail == "The command to bring them together is in Settings"
+                && menu?.actions.isEmpty == true)
         report.appVersion = "0.9.0"
         #expect(UpdateWords(report, own: own, now: Self.now).command == nil, "it can't read the queue")
     }
