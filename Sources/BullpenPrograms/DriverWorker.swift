@@ -37,7 +37,15 @@ public actor DriverWorker: FrameWorker {
         /// Reads a line. One that isn't a message means nothing, because it can't come from a driver.
         static func read(_ line: Data) -> Event? {
             do { return try JSONDecoder().decode(Event.self, from: line) } catch {
-                guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else {
+                    return isBroken(line)
+                        ? Event(event: unreadable, message: "The driver sent an answer that isn't valid JSON")
+                        : nil
+                }
+                if let event = object["event"], !(event is String) {
+                    return Event(event: unreadable, message: "The driver sent an event without a name")
+                }
+                guard
                     let name = object["event"] as? String, ["ready", "wrote", "failed"].contains(name)
                 else { return nil }
                 // Without an answer, the job would wait for one forever.
@@ -49,6 +57,14 @@ public actor DriverWorker: FrameWorker {
             }
         }
         static let unreadable = "unreadable"
+
+        /// Whether this was meant as an answer. Any other line may come from something that the program started.
+        private static func isBroken(_ line: Data) -> Bool {
+            let mark: [UInt8] = [0xEF, 0xBB, 0xBF]
+            let text = line.starts(with: mark) ? line.dropFirst(3) : line
+            let start = text.first { !" \t".utf8.contains($0) }
+            return start == UInt8(ascii: "{") && line.range(of: Data("progress".utf8)) == nil
+        }
 
         /// The first whole number that isn't one. The error doesn't say which it was.
         private static func fraction(in object: [String: Any]) -> String? {
@@ -196,14 +212,19 @@ public actor DriverWorker: FrameWorker {
         return isInterrupted ? .interrupted : .ended(ending)
     }
 
+    /// Not the invisible signs that join letters or emoji, because names have those.
+    private static func isControl(_ sign: Unicode.Scalar) -> Bool {
+        [.control, .lineSeparator, .paragraphSeparator].contains(sign.properties.generalCategory)
+    }
+
     /// Text from a driver, as people may see it in a terminal: one line of a reasonable length, without codes that
     /// change how the terminal behaves.
     private static func line(_ text: String?) -> String? {
         guard let text else { return nil }
         let clean = text.unicodeScalars.map {
-            CharacterSet.controlCharacters.contains($0) || $0.value == 0x2028 ? " " : Character($0)
+            isControl($0) ? " " : Character($0)
         }
-        let line = String(clean.prefix(500)).trimmingCharacters(in: .whitespaces)
+        let line = String(clean.prefix(1024)).trimmingCharacters(in: .whitespaces)
         return line.isEmpty ? nil : line
     }
 
@@ -221,18 +242,30 @@ public actor DriverWorker: FrameWorker {
         facts.height = size(event.height)
         facts.isSizeOfEveryFile = event.sizeOfEveryFile ?? false
         facts.format = Self.line(event.format)
-        facts.fps = event.fps.flatMap { $0 > 0 ? $0 : nil }
+        facts.fps = event.fps.flatMap { $0 > 0 && $0 <= 1000 ? $0 : nil }
         facts.samples = size(event.samples, atMost: 1_000_000_000)
         facts.bitDepth = size(event.bitDepth)
         facts.device = Self.line(event.device)
-        facts.noiseThreshold = event.noiseThreshold
+        facts.noiseThreshold = event.noiseThreshold.flatMap { 0...1000 ~= $0 ? $0 : nil }
         facts.denoiser = Self.line(event.denoiser)
-        facts.shutter = event.shutter
+        facts.shutter = event.shutter.flatMap { 0...1000 ~= $0 ? $0 : nil }
         facts.color = Self.line(event.color)
-        (facts.look, facts.lookName) = (event.look, Self.line(event.lookName))
+        // Only from the folder that is meant for it, because it is looked for with every look at the job.
+        if let look = event.look, let folder = setup.environment["BULLPEN_LOOKS"],
+            (look as NSString).standardizingPath.hasPrefix((folder as NSString).standardizingPath + "/")
+        {
+            (facts.look, facts.lookName) = (look, Self.line(event.lookName))
+        }
         // Any other one would begin wherever this service runs.
-        facts.folder = event.folder.flatMap { $0.hasPrefix("/") ? $0 : nil }
-        facts.files = Array((event.files ?? []).filter { $0.hasPrefix("/") }.prefix(mostFiles))
+        facts.folder = event.folder.flatMap {
+            $0.hasPrefix("/") && !$0.unicodeScalars.contains(where: Self.isControl) ? $0 : nil
+        }
+        var bytes = 0
+        facts.files = Array(
+            (event.files ?? []).filter { $0.hasPrefix("/") }.prefix(mostFiles).prefix {
+                bytes += $0.utf8.count
+                return bytes <= 2_000_000
+            })
         facts.frames = asked
         if asked == nil, let first = event.first, let last = event.last, first <= last,
             [first, last].allSatisfy({ -FrameSet.frameNumberLimit...FrameSet.frameNumberLimit ~= $0 })

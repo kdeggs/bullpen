@@ -79,7 +79,7 @@ struct PluginTests {
         "A plug-in can't take what all kinds of commands begin with",
         arguments: [
             "sh", "Bash", "env", "python", "python3", "python3.13", "python3-intel64", "node", "osascript",
-            "timeout", "ssh",
+            "timeout", "ssh", "conda",
         ])
     func general(_ program: String) {
         defer { remove() }

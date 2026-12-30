@@ -23,11 +23,13 @@ struct DriverWorkerTests {
     }
     private func remove() { try? FileManager.default.removeItem(at: folder) }
 
-    private func worker(frames: FrameSet? = nil, _ answers: String...) throws -> DriverWorker {
+    private func worker(
+        frames: FrameSet? = nil, environment: [String: String] = [:], _ answers: String...
+    ) throws -> DriverWorker {
         try Data((answers.joined(separator: "\n") + "\n").utf8).write(to: folder.appending(path: "answers"))
         return DriverWorker(
             ChildProcess.Setup(
-                command: ["/bin/sh", "driver"], directory: folder.path, environment: [:],
+                command: ["/bin/sh", "driver"], directory: folder.path, environment: environment,
                 log: folder.appending(path: "log").path),
             name: "Sample", frames: frames, patience: .milliseconds(300))
     }
@@ -129,6 +131,91 @@ struct DriverWorkerTests {
         await wild.close()
     }
 
+    @Test("An answer that isn't valid JSON ends the wait for it, and other lines are skipped")
+    func brokenAnswer() async throws {
+        defer { remove() }
+        func worker(_ lines: String) throws -> DriverWorker {
+            try Data(lines.utf8).write(to: folder.appending(path: "driver"))
+            return try self.worker()
+        }
+        let ready = try worker(#"echo '{"event": "ready", "fps": NaN}' >&4; read -r ask <&3"#)
+        let words = "The driver sent an answer that isn't valid JSON"
+        await #expect(throws: FrameFailure.impossible(words)) { try await ready.open() }
+        await ready.close()
+        // A letter as an old encoding writes it.
+        let failed = try worker(
+            #"""
+            echo 'hello {"event"' >&4; echo '{"event":"ready"}' >&4; read -r ask <&3
+            echo '{"event": "progress", "sample": NaN}' >&4; printf '{"event":"failed","message":"K\351se"}\n' >&4
+            read -r ask <&3
+            """#)
+        _ = try await failed.open()
+        await #expect(throws: FrameFailure.failed(words)) {
+            try await failed.render(1, into: folder.path) { _, _ in }
+        }
+        await failed.close()
+        // From something that the program has started, perhaps.
+        let foreign = try worker(
+            #"""
+            echo 'loaded {"event"}' >&4; echo '{"cache":"open"}' >&4; echo '[1' >&4; echo '{"event":"ready"}' >&4
+            read -r ask <&3
+            """#)
+        _ = try await foreign.open()
+        await foreign.close()
+    }
+
+    @Test("Numbers and paths that nobody can mean are left out")
+    func wildFacts() async throws {
+        defer { remove() }
+        let worker = try worker(
+            #"{"event":"ready","fps":1e300,"shutter":1e300,"noiseThreshold":-1,"folder":"/a\u001b[31m","look":"/Volumes/x/look.png","lookName":"AgX"}"#
+        )
+        let facts = try await worker.open()
+        #expect(facts.fps == nil && facts.shutter == nil && facts.noiseThreshold == nil)
+        #expect(facts.folder == nil && facts.look == nil && facts.lookName == nil)
+        await worker.close()
+        let good = try self.worker(
+            environment: ["BULLPEN_LOOKS": "/home/looks/"],
+            #"{"event":"ready","fps":23.976,"shutter":0.5,"noiseThreshold":0.01,"folder":"/a b","look":"/home/looks/a_0.png","lookName":"AgX"}"#
+        )
+        let usual = try await good.open()
+        #expect(
+            usual.fps == 23.976 && usual.shutter == 0.5 && usual.noiseThreshold == 0.01
+                && usual.folder == "/a b")
+        #expect(usual.look == "/home/looks/a_0.png" && usual.lookName == "AgX")
+        await good.close()
+    }
+
+    @Test("However an answer is broken, nobody waits for another one")
+    func waysToBreak() async throws {
+        defer { remove() }
+        let words = "The driver sent an answer that isn't valid JSON"
+        for line in [
+            "{'event': 'ready'}", #"{"eve"#, "\t{\"event\": \"ready\"; }", "\u{FEFF}{\"event\": ready}",
+        ] {
+            let broken = try worker(line)
+            await #expect(throws: FrameFailure.impossible(words), "\(line)") { try await broken.open() }
+            await broken.close()
+        }
+        let nameless = try worker(#"{"event":5}"#)
+        await #expect(throws: FrameFailure.impossible("The driver sent an event without a name")) {
+            try await nameless.open()
+        }
+        await nameless.close()
+    }
+
+    @Test(
+        "A folder can have any name that a drive allows, except one that changes the terminal",
+        arguments: ["/shots/shot ", "/shots/👨‍👩‍👧", "/shots/می\u{200C}خواهم", "/ shots/é"])
+    func folderNames(_ name: String) async throws {
+        defer { remove() }
+        let message = try JSONEncoder().encode(["event": "ready", "folder": name, "program": "Sampler 👨‍👩‍👧"])
+        let worker = try worker(String(decoding: message, as: UTF8.self))
+        let facts = try await worker.open()
+        #expect(facts.folder == name && facts.program == "Sampler 👨‍👩‍👧")
+        await worker.close()
+    }
+
     @Test("A line that never ends counts as a mistake of the driver, and a long one is read quickly")
     func endlessLine() async throws {
         defer { remove() }
@@ -137,6 +224,11 @@ struct DriverWorkerTests {
         let large = try worker(#"{"event":"ready","files":[\#(files)]}"#)
         #expect(try await large.open().files.count == 20_000, "more would slow down every look at the job")
         await large.close()
+        let deep = (0..<5000).map { "\"/\(String(repeating: "a", count: 995))\($0 + 1000)\"" }.joined(
+            separator: ",")
+        let long = try worker(#"{"event":"ready","files":[\#(deep)]}"#)
+        #expect(try await long.open().files.count == 2000)
+        await long.close()
         try Data("#!/bin/sh\nexec head -c 40000000 /dev/zero | tr '\\0' x >&4\n".utf8).write(
             to: folder.appending(path: "driver"))
         let endless = try self.worker()
