@@ -4,9 +4,9 @@ import Foundation
 ///
 /// On the wire each message is one line of JSON:
 ///
-///     {"v":"1.0","id":7,"ask":"show","with":{"job":12}}
-///     {"v":"1.0","id":7,"answer":{ ... }}
-///     {"v":"1.0","id":7,"problem":{"code":"no_such_job","message":"There is no job 12"}}
+///     {"v":"1.1","id":7,"ask":"show","with":{"job":12}}
+///     {"v":"1.1","id":7,"answer":{ ... }}
+///     {"v":"1.1","id":7,"problem":{"code":"no_such_job","message":"There is no job 12"}}
 public protocol Ask: Codable, Sendable {
     associatedtype Answer: Codable & Sendable
     static var name: String { get }

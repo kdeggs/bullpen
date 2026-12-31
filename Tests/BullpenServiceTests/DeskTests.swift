@@ -910,6 +910,7 @@ struct DeskTests {
         let job = try await client.ask(ask())
         #expect(job.details?.warnings == [words])
         try store.change(job.job) { $0.findings.inTheWay = FrameSet([5]) }
+        #expect(try await client.ask(ShowAsk(job: job.job)).framesInTheWay == FrameSet([5]))
         let now = try await client.ask(ShowAsk(job: job.job)).details?.warnings
         #expect(now?.count == 1 && now?[0].hasPrefix("Frame 5 is rendered but waits") == true, "\(now ?? [])")
         // What the scene itself gives reason to say, until the job is over.

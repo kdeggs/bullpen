@@ -9,8 +9,8 @@ The service listens on a Unix socket that only your user account can open: `~/Li
 ## A question and its answer
 
 ```json
-{"v":"1.0","id":7,"ask":"show","with":{"job":12}}
-{"v":"1.0","id":7,"answer":{"job":12,"name":"Opening shot","state":"rendering"}}
+{"v":"1.1","id":7,"ask":"show","with":{"job":12}}
+{"v":"1.1","id":7,"answer":{"job":12,"name":"Opening shot","state":"rendering"}}
 ```
 
 The answer above is shortened. `id` is a whole number of your choice, and comes back with the answer. A question that needs no details, such as `status`, can leave out `with`.
@@ -18,7 +18,7 @@ The answer above is shortened. `id` is a whole number of your choice, and comes 
 If the service can't do it, there is a `problem` in place of the `answer`:
 
 ```json
-{"v":"1.0","id":7,"problem":{"code":"no_such_job","message":"There is no job 12"}}
+{"v":"1.1","id":7,"problem":{"code":"no_such_job","message":"There is no job 12"}}
 ```
 
 Check `code` in programs and show `message` to people. If the service couldn't read the `id` of your question, `id` is `null`.
@@ -80,7 +80,7 @@ A script keeps running while the service restarts, and it keeps its place. Conne
 ## Rules
 
 - **Versions.** The number before the dot changes only when old clients stop working. The number after it changes when something is added. Check `v` before reading the rest.
-- **Newer services.** Ignore fields you don't know, and expect new words in `state`, `based_on` and `code`. A job has ended when it has `ended_at`. Treat an unknown state that has ended, and an unknown `code`, as a failure. With `"needs_answer": true` a job goes on only when somebody approves or resumes it.
+- **Newer services.** Ignore fields you don't know, and expect new words in `state`, `based_on` and `code`. A job has ended when it has `ended_at`. Treat an unknown state that has ended, and an unknown `code`, as a failure. With `"needs_answer": true` a job continues only when someone approves or resumes it. If `frames_in_the_way` is there as well, those frames are rendered, and other files with their names are in the output folder. Resume with `resume_replacing` to replace those files and keep them as previous versions.
 - **Unknown values are left out.** They are never zero or a guess.
 - **Times** are ISO 8601 in UTC, to the second. Lengths of time are in seconds, and sizes in bytes.
 - **Forecasts** are a range, and say what they are based on. Both ends are the same if the sender gave one time. `earliest_finish` and `latest_finish` count the jobs ahead and the set hours, and are missing while nobody can say, such as for a paused job. `slowdown` says why frames take longer, if a reading of the Mac shows a likely reason.

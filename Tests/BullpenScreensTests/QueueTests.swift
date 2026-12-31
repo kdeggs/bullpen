@@ -759,7 +759,7 @@ struct QueueTests {
             (.automatic, "Let Bullpen decide"),
         ]
         for (place, words) in places { #expect(Wording.allows(request(.move, place)) == words) }
-        #expect(Wording.allows(request(.init(.resumeReplacing))) == "Resume and replace")
+        #expect(Wording.allows(request(.init(.resumeReplacing))) == "Replace and resume")
         #expect(Wording.allows(request(.init(rawValue: "new"))) == "Allow it")
         let all =
             places.map { request(.move, $0.0) } + ControlAsk.Action.allCases.map { request(.init($0)) }
@@ -836,6 +836,32 @@ struct TimingTests {
             timing.next(from: there[0], by: 1) == there[1] && timing.next(from: there[2], by: -1) == there[1])
         #expect(timing.next(from: nil, by: 1) == there[0] && timing.next(from: nil, by: -1) == there[2])
         #expect(timing.next(from: there[2], by: 1) == nil && timing.next(from: there[0], by: -1) == nil)
+    }
+
+    @Test("A job that waits because files are in the way asks in full, and has a button for replacing them")
+    @MainActor
+    func filesInTheWay() async throws {
+        var job = try pretendJob(7, "Shot", .paused) {
+            $0.reason =
+                "Frame 2 is rendered, but 2.png already exists. Move that file and resume the job, or replace it and keep the previous version:  bullpen resume 7 --replace"
+        }
+        #expect(JobScreen.actions(for: job).map(\.title) == ["Resume", "Cancel job"])
+        job.framesInTheWay = FrameSet([2])
+        #expect(JobScreen.actions(for: job).map(\.action) == [.resumeReplacing, .resume, .cancel])
+        #expect(
+            Wording.filesInTheWay(job)
+                == "Frame 2 is rendered, but 2.png already exists. Move that file and resume the job, or replace it and keep the previous version."
+        )
+        #expect(Wording.activity(job) == "Paused, because files with the same names already exist")
+        // The same frame can wait while the job is paused for something else.
+        job.reason = "Waiting for power, the battery is at 15%"
+        #expect(Wording.filesInTheWay(job) == nil)
+        #expect(Wording.activity(job) == "Waiting for power, the battery is at 15%")
+        #expect(Wording.framesWaiting(job) == nil, "the service warns about it")
+        job.needsAnswer = true
+        #expect(Wording.framesWaiting(job)?.hasPrefix("Frame 2 is rendered, but the output folder") == true)
+        job.state = .cancelled
+        #expect(JobScreen.actions(for: job).map(\.action) == [.resumeReplacing, .resume])
     }
 
     @Test("If the scene has changed since the test frames, the review says so and offers new ones") @MainActor

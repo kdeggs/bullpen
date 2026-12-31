@@ -15,7 +15,7 @@ public struct ProtocolVersion: Codable, Hashable, Sendable, CustomStringConverti
         self.minor = minor
     }
 
-    public static let current = ProtocolVersion(major: 1, minor: 0)
+    public static let current = ProtocolVersion(major: 1, minor: 1)
 
     public func canTalk(to other: ProtocolVersion) -> Bool { major == other.major }
 
