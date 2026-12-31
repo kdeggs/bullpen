@@ -5,14 +5,29 @@ For every word a person sees: the app, the command, notifications, errors and do
 ## The short version
 
 - **Use the field's words.** Explain what is particular to Bullpen, and nothing else. A technical term is right when it is the shortest accurate one: image sequence, view transform, frame rate, absolute path.
-- **Say the state, then stop.** One sentence is usually enough. Don't follow it with a second that explains it and a third that reassures.
+- **Explain it the way you would to a colleague, then cut what you'd only say out loud.** Use whole sentences that lead into each other, with words like *because*, *even when* and *so*, and vary them. Three short facts in a row, each with its own full stop, read like a form. *If you'd like*, *whether that's* and *handy* are talk, and can go.
+- **Clear first, then as short as it stays clear.** Labels, statuses, captions, tooltips, option help, table cells and log lines can be fragments. Explanations, warnings, questions and errors are sentences.
+- **Say it once.** Don't follow a sentence with a second one that explains it and a third that reassures.
+- **Say who does what,** when it matters: *Bullpen pauses the render* is easier to follow than *the render is paused*. Leave it out when it's obvious, as in *All finished frames are kept*, so that not every sentence begins with Bullpen. Say *you* when you mean the reader, and *your* only when it matters whose it is.
+- **Keep the facts.** A rewrite says everything the old text said: every condition, limit and number, and what leaves the Mac.
+- **Read it aloud, as a whole.** Sentences that are fine alone can sound choppy in a row. If you stumble, or wouldn't say it like that, rewrite it.
 - **Jobs don't have feelings.** They are queued, paused or waiting for memory. They don't want, rest or take turns.
 - **Buttons say what they do.** A verb, and what it acts on: *Stop after this frame*, *Move ahead*. Never *Not now* or *OK* for a real decision.
 - **Reassure only when something is at stake:** files, interrupted renders, anything that becomes public. "All 97 finished frames are kept" earns its place.
 - **No absolute promises.** Not "plays anywhere" or "never collide".
 - **Label estimates,** and say what they are based on.
 - **Say what was really checked.** *Passed*, *Not checked* and *Can't be checked* are three different things.
-- **Plain isn't stiff.** Prefer *Needs approval* to *Approval required*, and *Skipped. You can set it up in Settings* to *Skipped · Available in Settings*. If you wouldn't say it to someone at the next desk, rewrite it.
+- **Plain isn't stiff.** Contractions are fine. Prefer *Needs approval* to *Approval required*.
+- **No slogans.** Say what it does, not how good that is.
+
+The difference in practice:
+
+| Choppy | Natural |
+| --- | --- |
+| A background service runs your jobs, also while this window is closed. It starts when you log in, for your account only. | Bullpen uses a background service to run your jobs, so they keep going even when this window is closed. It starts automatically when you log in. |
+| Files that are there already stay, and hold up only the frames with the same names. | If the folder already has a file with the same name, that frame waits while the others render. |
+| What you type beside a preset counts first. | Options you type override the preset. |
+| The job belongs to Bullpen and goes on when you close this window. | Bullpen runs the job in the background, so it continues after you close this window. |
 
 ## Words
 
@@ -33,8 +48,18 @@ For every word a person sees: the app, the command, notifications, errors and do
 | estimated, based on | likely, going by |
 | adjacent frames | neighbors |
 | image, frame | picture |
-| previous version | the version before, the old one |
+| the previous version | the version before, the old one |
 | unmark | take the mark away |
+| even when the app is closed | also when the app is closed |
+| automatically, on its own | by itself |
+| someone | somebody |
+| finished frames are kept | finished frames stay |
+| continues, resumes | goes on |
+| the frame is skipped | set aside |
+| already exists | exists already |
+| overrides | counts first |
+| interrupted | cut short, broke off |
+| already in progress | on its way already |
 | absolute path | whole path |
 | guide installed | the agent knows Bullpen |
 
@@ -57,6 +82,11 @@ These are Bullpen's own terms. Keep them, and explain each one once, where it is
 | Empty screen | The state, and one way to start | No renders yet |
 | Setting | The property, with its unit | Free memory to keep, 8 GB |
 | Terminal | The result first, then fields in a fixed order | Timed out after 9 min. Job 12 is still running |
+| Command help, first line | What it does, as a command | Pause a job after the current frame |
+| Command help, option | A fragment, with an example value | Estimated job duration, such as 40s or 2h |
+| Command help, longer text | Sentences, as in the docs | Renders pause after the current frame and resume after the update |
+| Refusal | What isn't possible, why, and what to type instead | Frame 5 isn't in the output folder any more. To render it again:  bullpen rerender 1 5 |
+| Setting, line below | A fragment that adds what the name doesn't say | Jobs wait when starting them would leave less than this |
 | Log | Events only, no commentary | Retry 1 of 3 |
 | Screen reader label | Makes sense without the text around it | Increase free memory to keep |
 

@@ -12,7 +12,7 @@ Thanks for helping. Bug reports, ideas and pull requests are all welcome.
 
 You need an Apple silicon Mac with macOS 26 or newer, and Xcode 27. Then run `make check`. It should pass on a fresh clone.
 
-[AGENTS.md](AGENTS.md) holds the layout and the rules for the code. They apply to people and AI agents alike.
+[AGENTS.md](AGENTS.md) holds the layout, the rules for the code, and how we name and sort issues. They apply to people and AI agents alike.
 
 ## Pull requests
 

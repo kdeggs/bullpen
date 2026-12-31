@@ -4,7 +4,7 @@ A plug-in adds frame-by-frame support for another render program. Jobs with it c
 
 It is a folder with a manifest, `plugin.json`, and a driver, which is a program in any language. Bullpen starts the driver in place of the render program, with the command of the job as arguments, and then requests one frame at a time.
 
-You may not need one. If your program can render a single frame from the command line and starts quickly, [give Bullpen the command for one frame](../README.md#start-rendering). A plug-in pays off when loading the scene takes long, because the driver can keep it in memory between frames.
+You may not need one. If your program can render a single frame from the command line and starts quickly, [give Bullpen the command for one frame](../README.md#start-rendering). A plug-in is worth it when the scene takes a long time to load, because the driver can keep it in memory between frames.
 
 ## Try the sample
 
@@ -43,7 +43,7 @@ sample/
 | `version` | Yes | Text of up to 50 characters, such as `"1.0"`. People see it, and Bullpen doesn't compare it |
 | `programs` | Yes | The command names it takes, without folders. `["sampler"]` takes `sampler`, `/opt/bin/sampler` and `Sampler` |
 | `driver` | Yes | The command that runs in place of the program, word by word |
-| `gpu` | No | Whether jobs with it usually need the GPU. `true` if it is missing. `--cpu` or `--gpu` on a job counts first |
+| `gpu` | No | Whether jobs with it usually need the GPU. `true` if it is missing. `--cpu` or `--gpu` on a job overrides it |
 
 Bullpen ignores keys it doesn't know. If a value is missing or wrong, it says which one.
 
@@ -64,11 +64,11 @@ bullpen plugins remove <name>
 
 The app has the same under Settings.
 
-A driver runs under your account, so install only plug-ins that you trust. Only the owner of the Mac adds or removes one, and an agent that tries gets exit code 4. This prevents mistakes. It relies on what the caller says about itself, so it isn't a security barrier.
+A driver runs under your account, so only install plug-ins that you trust. Only the owner of the Mac can add or remove one, and an agent that tries gets exit code 4. This prevents mistakes, but it isn't a security barrier, because it relies on what the caller says about itself.
 
-Bullpen installs a copy of the folder. To apply changes to yours, add it again with `--replace`. That has to wait while a job renders with the installed version. A plug-in that unfinished jobs need can't be removed.
+Bullpen installs a copy of the folder, so if you change yours, add it again with `--replace`. That isn't possible while a job is rendering with the installed version. You also can't remove a plug-in that unfinished jobs still need.
 
-A job belongs to a plug-in from the moment it is added. If the plug-in is missing later, the job waits and says so, and continues once it is back.
+A job belongs to a plug-in from the moment it is added. If the plug-in goes missing later, the job waits, says why, and continues once the plug-in is back.
 
 ## How the driver starts
 
@@ -168,7 +168,7 @@ Both are whole numbers: the work that is done, and all of it. The app and the co
 {"event": "failed", "frame": 12, "message": "Out of memory"}
 ```
 
-Bullpen requests the frame again, as often as the owner's settings say. If every retry fails, it sets the frame aside. Three failed frames in a row end the job.
+Bullpen requests the frame again, as often as the owner's settings say. If every retry fails, it skips the frame. Three failed frames in a row end the job.
 
 Write each `message` as one plain sentence without a period at the end. People read it in the app and in the log.
 

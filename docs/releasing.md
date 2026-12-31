@@ -22,6 +22,7 @@ A release is one signed app with the command and the service in it. [Decision 00
 
 3. Publish `Bullpen-<version>.zip` as a **pre-release** with the tag `v<version>` on the commit that the script names. Installed copies don't see it yet. The first five points of its text are what the app shows as changes, so start with the ones that matter most.
 4. Download it with a browser on a Mac without Bullpen, install it, render something, and uninstall it. Update an installed older version to it with `bullpen update --perform <version>`, which is what the service runs, and which also finds a pre-release.
-5. Remove the pre-release mark. From then on, installed copies offer it.
+5. Remove the pre-release mark. From then on, installed copies offer it. Update one of them through the app as well.
+6. Close the milestone of this version, and move the issues that are left to the next one.
 
 A release that was published stays as it is. A mistake is fixed with the next version, because an installed copy only goes forward.

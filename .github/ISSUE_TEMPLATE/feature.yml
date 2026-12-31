@@ -1,6 +1,6 @@
 name: Feature
 description: Something Bullpen should be able to do
-labels: [feature]
+labels: [idea]
 body:
   - type: textarea
     id: problem
