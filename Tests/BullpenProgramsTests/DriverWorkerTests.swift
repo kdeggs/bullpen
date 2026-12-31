@@ -186,6 +186,23 @@ struct DriverWorkerTests {
         await good.close()
     }
 
+    @Test("What may turn out differently becomes a sentence, and nothing else does")
+    func warnings() async throws {
+        defer { remove() }
+        let worker = try worker(
+            #"{"event":"ready","outside":["/masks","/a\u0007b"],"unbaked":["Cape","Fire","Rain","Mane"],"lacksGPU":true}"#
+        )
+        let warnings = try await worker.open().warnings
+        #expect(warnings.count == 3)
+        #expect(warnings[0].hasPrefix("File Output nodes of this scene also save to /masks"))
+        #expect(warnings[1].contains("isn't baked: Cape, Fire, Rain and 1 more. "))
+        #expect(warnings[2].contains("Blender isn't set up for it"))
+        await worker.close()
+        let usual = try self.worker(#"{"event":"ready","outside":[],"lacksGPU":false}"#)
+        #expect(try await usual.open().warnings.isEmpty)
+        await usual.close()
+    }
+
     @Test("However an answer is broken, nobody waits for another one")
     func waysToBreak() async throws {
         defer { remove() }

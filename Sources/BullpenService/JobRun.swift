@@ -350,6 +350,8 @@ public actor JobRun {
                 if let before, let now = version?.id, now != before {
                     note(.changed, "The scene has changed since it was loaded last")
                 }
+                let known = try store.job(id)?.findings.scene?.warnings ?? []
+                for warning in facts.warnings where !known.contains(warning) { note(.changed, warning) }
                 let job = try store.change(id) {
                     $0.findings.failedStarts = nil
                     let isOnlyAgain = $0.rendersOnlyAgain

@@ -31,7 +31,7 @@ Add the job, then run `bullpen wait <job> --timeout 9m` in the background. Exit 
 
 The service runs the job, so it continues when your session ends.
 
-Give Blender jobs as usual: `bullpen add -- blender -b shot.blend -a`. For any other renderer, write the command for one frame and say which frames: `bullpen add --frames 1-240 --to frames -- ./render.sh --frame {frame} --out {into}`. Then Bullpen can retry, resume and pause between frames. The command has to save into the folder that replaces `{into}`. `bullpen plugins` lists other programs that work as Blender does, with their usual command. Only the user can add one.
+Give Blender jobs as usual: `bullpen add -- blender -b shot.blend -a`. It takes Blender 4.5 or newer. Bake simulations first, because frames can render on their own. Bullpen warns about most that aren't baked, and can't tell for Geometry Nodes. Read the warnings that `bullpen show <job>` lists once the scene is loaded. For any other renderer, write the command for one frame and say which frames: `bullpen add --frames 1-240 --to frames -- ./render.sh --frame {frame} --out {into}`. Then Bullpen can retry, resume and pause between frames. The command has to save into the folder that replaces `{into}`. `bullpen plugins` lists other programs that work as Blender does, with their usual command. Only the user can add one.
 
 If you know how long a job takes, say so with `--estimate 40s`. A quick job can then run between two frames of a long render.
 

@@ -878,6 +878,13 @@ struct DeskTests {
         try store.change(job.job) { $0.findings.inTheWay = FrameSet([5]) }
         let now = try await client.ask(ShowAsk(job: job.job)).details?.warnings
         #expect(now?.count == 1 && now?[0].hasPrefix("Frame 5 is rendered and waits") == true, "\(now ?? [])")
+        // What the scene itself gives reason to say, until the job is over.
+        var facts = SceneFacts()
+        facts.unbaked = ["Cape"]
+        try store.change(job.job) { $0.findings.scene = facts }
+        #expect(
+            try await client.ask(ShowAsk(job: job.job)).details?.warnings?.last?.contains("isn't baked: Cape")
+                == true)
         // Somebody who wants to replace them knows that they are there.
         #expect(try await client.ask(PreviewAsk(job: ask { $0.replaces = true })).framesThere == nil)
         #expect(

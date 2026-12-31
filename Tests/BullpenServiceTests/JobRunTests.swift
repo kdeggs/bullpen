@@ -508,6 +508,19 @@ struct JobRunTests {
         #expect(await run(job, worker) == .needsApproval)
     }
 
+    @Test("What the owner should know about the scene is in the log once, however often it loads")
+    func sceneWarnings() async throws {
+        defer { remove() }
+        var facts = SceneFacts()
+        facts.unbaked = ["Cape"]
+        let job = try add()
+        for pauseAfter in [1, .max] {
+            _ = await run(job, PretendWorker(facts: facts), pauseAfter: pauseAfter)
+        }
+        let log = try store.events(of: job).map(\.text).filter { $0.contains("isn't baked: Cape") }
+        #expect(log.count == 1)
+    }
+
     @Test("New test frames come from the scene as it is now, and somebody is asked again")
     func newTestFrames() async throws {
         defer { remove() }
