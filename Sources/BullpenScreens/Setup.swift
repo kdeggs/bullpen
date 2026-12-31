@@ -209,6 +209,15 @@ private struct MissingPath: View {
     }
 }
 
+/// What Terminal still needs, until somebody closes it. An answer of the shell that comes later doesn't bring it back.
+struct TerminalHint: Equatable {
+    private(set) var command: String?
+    private var isClosed = false
+
+    mutating func show(_ command: String?) { if !isClosed { self.command = command } }
+    mutating func close() { (command, isClosed) = (nil, true) }
+}
+
 /// Questions at the first run, with what happens if the answer is yes. Settings has the same switches.
 struct OptionalSetup: View {
     let queue: Queue
@@ -216,7 +225,7 @@ struct OptionalSetup: View {
     @AppStorage("skipsCommandQuestion") private var skipsCommand = false
     @State private var hasCommand: Bool
     @State private var isAdding = false
-    @State private var missing: String?
+    @State private var hint = TerminalHint()
     @State private var problem: String?
     @Environment(\.palette) private var palette
 
@@ -227,7 +236,7 @@ struct OptionalSetup: View {
 
     private var asksUpdates: Bool { queue.updates.map { !$0.looksDaily } == true && !skipsUpdates }
     private var link: CommandLink? {
-        skipsCommand || hasCommand && missing == nil ? nil : queue.setup.parts.command
+        skipsCommand || hasCommand && hint.command == nil ? nil : queue.setup.parts.command
     }
 
     var body: some View {
@@ -240,7 +249,7 @@ struct OptionalSetup: View {
                         "Lets you use Bullpen from Terminal, in scripts and with AI agents."
                     ) {
                         if hasCommand {
-                            Button("Done") { missing = nil }.buttonStyle(PlainButton(isOn: true))
+                            Button("Done") { hint.close() }.buttonStyle(PlainButton(isOn: true))
                         } else {
                             Button("Skip") { skipsCommand = true }.buttonStyle(PlainButton())
                                 .accessibilityHint("You can turn it on in Settings")
@@ -250,7 +259,7 @@ struct OptionalSetup: View {
                             .accessibilityLabel("Add the bullpen command")
                         }
                     }
-                    if let missing { MissingPath(command: missing) }
+                    if let command = hint.command { MissingPath(command: command) }
                     if let problem {
                         Text(problem).font(.small).foregroundStyle(palette.amber)
                             .fixedSize(horizontal: false, vertical: true)
@@ -271,7 +280,7 @@ struct OptionalSetup: View {
             // Somebody may come back from Terminal.
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) {
                 _ in
-                if missing != nil, let link { Task { missing = await link.missingPath() } }
+                if hint.command != nil, let link { Task { hint.show(await link.missingPath()) } }
             }
         }
     }
@@ -298,7 +307,7 @@ struct OptionalSetup: View {
         }
         isAdding = true
         Task {
-            missing = await link.missingPath()
+            hint.show(await link.missingPath())
             (hasCommand, isAdding) = (true, false)
         }
     }
