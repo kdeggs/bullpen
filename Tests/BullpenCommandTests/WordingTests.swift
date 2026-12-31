@@ -472,6 +472,25 @@ struct HelpTests {
     }
 }
 
+@Suite("Uninstalling while the app is open")
+struct QuittingTests {
+    @Test("Waits for an app that is slow to quit, says so once, and gives up in the end")
+    func slowApp() async throws {
+        var (looks, said) = (0, 0)
+        let hasQuit = try await UninstallCommand.waitForQuit(
+            .seconds(30), wondering: .milliseconds(150),
+            until: {
+                looks += 1
+                return looks > 5
+            }, saying: { said += 1 })
+        #expect(hasQuit && said == 1)
+        #expect(try await UninstallCommand.waitForQuit(until: { true }, saying: { said += 1 }) && said == 1)
+        let stays = try await UninstallCommand.waitForQuit(
+            .milliseconds(300), wondering: .zero, until: { false }, saying: { said += 1 })
+        #expect(!stays && said == 2)
+    }
+}
+
 @Suite("Who runs the command")
 struct CallerTests {
     private func sender(_ environment: [String: String], as name: String? = nil, isTerminal: Bool = false)

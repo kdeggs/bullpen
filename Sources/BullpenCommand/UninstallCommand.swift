@@ -125,10 +125,35 @@ struct UninstallCommand: AsyncParsableCommand {
             NSRunningApplication.runningApplications(withBundleIdentifier: InstalledApp.identifier)
         }
         for app in running() { app.terminate() }
-        for _ in 0..<50 where !running().isEmpty { try await Task.sleep(for: .milliseconds(100)) }
-        guard running().isEmpty else {
-            throw failure("The Bullpen app is open. Quit it, then uninstall again")
+        let hasQuit = try await waitForQuit(
+            until: { running().isEmpty },
+            saying: {
+                Out.aside("Waiting for the Bullpen app to quit. If it asks you something, answer it there.")
+            })
+        guard hasQuit else {
+            throw failure("The Bullpen app is still open. Quit it, then uninstall again")
         }
+    }
+
+    /// On a busy Mac, or while the screen is locked, an app can take a while.
+    ///
+    /// - Parameter say: Called once if it takes longer than somebody would wait without wondering.
+    static func waitForQuit(
+        _ patience: Duration = .seconds(60), wondering: Duration = .seconds(2), until hasQuit: () -> Bool,
+        saying say: () -> Void
+    ) async throws -> Bool {
+        let start = ContinuousClock.now
+        var hasSaid = false
+        while !hasQuit() {
+            let waited = ContinuousClock.now - start
+            guard waited < patience else { return false }
+            if waited >= wondering, !hasSaid {
+                hasSaid = true
+                say()
+            }
+            try await Task.sleep(for: min(.milliseconds(100), patience))
+        }
+        return true
     }
 
     /// Another Bullpen that would be left without its programs.
