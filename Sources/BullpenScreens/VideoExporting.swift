@@ -14,7 +14,8 @@ final class VideoExporting {
     var folder: String { didSet { if folder != oldValue { Task { await lookAtFrames() } } } }
     var frames = ""
     var fps: String
-    var repeatsMissing = true
+    /// Nobody should find out in the finished video that some of its frames stand still.
+    var repeatsMissing = false
     var audio: String { didSet { if audio != oldValue { Task { await lookAtAudio() } } } }
     var audioEnd = ExportPlan.AudioEnd.trim
     /// One line for each format: whether it is wanted, and how large.

@@ -89,7 +89,7 @@ struct StatusCommand: AsyncParsableCommand {
         case .cancelled:
             return start + frames + style.dim("Cancelled" + (job.reason.map { ". \($0)" } ?? ""))
         default:
-            let words = Reading.upper(job.reason ?? Reading.state(job))
+            let words = job.reason ?? Reading.upper(Reading.state(job))
             let left =
                 job.timeLeft.map { left in
                     style.dim(". Estimated \(Reading.timeLeft(left))")

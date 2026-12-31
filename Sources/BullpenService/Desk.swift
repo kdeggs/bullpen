@@ -520,13 +520,13 @@ public actor Desk {
         let job = try find(ask.job)
         guard ask.sender.owns(job.request.sender) else {
             // What can't be done anyway needs nobody to decide.
-            if let problem = problem(with: ask.action, job) { throw problem }
+            if let problem = await problem(with: ask.action, job) { throw problem }
             if [.resume, .resumeReplacing].contains(ask.action), await !engine.canResume(job) {
                 throw Problem(.notPossibleNow, "\(job.request.name) isn't paused")
             }
             throw try requests.ask(.init(ask.action), job, by: ask.sender, why: ask.why)
         }
-        if let problem = problem(with: ask.action, job) { throw problem }
+        if let problem = await problem(with: ask.action, job) { throw problem }
         switch ask.action {
         case .pause: try await engine.pause(ask.job)
         case .resume, .resumeReplacing:
@@ -558,13 +558,44 @@ public actor Desk {
         return try await report(ask.job)
     }
 
-    private func problem(with action: ControlAsk.Action, _ job: JobRecord) -> Problem? {
+    /// Frames that were rendered and aren't in the output folder any more. None if the whole folder is gone, because then
+    /// it may only be on a drive that isn't connected.
+    private func missing(of job: JobRecord) async -> FrameSet {
+        guard let folder = job.findings.folder ?? job.request.folder,
+            let done = try? store.frames(of: job.id).filter({ $0.state == .done })
+        else { return FrameSet() }
+        // Bullpen knows about those that it moved to the Trash.
+        let trashed = FrameSet(done.filter(\.files.isEmpty).map(\.frame))
+        let found = await DriveWork.shared.run(in: "Frames \(folder)", patience: .seconds(3), wait: .init()) {
+            _ in
+            func isThere(_ path: String) -> Bool { FileManager.default.fileExists(atPath: path) }
+            guard isThere(folder) else { return FrameSet() }
+            return FrameSet(
+                done.filter {
+                    !$0.files.allSatisfy { isThere((folder as NSString).appendingPathComponent($0)) }
+                }.map(\.frame))
+        }
+        return trashed.union((try? found?.get()) ?? FrameSet())
+    }
+
+    private func problem(with action: ControlAsk.Action, _ job: JobRecord) async -> Problem? {
         func refuse(_ why: String) -> Problem { Problem(.notPossibleNow, "\(job.request.name) \(why)") }
         switch action {
         case .pause, .cancel, .stopAfterFrame:
             return job.state.hasEnded ? refuse("has ended already") : nil
         case .resume, .resumeReplacing:
-            if job.state == .finished { return refuse("is finished already") }
+            if job.state == .finished {
+                // These have no frames of their own to render again.
+                if job.isWhole || job.request.isTurn { return refuse("is completed") }
+                // Its frames may have been moved on purpose, so nothing renders again by itself.
+                let gone = await missing(of: job)
+                let frames = gone.isEmpty ? "<frames>" : "\(gone)"
+                return refuse(
+                    (gone.isEmpty
+                        ? "is completed. To render some of its frames again:"
+                        : "is completed, and \(gone.count == 1 ? "frame \(gone) isn't" : "frames \(gone) aren't") in the output folder any more. To render \(gone.count == 1 ? "it" : "them") again:")
+                        + "  bullpen rerender \(job.id) \(frames)")
+            }
             if job.request.isTurn, job.state.hasEnded {
                 return refuse("ran in a terminal of its own. Start it there again")
             }

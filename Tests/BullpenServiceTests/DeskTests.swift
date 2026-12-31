@@ -419,6 +419,40 @@ struct DeskTests {
             try await client.ask(ControlAsk(job: running, action: .resume, sender: codex))
         }
         #expect(nothing?.message == "closing isn't paused" && nothing?.request == nil)
+        // A completed job renders nothing by itself, and names the command that does.
+        let output = URL(filePath: home.path).appending(path: "output")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        try Data().write(to: output.appending(path: "2.png"))
+        var request = try #require(try store.job(running)).request
+        request.name = "done"
+        let done = try store.add(request, at: Date())
+        for frame in 1...3 {
+            try store.record(
+                FrameRecord(
+                    job: done.id, frame: frame, state: .done, files: ["\(frame).png"], attempts: 1, at: Date()
+                ))
+        }
+        try store.change(done.id) {
+            ($0.state, $0.endedAt, $0.findings.folder) = (.finished, Date(), output.path)
+        }
+        func refusal() async throws -> String? {
+            await #expect(throws: Problem.self) {
+                try await client.ask(ControlAsk(job: done.id, action: .resume, sender: me))
+            }?.message
+        }
+        #expect(
+            try await refusal()
+                == "done is completed, and frames 1,3 aren't in the output folder any more. To render them again:  bullpen rerender \(done.id) 1,3"
+        )
+        try FileManager.default.removeItem(at: output)
+        #expect(
+            try await refusal()
+                == "done is completed. To render some of its frames again:  bullpen rerender \(done.id) <frames>",
+            "the drive may not be connected")
+        try store.record(
+            FrameRecord(job: done.id, frame: 2, state: .done, files: [], attempts: 1, at: Date()))
+        #expect(
+            try await refusal()?.contains("frame 2 isn't in the output folder") == true, "it is in the Trash")
         // Frames that failed for good get another try, so there is something to decide.
         try store.record(
             FrameRecord(job: running, frame: 1, state: .failed, files: [], attempts: 4, at: Date()))
