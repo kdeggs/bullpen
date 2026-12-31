@@ -226,7 +226,7 @@ struct NewRenderTests {
         export.sequence = "f_####.png"
         await export.lookAtFrames()
         (export.frames, export.fps, export.name) = ("1-3", "23.976", "my shot")
-        (export.lines[1].isOn, export.replaces) = (true, true)
+        (export.lines[1].isOn, export.replaces, export.repeatsMissing) = (true, true, true)
         let typed = try #require(export.typed())
         let words = try CommandLineText.words(typed.replacing(" \\\n", with: ""))
         #expect(words.prefix(2) == ["bullpen", "export"])

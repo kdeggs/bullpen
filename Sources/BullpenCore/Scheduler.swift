@@ -268,6 +268,8 @@ private struct Round {
         let others = keptRoom(besides: job)
         if job.workload == .gpu {
             if graphicsJobs >= limits.graphicsJobs {
+                // Even a break of our own render would make no room.
+                if snapshot.mac.outsideGraphicsJobs >= limits.graphicsJobs { return .outsideRender }
                 let running = rendering.first { $0.workload == .gpu }
                 return running.map { .turn(after: $0.id) } ?? .outsideRender
             }

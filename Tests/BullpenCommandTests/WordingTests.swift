@@ -379,6 +379,9 @@ struct WordingTests {
             job: JobID(7), name: "Later", state: .waiting, submittedBy: "Script", addedAt: added,
             command: ["a"])
         #expect(StatusCommand.row(job, plain, now: noon).hasSuffix("Waiting. Time unknown"))
+        // A name of a file or of a job keeps its spelling.
+        job.reason = "shot.blend can't be read"
+        #expect(StatusCommand.row(job, plain, now: noon).contains("shot.blend can't be read"))
         job.timeLeft = TimeLeft(leastSeconds: 60, mostSeconds: 60, basedOn: .submitter)
         var status = StatusAsk.Answer(rendering: [], line: [job, job], ended: [])
         status.finish = StatusAsk.Answer.Finish(earliest: noon + 3600, latest: noon + 3600, unknownJobs: 1)

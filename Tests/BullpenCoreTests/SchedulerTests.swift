@@ -57,6 +57,11 @@ struct StartTests {
         let decision = decide([job(1)], outside: 1)
         #expect(decision.start.isEmpty && decision.breaks.isEmpty)
         #expect(decision.waiting[JobID(1)] == .outsideRender)
+        // It is in the way of a quick job too, which could go between two frames otherwise.
+        let quick = [job(1, rendering, uses: 4), job(2, .waiting, .automatic, .seconds(5))]
+        #expect(decide(quick).waiting[JobID(2)] != .outsideRender)
+        let beside = decide(quick, outside: 1)
+        #expect(beside.breaks.isEmpty && beside.waiting[JobID(2)] == .outsideRender)
     }
 
     @Test("Counts memory a render has yet to take")

@@ -78,11 +78,12 @@ final class VideoTests {
         #expect(ExportScreen.held(try export.plan()) == "None of the frames in this range is in the folder.")
         export.frames = "1-12"
         #expect(!export.knowsRate, "nobody has said what it is, so the screen asks to check it")
-        export.repeatsMissing = false
+        #expect(export.typed()?.contains("--missing") == false)
         export.start()
         await export.wait()
         #expect(export.problem?.contains("Frame 7 is missing") == true && !export.isRunning)
         export.repeatsMissing = true
+        #expect(export.typed()?.contains("--missing repeat") == true)
         #expect(export.lines[0].size == .original, "1080p would be larger than the frames")
         export.lines[2].isOn = true
         export.start()
