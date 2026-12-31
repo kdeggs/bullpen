@@ -96,10 +96,13 @@ struct Question: Equatable {
     static func answer(for queue: Queue, asking: () -> Bool, done: @escaping @MainActor () -> Void)
         -> NSApplication.TerminateReply
     {
-        guard queue.isExporting else { return .terminateNow }
-        guard asking() else { return .terminateCancel }
+        guard queue.isExporting || queue.setup.isBusy else { return .terminateNow }
+        guard !queue.isExporting || asking() else { return .terminateCancel }
+        // What waits can end now. An install takes seconds, and halfway the queue would have no service.
+        queue.setup.cancel()
         // It may have ended while somebody was reading the question.
         Task {
+            await queue.setup.wait()
             await queue.cancelExports()
             done()
         }

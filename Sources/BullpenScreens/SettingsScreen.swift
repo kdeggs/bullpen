@@ -60,6 +60,7 @@ struct SettingsScreen: View {
                         UpdatesBox(queue: queue).id(Self.updates)
                     }
                     VStack(spacing: 12) {
+                        if let link = queue.setup.parts.command { CommandLineBox(link: link) }
                         AgentsBox()
                         notifications
                         appearance

@@ -25,8 +25,8 @@ public struct MainWindow: View {
                 case .connected where queue.screen == .settings: SettingsScreen(queue: queue)
                 case .connected: NewRenderScreen(queue: queue)
                 case .notRunning where queue.isUpdating: Updating(queue: queue)
-                case .notRunning: NotConnected(reason: nil)
-                case .refused(let reason): NotConnected(reason: reason)
+                case .notRunning: NotConnected(setup: queue.setup, reason: nil)
+                case .refused(let reason): NotConnected(setup: queue.setup, reason: reason)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -161,29 +161,6 @@ struct Updating: View {
                 .font(.text(24, .semibold)).accessibilityAddTraits(.isHeader)
             Text("The queue and all finished frames are kept.")
                 .foregroundStyle(palette.quiet)
-            Spacer()
-        }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background { Stripes() }
-    }
-}
-
-/// The app without the service has nothing to show. It says how to start it.
-struct NotConnected: View {
-    let reason: String?
-    @Environment(\.palette) private var palette
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(reason == nil ? "The Bullpen service isn't running" : "The Bullpen service can't be reached")
-                .font(.text(24, .semibold)).accessibilityAddTraits(.isHeader)
-            Text(
-                reason
-                    ?? "The service runs your jobs. To install or start it, run this in Terminal:"
-            )
-            .foregroundStyle(palette.quiet)
-            if reason == nil { CommandBox(command: "bullpen service install") }
             Spacer()
         }
         .padding(24)

@@ -2,6 +2,7 @@ import BullpenCore
 import BullpenMac
 import BullpenProtocol
 import Foundation
+import Synchronization
 import Testing
 
 @testable import BullpenSetup
@@ -252,6 +253,76 @@ struct RealInstallTests {
         let next = try await ask(add).job
         try await waitUntil("the queue goes on") { try await ask(ShowAsk(job: next)).state == .finished }
         #expect(try bullpen("uninstall").wait() == 0)
+    }
+
+    @Test("The app installs the service, starts it again, and brings it along when it is moved")
+    func fromTheApp() async throws {
+        let agent = ServiceAgent(home: home)
+        let files = FileManager.default
+        try files.createDirectory(at: home.folder, withIntermediateDirectories: true)
+        defer {
+            leave(agent)
+            try? files.removeItem(at: home.folder)
+        }
+        func app(_ folder: String) -> URL { home.folder.appending(path: "\(folder)/Bullpen.app") }
+        func setup(_ folder: String) -> AppSetup {
+            AppSetup(
+                home: home, program: app(folder).appending(path: "Contents/Helpers/bullpen").path,
+                user: home.folder.appending(path: "user"), hasCommand: true)
+        }
+        let helpers = app("My Apps").appending(path: "Contents/Helpers")
+        try files.createDirectory(at: helpers, withIntermediateDirectories: true)
+        for name in ["bullpen", "bullpend"] {
+            try files.copyItem(
+                at: URL(filePath: try #require(program)).deletingLastPathComponent().appending(path: name),
+                to: helpers.appending(path: name))
+        }
+        try await setup("My Apps").start()
+        try #require(setup("My Apps").command).turnOn()
+        #expect(agent.origin == helpers.appending(path: "bullpend").path)
+        for (name, value) in [
+            ("memory-free", "2GB"), ("in-use", "no-limits"), ("battery", "off"), ("disk-free", "1MB"),
+        ] {
+            _ = try await ask(SettingsAsk(name: name, value: value))
+        }
+        var add = AddAsk(command: ["/bin/sleep", "6"], directory: "/", environment: [:], sender: me)
+        (add.workload, add.memoryBytes) = (.cpu, 1 << 20)
+        let job = try await ask(add).job
+        try await waitUntil("the job runs") { try await ask(ShowAsk(job: job)).state == .rendering }
+
+        try files.createDirectory(at: home.folder.appending(path: "Moved"), withIntermediateDirectories: true)
+        try files.moveItem(at: app("My Apps"), to: app("Moved"))
+        let moved = setup("Moved")
+        #expect(moved.command?.state == .otherCopy)
+        // Called off while it waits: the queue goes on.
+        let before = try await ask(AboutAsk()).process
+        let calledOff = Task { try await moved.connect { _ in } }
+        try await Task.sleep(for: .seconds(1))
+        calledOff.cancel()
+        await #expect(throws: (any Error).self) { try await calledOff.value }
+        #expect(try await ask(AboutAsk()).process == before)
+        #expect(try await ask(ShowAsk(job: job)).state == .rendering)
+        // Nothing is cut off.
+        let heard = Mutex([String]())
+        try await moved.connect { names in heard.withLock { $0 += names } }
+        #expect(heard.withLock { $0 }.first?.hasSuffix("to end") == true)
+        #expect(try await ask(AboutAsk()).process != before)
+        #expect(try await ask(ShowAsk(job: job)).state == .finished)
+        #expect(agent.origin?.hasPrefix(app("Moved").path) == true && moved.command?.state == .on)
+
+        // A service that isn't running, and somebody who has lost patience by the time it starts.
+        let end = Process()
+        end.executableURL = URL(filePath: "/bin/launchctl")
+        end.arguments = ["bootout", "gui/\(getuid())/\(agent.label)"]
+        try end.run()
+        _ = end.wait()
+        try await waitUntil("it has ended") { !agent.isLoaded }
+        let start = Task { try await moved.start() }
+        start.cancel()
+        try await start.value
+        #expect(try await ask(ShowAsk(job: job)).state == .finished)
+        #expect(try bullpen("uninstall").wait() == 0)
+        #expect(!agent.isInstalled)
     }
 
     /// After a failure the service is still there.

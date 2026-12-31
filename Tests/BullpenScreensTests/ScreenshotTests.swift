@@ -54,7 +54,13 @@ struct ScreenshotTests {
         defer { try? FileManager.default.removeItem(at: project) }
         let service = try busyQueue(frames: pictures, isComplete: true)
         service.state.withLock { $0.plugins = [PretendService.sample] }
-        let queue = Queue(service)
+        // As in a downloaded copy.
+        let folder = URL.temporaryDirectory.appending(path: "bullpen-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let copy = try #require(
+            InstalledRelease(with: folder.appending(path: "Bullpen.app/Contents/Helpers/bullpen").path))
+        let link = CommandLink(to: copy, user: folder)
+        let queue = Queue(service, setup: Setup(PretendSetup(isInstalled: true, command: link)))
         await queue.look()
         try await draw("live-\(look)", queue, isDark: isDark)
         try await draw(
@@ -193,8 +199,6 @@ struct ScreenshotTests {
         try await draw("new-plugin-\(look)", queue, isDark: isDark)
         queue.screen = .settings
         await queue.look()
-        let folder = URL.temporaryDirectory.appending(path: "bullpen-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: folder) }
         let guide = AgentGuide(
             home: BullpenHome(environment: ["BULLPEN_HOME": folder.appending(path: "home").path]),
             user: folder)
@@ -210,6 +214,17 @@ struct ScreenshotTests {
                 ask: .init(agent: .codex, turnsOn: true, state: .off),
                 file: "~/.agents/skills/bullpen/SKILL.md"
             ) { _ in }.modifier(Looks()), isDark: isDark, size: CGSize(width: 640, height: 580))
+        // The box that a downloaded copy has, before and after somebody turns it on.
+        try await draw(
+            "terminal-off-\(look)",
+            CommandLineBox(link: link).frame(width: 440).padding(20).modifier(Looks()),
+            isDark: isDark, size: CGSize(width: 480, height: 260))
+        try link.turnOn()
+        try await draw(
+            "terminal-on-\(look)",
+            CommandLineBox(link: link, missing: "echo 'export PATH=\"$HOME/.local/bin:$PATH\"' >> ~/.zshrc")
+                .frame(width: 440).padding(20).modifier(Looks()),
+            isDark: isDark, size: CGSize(width: 480, height: 260))
         // Every state of the updates, side by side.
         var boxes: [AnyView] = []
         for (name, report) in UpdatesTests.states {
@@ -259,14 +274,25 @@ struct ScreenshotTests {
             size: CGSize(width: 1200, height: 620))
         let first = PretendService()
         first.state.withLock { $0.updates.looksDaily = false }
-        let empty = Queue(first)
+        // New here, so nothing is turned on yet.
+        try link.turnOff()
+        let empty = Queue(first, setup: Setup(PretendSetup(isInstalled: true, command: link)))
         await empty.look()
         try await draw("empty-\(look)", empty, isDark: isDark)
         let gone = PretendService()
         gone.state.withLock { $0.unreachable = .notRunning }
-        let alone = Queue(gone)
+        let alone = Queue(gone, setup: Setup(PretendSetup(hasPrograms: false)))
         await alone.look()
         try await draw("no-service-\(look)", alone, isDark: isDark)
+        for (name, parts) in PretendSetup.states {
+            let fresh = Queue(gone, setup: Setup(parts))
+            await fresh.look()
+            if parts.problem != nil {
+                fresh.setup.start()
+                await fresh.setup.wait()
+            }
+            try await draw("setup-\(name)-\(look)", fresh, isDark: isDark)
+        }
     }
 
     @Test("Every question that macOS asks for the app", arguments: [true, false])

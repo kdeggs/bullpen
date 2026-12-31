@@ -12,6 +12,8 @@ struct UpdateWords: Equatable {
         case notes(String)
         case cancel
         case log, report, showApp, reopen
+        /// Gives the service the version and the place of this app.
+        case connect, stopConnecting
         case copy(String)
 
         var title: String {
@@ -25,12 +27,14 @@ struct UpdateWords: Equatable {
             case .report: "Report a problem"
             case .showApp: "Show in Finder"
             case .reopen: "Open again"
+            case .connect: "Connect service"
+            case .stopConnecting: "Cancel"
             case .copy: "Copy command"
             }
         }
         var isMain: Bool {
             switch self {
-            case .install, .tryAgain, .reopen: true
+            case .install, .tryAgain, .reopen, .connect: true
             default: false
             }
         }
@@ -53,11 +57,12 @@ struct UpdateWords: Equatable {
     ///   - rendering: What runs now.
     ///   - canReopen: Whether opening this app again would bring the version of the service.
     ///   - isExporting: Whether this app makes a video, which would end with it.
-    ///   - own: The command inside this app, if it has one.
+    ///   - own: The version of this app.
+    ///   - setup: How far this app is with connecting the service to itself. `nil` if it has no service in it.
     init(
         _ report: UpdateReport, rendering: [JobReport] = [], canReopen: Bool = false,
         isExporting: Bool = false,
-        own: String? = Self.ownCommand,
+        setup: Setup.Step? = nil, own: String = Bullpen.version,
         now: Date = Date()
     ) {
         if let progress = report.progress, progress.state.isUnderWay {
@@ -69,14 +74,14 @@ struct UpdateWords: Equatable {
             title = "The Bullpen app was moved"
             detail = "The service was installed from \(from), and the app isn't there any more. "
             isGood = false
-            if let own {
-                detail += "To connect it to this one, run this in Terminal:"
-                let words = "\(CommandLineText.quoted([own])) service install"
-                (command, actions) = (words, [.copy(words)])
-                withoutCommand = "The command to connect it again is in Settings"
-            } else {
-                detail += "Move it back there."
+            if let app = ReleaseVersion(own), let mine = ReleaseVersion(report.version), app < mine {
+                // An older one can't read the queue.
+                detail += "This copy is version \(own). Replace it with version \(report.version)."
+                actions = [.notes(Self.page(report.version))]
+                return
             }
+            detail += setup == nil ? "Move it back there." : "Connect it to this copy. The queue is kept."
+            if let setup { connect(setup) }
             return
         }
         if let app = report.appVersion {
@@ -88,8 +93,13 @@ struct UpdateWords: Equatable {
                 actions = [.notes(Self.page(report.version))]
                 return
             }
+            if let setup {
+                detail = "Bring the service to the same version. Renders finish their frame first."
+                connect(setup)
+                return
+            }
             detail = "To bring them together, run this in Terminal:"
-            let words = "\(own.map { CommandLineText.quoted([$0]) } ?? "bullpen") service install"
+            let words = "bullpen service install"
             (command, actions) = (words, [.copy(words)])
             withoutCommand = "The command to bring them together is in Settings"
             return
@@ -193,20 +203,27 @@ struct UpdateWords: Equatable {
         }
     }
 
-    /// A copy that was built from source has none.
-    static let ownCommand: String? = {
-        let file = Bundle.main.bundleURL.appending(path: "Contents/Helpers/bullpen").path(
-            percentEncoded: false)
-        return FileManager.default.isExecutableFile(atPath: file) ? file : nil
-    }()
+    private mutating func connect(_ step: Setup.Step) {
+        switch step {
+        case .idle: actions = [.connect]
+        case .failed(let problem): (note, actions) = (Reading.sentence(problem), [.connect])
+        case .working:
+            (title, detail) = ("Connecting the service", "The queue and all finished frames are kept.")
+        case .waiting(let names):
+            (title, actions) = ("Connecting the service", [.stopConnecting])
+            detail = "Waiting for \(Reading.list(names)). No new job starts until then."
+        }
+    }
 
     /// For the menu bar, in fewer words. `nil` if there is nothing that somebody could do or has to wait for.
     init?(
         menu report: UpdateReport, rendering: [JobReport] = [], canReopen: Bool = false,
-        isExporting: Bool = false,
+        isExporting: Bool = false, setup: Setup.Step? = nil, own: String = Bullpen.version,
         now: Date = Date()
     ) {
-        self.init(report, rendering: rendering, canReopen: canReopen, isExporting: isExporting, now: now)
+        self.init(
+            report, rendering: rendering, canReopen: canReopen, isExporting: isExporting, setup: setup,
+            own: own, now: now)
         guard isGood != true,
             !actions.isEmpty || report.movedFrom != nil || report.progress?.state.isUnderWay == true,
             actions != [.look]
@@ -225,7 +242,7 @@ struct UpdateWords: Equatable {
                     ? "Installs after the current frame" : "Installs once nothing would be cut off"
         }
         if report.movedFrom != nil || report.appVersion != nil {
-            actions = []
+            actions = actions.filter { [.connect, .stopConnecting].contains($0) }
         }
         if let progress = report.progress, progress.state == .waiting, !progress.waitsFor.isEmpty {
             detail = "Waiting for \(Reading.list(progress.waitsFor))"
@@ -271,7 +288,7 @@ struct UpdatesBox: View {
             if let report = queue.updates {
                 let words = UpdateWords(
                     report, rendering: queue.rendering, canReopen: queue.canReopen,
-                    isExporting: queue.isExporting)
+                    isExporting: queue.isExporting, setup: queue.setup.stepWithPrograms)
                 if words.hasSwitch {
                     SettingsLine(
                         title: "Check for updates daily",
@@ -381,6 +398,8 @@ struct UpdateButtons: View {
         case .log: NSWorkspace.shared.open(URL(filePath: BullpenHome().serviceLog))
         case .showApp: NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
         case .reopen: Reopening.now()
+        case .connect: queue.setup.connect()
+        case .stopConnecting: queue.setup.cancel()
         case .copy(let text):
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
@@ -421,36 +440,5 @@ public enum Reopening {
         ]
         guard (try? wait.run()) != nil else { return }
         NSApplication.shared.terminate(nil)
-    }
-}
-
-/// A question at the first run, with what happens if the answer is yes.
-struct OptionalSetup: View {
-    let queue: Queue
-    @AppStorage("skipsUpdateQuestion") private var isSkipped = false
-    @Environment(\.palette) private var palette
-
-    var body: some View {
-        if let updates = queue.updates, !updates.looksDaily, !isSkipped {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Optional setup").font(.text(15, .semibold)).accessibilityAddTraits(.isHeader)
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Updates").font(.text(13, .medium))
-                        Text("Asks GitHub once a day. You choose when to install.")
-                            .font(.small).foregroundStyle(palette.quiet)
-                    }
-                    .accessibilityElement(children: .combine)
-                    Spacer()
-                    Button("Skip") { isSkipped = true }.buttonStyle(PlainButton())
-                        .accessibilityHint("You can turn it on in Settings")
-                    Button("Turn on") { Task { await queue.looksForUpdates(true) } }
-                        .buttonStyle(PlainButton(isOn: true)).accessibilityLabel(
-                            "Check for updates daily")
-                }
-            }
-            .padding(16).frame(maxWidth: 560, alignment: .leading)
-            .background(palette.box, in: .rect(cornerRadius: 6))
-        }
     }
 }

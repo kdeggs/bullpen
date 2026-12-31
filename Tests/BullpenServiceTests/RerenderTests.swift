@@ -311,6 +311,10 @@ struct RerenderTests {
         var all: [Int] = []
         for worker in workers.withLock({ $0 }) { all += await worker.rendered }
         #expect(all.filter { $0 == 2 }.count == 1 && all.filter { $0 == 5 }.count == 2, "\(all)")
+        // Whatever left it behind, resuming a finished job would do nothing about it.
+        try store.change(id) { $0.findings.inTheWay = FrameSet([3]) }
+        try await engine.rerender(id, FrameSet([3]))
+        _ = try await ended(id, .finished)
     }
 
     @Test("Cancelled while a new version waits for its place, the job still has every frame")

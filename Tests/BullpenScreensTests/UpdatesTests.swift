@@ -260,27 +260,38 @@ struct UpdatesTests {
     func moved() {
         var report = Self.report()
         report.movedFrom = "/Volumes/Work/Bullpen.app/"
-        let own = "/Applications/My Apps/Bullpen.app/Contents/Helpers/bullpen"
-        let words = UpdateWords(report, own: own, now: Self.now)
-        #expect(words.command == "'\(own)' service install" && words.title == "The Bullpen app was moved")
-        #expect(UpdateWords(report, own: nil, now: Self.now).detail.hasSuffix("Move it back there."))
+        let words = UpdateWords(report, setup: .idle, own: "1.0.0", now: Self.now)
+        #expect(words.actions == [.connect] && words.title == "The Bullpen app was moved")
+        #expect(UpdateWords(report, own: "1.0.0", now: Self.now).detail.hasSuffix("Move it back there."))
+        let old = UpdateWords(report, setup: .idle, own: "0.9.0", now: Self.now)
+        #expect(!old.actions.contains(.connect) && old.detail.hasSuffix("Replace it with version 1.0.0."))
+        let menu = UpdateWords(menu: report, setup: .idle, own: "1.0.0", now: Self.now)
         #expect(
-            UpdateWords(menu: report, now: Self.now)?.detail.hasPrefix("The service was installed from")
-                == true)
+            menu?.detail.hasPrefix("The service was installed from") == true && menu?.actions == [.connect])
+        let waiting = UpdateWords(
+            report, setup: .waiting(["Opening shot to finish its frame"]), own: "1.0.0", now: Self.now)
+        #expect(
+            waiting.detail
+                == "Waiting for Opening shot to finish its frame. No new job starts until then."
+                && waiting.actions == [.stopConnecting])
+        let failed = UpdateWords(report, setup: .failed("The drive is full"), own: "1.0.0", now: Self.now)
+        #expect(failed.note == "The drive is full." && failed.actions == [.connect])
         report = Self.report()
         report.appVersion = "1.1.0"
-        let replaced = UpdateWords(report, own: own, now: Self.now)
+        #expect(UpdateWords(report, setup: .idle, now: Self.now).actions == [.connect])
+        let replaced = UpdateWords(report, now: Self.now)
         #expect(replaced.title == "The app is version 1.1.0, and the service is still 1.0.0")
-        #expect(replaced.command == "'\(own)' service install" && replaced.actions.count == 1)
+        #expect(replaced.command == "bullpen service install" && replaced.actions.count == 1)
         // Also after an update that failed, because that is why somebody would do it by hand.
         report.progress = Self.progress(.failed)
-        #expect(UpdateWords(report, own: own, now: Self.now) == replaced)
-        let menu = UpdateWords(menu: report, now: Self.now)
+        #expect(UpdateWords(report, now: Self.now) == replaced)
+        let short = UpdateWords(menu: report, now: Self.now)
         #expect(
-            menu?.detail == "The command to bring them together is in Settings"
-                && menu?.actions.isEmpty == true)
+            short?.detail == "The command to bring them together is in Settings"
+                && short?.actions.isEmpty == true)
         report.appVersion = "0.9.0"
-        #expect(UpdateWords(report, own: own, now: Self.now).command == nil, "it can't read the queue")
+        let older = UpdateWords(report, setup: .idle, now: Self.now)
+        #expect(older.command == nil && !older.actions.contains(.connect), "it can't read the queue")
     }
 
     @Test("Only what has frames left pauses and resumes")

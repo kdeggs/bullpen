@@ -83,7 +83,7 @@ struct MenuContent: View {
                     update(
                         UpdateWords(
                             menu: updates, rendering: queue.rendering, canReopen: queue.canReopen,
-                            isExporting: queue.isExporting))
+                            isExporting: queue.isExporting, setup: queue.setup.stepWithPrograms))
                 }
                 if let mac = queue.mac { numbers(mac) }
             case .looking: part { Text("Looking for the service").foregroundStyle(palette.quiet) }
@@ -96,7 +96,7 @@ struct MenuContent: View {
             case .notRunning, .refused:
                 part {
                     Text("The Bullpen service isn't running").font(.text(15, .semibold))
-                    Text("Open Bullpen to see how to start it.").foregroundStyle(palette.quiet)
+                    Text("Open Bullpen to start it.").foregroundStyle(palette.quiet)
                 }
             }
             if let problem = queue.problem { part { Text(problem).foregroundStyle(palette.amber) } }
