@@ -278,6 +278,15 @@ struct FramesTests {
         #expect(FrameList.timecode(frame, fps: nil) == nil && FrameList.timecode(-1, fps: 24) == nil)
     }
 
+    @Test("A frame that is loading, one that can't be opened and a black one don't sound the same")
+    func withoutPicture() throws {
+        #expect(SmallPicture.instead(nil, isGone: false) == "loading")
+        #expect(SmallPicture.instead(nil, isGone: true) == "can't be opened")
+        #expect(StripFrame.words(frame(7), instead: "can't be opened").hasPrefix("Frame 7, can't be opened"))
+        let black = frame(7) { $0.flags = [.init(.oneColor)] }
+        #expect(StripFrame.words(black).hasSuffix("One solid color"))
+    }
+
     @Test("A mark doesn't hide what a check has found")
     func label() {
         #expect(SheetFrame.labels(frame(1)).isEmpty)

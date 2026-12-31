@@ -524,15 +524,24 @@ struct SmallPicture: View {
     let fills: Bool
     @Environment(\.palette) private var palette
 
+    /// The same for somebody who can't see it.
+    static func instead(_ picture: Pictures.Picture?, isGone: Bool) -> String? {
+        picture != nil ? nil : isGone ? "can't be opened" : "loading"
+    }
+
     var body: some View {
         ZStack {
             if let picture {
                 Image(decorative: picture.image, scale: 1).resizable()
                     .aspectRatio(contentMode: fills ? .fill : .fit).transition(.opacity)
             } else if isGone {
-                Image(systemName: "eye.slash").foregroundStyle(Color.hex(0xa5aaa7))
+                VStack(spacing: 3) {
+                    Image(systemName: "eye.slash")
+                    Text("Can't open").font(.text(11)).lineLimit(1).minimumScaleFactor(0.8)
+                }
+                .foregroundStyle(Color.hex(0xc9cecb)).padding(2)
             } else {
-                AfterAMoment { Skeleton(height: nil, radius: 0) }
+                AfterAMoment { Skeleton(height: nil, radius: 0, isOnBlack: true) }
             }
         }
         .animation(.easeOut(duration: 0.18), value: picture != nil)
@@ -555,10 +564,13 @@ struct StripFrame: View {
     private var key: Pictures.Key? {
         frame.file.map { .init(path: $0, at: frame.at, side: Self.side, look: frame.look ?? look) }
     }
-    private var words: String { Self.words(frame) }
-    static func words(_ frame: FramesAsk.Frame) -> String {
+    private var words: String { Self.words(frame, instead: SmallPicture.instead(shown, isGone: isGone)) }
+    private var shown: Pictures.Picture? { picture ?? key.flatMap(Pictures.shared.known) }
+    /// - Parameter instead: What stands in place of its picture.
+    static func words(_ frame: FramesAsk.Frame, instead: String? = nil) -> String {
         ([
-            "Frame \(frame.frame)", frame.seconds.map { "rendered in \(Words.clock($0))" },
+            "Frame \(frame.frame)", instead,
+            frame.seconds.map { "rendered in \(Words.clock($0))" },
             frame.isMarked == true ? "marked" : nil, frame.isAgain == true ? "rendered again" : nil,
         ].compactMap(\.self) + (frame.flags ?? []).map(\.title)).joined(separator: ", ")
     }
@@ -568,8 +580,7 @@ struct StripFrame: View {
             VStack(spacing: 3) {
                 ZStack {
                     Color.hex(0x101111)
-                    SmallPicture(
-                        picture: picture ?? key.flatMap(Pictures.shared.known), isGone: isGone, fills: true)
+                    SmallPicture(picture: shown, isGone: isGone, fills: true)
                 }
                 .frame(width: 92, height: 52).clipped()
                 .overlay(alignment: .topTrailing) {

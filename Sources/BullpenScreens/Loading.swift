@@ -6,13 +6,19 @@ struct Skeleton: View {
     var width: CGFloat?
     var height: CGFloat? = 12
     var radius: CGFloat = 4
+    /// On a ground that is dark in both looks, such as a picture that isn't there yet.
+    var isOnBlack = false
     @State private var isBright = false
     @Environment(\.palette) private var palette
     @Environment(\.accessibilityReduceMotion) private var keepsStill
 
     var body: some View {
         RoundedRectangle(cornerRadius: radius)
-            .fill(palette.quietOnStage.opacity(isBright ? 0.26 : 0.13))
+            .fill(
+                isOnBlack
+                    ? Color.hex(0xc9cecb).opacity(isBright ? 0.38 : 0.24)
+                    : palette.quietOnStage.opacity(isBright ? 0.26 : 0.13)
+            )
             .frame(maxWidth: width ?? .infinity, maxHeight: height ?? .infinity)
             .frame(width: width, height: height)
             .onAppear {

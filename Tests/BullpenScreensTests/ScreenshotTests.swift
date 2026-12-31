@@ -272,6 +272,28 @@ struct ScreenshotTests {
             PartsSheet(frames: queue.frames.all.filter { [71, 84, 91].contains($0.frame) }).modifier(Looks()),
             isDark: isDark,
             size: CGSize(width: 1200, height: 620))
+        let black = try #require(
+            CGContext(
+                data: nil, width: 160, height: 90, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        black.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+        black.fill(CGRect(x: 0, y: 0, width: 160, height: 90))
+        let picture = Pictures.Picture(
+            image: try #require(black.makeImage()), width: 160, height: 90, bytes: nil)
+        // Loading, impossible to open, and black, at the size of the strip and of the sheet.
+        try await draw(
+            "small-\(look)",
+            VStack(spacing: 12) {
+                ForEach([92.0, 140], id: \.self) { width in
+                    HStack(spacing: 8) {
+                        ForEach(0..<3, id: \.self) { state in
+                            SmallPicture(picture: state == 2 ? picture : nil, isGone: state == 1, fills: true)
+                                .frame(width: width, height: width * 9 / 16).background(Color.hex(0x101111))
+                        }
+                    }
+                }
+            }.padding(20).modifier(Looks()), isDark: isDark, size: CGSize(width: 480, height: 200))
         let first = PretendService()
         first.state.withLock { $0.updates.looksDaily = false }
         // New here, so nothing is turned on yet.

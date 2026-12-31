@@ -128,6 +128,8 @@ struct SheetFrame: View {
         frame.file.map { .init(path: $0, at: frame.at, side: side, look: frame.look ?? look) }
     }
 
+    private var shown: Pictures.Picture? { picture ?? key.flatMap(Pictures.shared.known) }
+
     var body: some View {
         let labels = Self.labels(frame)
         // What a person decided counts more than what a check has found.
@@ -135,8 +137,7 @@ struct SheetFrame: View {
         VStack(spacing: 3) {
             Color.hex(0x101111).aspectRatio(16 / 9, contentMode: .fit)
                 .overlay {
-                    SmallPicture(
-                        picture: picture ?? key.flatMap(Pictures.shared.known), isGone: isGone, fills: false)
+                    SmallPicture(picture: shown, isGone: isGone, fills: false)
                 }
                 .clipped()
                 .overlay(alignment: .bottomLeading) {
@@ -173,7 +174,7 @@ struct SheetFrame: View {
             (picture, isGone) = (new ?? picture, new == nil)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(StripFrame.words(frame))
+        .accessibilityLabel(StripFrame.words(frame, instead: SmallPicture.instead(shown, isGone: isGone)))
         .accessibilityAddTraits(isPicked ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction(.default, open)
         .accessibilityAction(
