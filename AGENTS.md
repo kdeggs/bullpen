@@ -9,7 +9,7 @@ Instructions for AI agents and people changing this repository. To *use* Bullpen
 - `make format` formats Swift code.
 - `BULLPEN_NIGHTS=4000 make test` tries far more simulated nights. Run it after changing the scheduler.
 - `make app` builds the Mac app into `.build`, and says where. Don't copy it to a folder that Spotlight reads.
-- `BULLPEN_SCREENSHOTS=<folder> make test` draws every screen of the app into files. Look at them after changing one. The images in `docs/images` come from there, scaled to 1600 pixels.
+- `BULLPEN_SCREENSHOTS=<folder> make test` draws every screen of the app into files. Look at them after changing one. It also fails if a control has no name for VoiceOver. The images in `docs/images` come from there, scaled to 1600 pixels.
 - `BULLPEN_KEYBOARD=1 make test ONLY=KeyboardTests` goes through every screen with the Tab key. It needs "Keyboard navigation" turned on in System Settings > Keyboard. Ask before you change that on someone's Mac.
 - `BULLPEN_TRY_INSTALL=$PWD/.build/debug/bullpend make test` also installs a second, separate service with launchd for a minute. Run it after changing how the service is installed.
 
@@ -50,7 +50,7 @@ The Makefile finds Xcode by itself. Don't run `xcode-select`.
 
 - Commit messages and the titles of pull requests use [Conventional Commits](https://www.conventionalcommits.org), such as `feat(core): place jobs by hand`. Pull requests are squashed, so the title becomes the commit on `main`.
 - The types are `feat`, `fix`, `perf`, `docs`, `test`, `ci` and `chore`. The scope is the part that changes: `core`, `protocol`, `service`, `app`, `command`, `setup`, `blender` or `release`. Leave it out if several change.
-- Keep one topic per pull request, follow the template and say how you tested it. If it settles an issue, write `Closes #12`.
+- Keep one topic per pull request, follow the template and say how you tested it. A topic can settle several issues: write `Closes #12` for each. A version is made of many pull requests, and its milestone groups them.
 - Work on a branch, never on `main`. An agent pushes, opens or merges a pull request only if the person it works for has said so.
 
 ## Issues
