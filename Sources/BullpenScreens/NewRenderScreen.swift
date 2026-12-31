@@ -157,6 +157,13 @@ struct NewRenderScreen: View {
                     "Estimated size", "\(Words.disk(size)), based on \(Words.disk(each)) per frame last time",
                     isWarning: preview?.freeDiskBytes.map { $0 < size } ?? false)
             }
+            if let there = preview?.framesThere {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Light(kind: .look)
+                    Text(there).font(.small).fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
+            }
         }
     }
 

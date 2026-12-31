@@ -16,6 +16,14 @@ public enum PlacementProblem: Error, Hashable, Sendable, CustomStringConvertible
     case unknownRecord(String)
     case system(file: String, code: Int32)
 
+    /// Which files are there, as part of a sentence. Empty for anything else.
+    public var there: String {
+        guard case .exists(let files) = self else { return "" }
+        return files.count == 1
+            ? "\(files[0]) exists already"
+            : "\(files.count) files with the same names exist already, starting with \(files[0])"
+    }
+
     public var description: String {
         switch self {
         case .exists(let files):

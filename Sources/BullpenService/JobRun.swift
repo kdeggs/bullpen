@@ -69,6 +69,15 @@ public actor JobRun {
     private var shouldPause: @Sendable () async -> Bool = { false }
     private let wait = DriveWork.Wait()
     private var canReadScene = true
+    /// Frames that are rendered, and whose files can't get into their place because others are there. They wait in the
+    /// staging folder until somebody decides, and the job goes on with the rest.
+    private var waiting: [Int: Obstacle] = [:]
+    private var hasLookedAround = false
+    private struct Obstacle: Equatable {
+        /// What is in the way, and how it was.
+        var files: [String]
+        var stamp: String?
+    }
 
     /// - Parameter startOfMac: When the Mac started. Without it, frames that were finished while no service was running
     ///   are rendered again.
@@ -175,23 +184,51 @@ public actor JobRun {
                 try await prepare(folder)
                 ready = folder
             }
-            if job.findings.again?.new != nil {
-                job = try store.change(id) { $0.findings.again?.new = nil } ?? job
+            if let new = job.findings.again?.new {
+                // One that began before somebody asked isn't the answer, and may wait for its place by now.
+                let early = waiting.keys.filter(new.contains)
+                for frame in early {
+                    try giveUp(frame)
+                    waiting[frame] = nil
+                }
+                job =
+                    try store.change(id) {
+                        $0.findings.again?.new = nil
+                        $0.findings.noLongerInTheWay(FrameSet(early))
+                    } ?? job
                 // Somebody may have repaired the scene first, and the program still has the old one in memory.
                 if isOpen, await hasSceneChanged(since: job) {
                     await worker.close()
                     isOpen = false
                 }
             }
+            try await lookAround(folder, for: frames, job)
             let known = try store.frames(of: id)
             func have(_ state: FrameRecord.State) -> FrameSet {
                 FrameSet(known.filter { $0.state == state }.map(\.frame))
             }
             let again = job.findings.again
-            let left = again?.frames ?? FrameSet()
+            let waits = FrameSet(waiting.keys)
+            let left = (again?.frames ?? FrameSet()).subtracting(waits)
             var next = job.order(of: frames).next(
-                done: have(.done).subtracting(left), setAside: have(.failed).subtracting(left),
+                done: have(.done).subtracting(left).union(waits), setAside: have(.failed).subtracting(left),
                 isApproved: job.isApproved)
+            // Everything else is done, or somebody wants to see these before the rest.
+            let isDue =
+                switch next {
+                case .render: again?.before != nil && left.isEmpty
+                case .needsApproval: !waits.intersection(job.request.testFrames ?? FrameSet()).isEmpty
+                case .ended: true
+                }
+            if isDue, left.isEmpty, !waits.isEmpty {
+                // Somebody may have moved the files meanwhile, or allowed to replace them.
+                try await placeWaiting(FramePlacer(output: Self.folder(folder)))
+                guard FrameSet(waiting.keys) == waits else {
+                    job = try store.job(id) ?? job
+                    continue
+                }
+                return .inTheWay(question())
+            }
             if again?.before != nil {
                 if let frame = left.first {
                     next = .render(frame)
@@ -443,8 +480,10 @@ public actor JobRun {
 
     /// Finishes what a crash interrupted, and compares the record with the files.
     private func pickUp(_ placer: FramePlacer) async throws {
-        let (id, store, startOfMac) = (id, store, startOfMac)
-        let records = try store.frames(of: id).filter { $0.state != .failed }
+        try await stillWaiting(placer)
+        let (id, store, startOfMac, now) = (id, store, startOfMac, clock())
+        let waits = Set(waiting.keys)
+        let records = try store.frames(of: id).filter { $0.state != .failed && !waits.contains($0.frame) }
         let known = Set(try store.frames(of: id).map(\.frame))
         let settled = Set(try store.frames(of: id).filter { $0.state != .placing }.map(\.frame))
         let again = try store.job(id)?.findings.again
@@ -468,12 +507,25 @@ public actor JobRun {
                     else { return nil }
                     return try placer.wasSaved(name, since: max(askedAt, startOfMac!)) ? owner.frame : nil
                 }
-                let placing = Set(records.filter { $0.state == .placing }.map(\.frame)).union(alone)
+                let placing = Set(records.filter { $0.state == .placing }.map(\.frame)).union(alone).union(
+                    waits)
+                var kept: [JobID: Set<Int>] = [:]
                 _ = try placer.recover { name in
                     guard let owner = Self.owner(of: name, in: store) else { return false }
                     if owner.job == id { return !placing.contains(owner.frame) }
                     // Another job may be rendering into the same folder right now.
-                    return try store.job(owner.job)?.state.hasEnded ?? true
+                    guard let other = try store.job(owner.job) else { return true }
+                    guard other.state.hasEnded else { return false }
+                    // Rendered and read, and never in its place. Somebody may still resume that job.
+                    if kept[owner.job] == nil {
+                        kept[owner.job] = Set(
+                            try store.frames(of: owner.job).filter {
+                                $0.state == .placing && $0.digest != nil
+                            }
+                            .map(\.frame))
+                    }
+                    let isLongAgo = other.endedAt.map { now.timeIntervalSince($0) > Looks.isOld } ?? true
+                    return isLongAgo || !kept[owner.job]!.contains(owner.frame)
                 }
                 let found = try records.map { record in
                     (
@@ -526,6 +578,14 @@ public actor JobRun {
                 job: id, frame: frame, state: .placing, files: [], attempts: 1, scene: job.findings.version,
                 at: clock())
             try await placeAgain(record, with: placer, job: job)
+        }
+        // Some may have to render again, such as when somebody has deleted what was waiting. Others wait on, although
+        // nobody asked for them this time.
+        let placing = FrameSet(try store.frames(of: id).filter { $0.state == .placing }.map(\.frame))
+        try store.change(id) {
+            let left = ($0.findings.inTheWay ?? FrameSet()).union(FrameSet(waiting.keys)).intersection(
+                placing)
+            $0.findings.inTheWay = left.isEmpty ? nil : left
         }
     }
 
@@ -782,23 +842,103 @@ public actor JobRun {
             case .notWhole, .nothingStaged, .badName:
                 try giveUp(frame.frame)
                 throw FrameFailure.failed(problem.description)
-            // Something that isn't ours. It stays, and the job waits until someone decides.
-            case .exists:
-                throw Stop(
-                    outcome: .inTheWay(
-                        "\(problem.description). Move the files that are there, then resume. Or replace them, and keep the previous versions:  bullpen resume \(id) --replace"
-                    ))
+            // Something that isn't ours. It stays, and somebody decides once the other frames are there.
+            case .exists(let files): return try await wait(record, for: files, in: placer)
             case .inTheWay: throw Stop(outcome: .inTheWay(problem.description))
             case .interrupted, .unknownRecord, .system: throw problem
             }
         }
         record.state = .done
+        waiting[record.frame] = nil
+        if try store.job(id)?.findings.inTheWay?.contains(record.frame) == true {
+            try store.change(id) { $0.findings.noLongerInTheWay(FrameSet([record.frame])) }
+        }
         // In this order, a crash in between leaves a frame that is there and only has to be written down.
         try isOver(record.frame)
         try store.record(record)
         if job.findings.unfinished?[record.frame] != nil {
             try store.change(id) { $0.findings.unfinished?[record.frame] = nil }
         }
+    }
+
+    // MARK: Files in the way
+
+    /// The frame is rendered and stays where it is, so that one leftover file doesn't hold up all the others.
+    private func wait(_ record: FrameRecord, for files: [String], in placer: FramePlacer) async throws {
+        let isNew = try store.job(id)?.findings.inTheWay?.contains(record.frame) != true
+        // Every frame would replace the one before, so there is no use in rendering all of them first. One file that they
+        // share, beside others of their own, is no mistake.
+        if isNew,
+            let same = try store.frames(of: id).first(where: {
+                $0.frame != record.frame && $0.state != .failed && Set($0.files) == Set(record.files)
+            })
+        {
+            throw Stop(
+                outcome: .failed(
+                    "Frames \(FrameSet([same.frame, record.frame])) have the same file name, \(record.files[0]). Put the frame number into the name, and add the job again"
+                ))
+        }
+        waiting[record.frame] = Obstacle(
+            files: files, stamp: try await onDrive(placer.output) { FrameStamp.of(files, in: placer.output) })
+        guard isNew else { return }
+        // On record, for whoever looks at the job.
+        try store.change(id) {
+            $0.findings.inTheWay = ($0.findings.inTheWay ?? FrameSet()).union(FrameSet([record.frame]))
+        }
+        note(
+            .frame,
+            "Frame \(record.frame) is rendered, and waits because \(PlacementProblem.exists(files).there)")
+    }
+
+    /// Which frames still can't get into their place. The others are tried again. Reading all of them each time that the
+    /// render makes room for another job would take long.
+    private func stillWaiting(_ placer: FramePlacer) async throws {
+        guard !waiting.isEmpty else { return }
+        guard try store.job(id)?.request.replaces != true else {
+            waiting = [:]
+            return
+        }
+        let known = waiting
+        waiting = try await onDrive(placer.output) {
+            known.filter {
+                $0.value.stamp != nil && FrameStamp.of($0.value.files, in: placer.output) == $0.value.stamp
+            }
+        }
+    }
+
+    /// Tries every frame again whose place may be free by now.
+    private func placeWaiting(_ placer: FramePlacer) async throws {
+        let before = Set(waiting.keys)
+        try await stillWaiting(placer)
+        guard let job = try store.job(id) else { return }
+        for record in try store.frames(of: id)
+        where record.state == .placing && before.contains(record.frame) && waiting[record.frame] == nil {
+            try await placeAgain(record, with: placer, job: job)
+        }
+    }
+
+    /// What somebody has to decide.
+    private func question() -> String {
+        let frames = FrameSet(waiting.keys)
+        // Several frames can have a file in common.
+        var seen: Set<String> = []
+        let files = waiting.sorted { $0.key < $1.key }.flatMap(\.value.files).filter {
+            seen.insert($0).inserted
+        }
+        let isOne = files.count == 1
+        return
+            "\(frames.count == 1 ? "Frame \(frames) is" : "Frames \(frames) are") rendered, but \(PlacementProblem.exists(files).there). Move \(isOne ? "that file" : "those files"), then resume. Or replace \(isOne ? "it and keep the previous version" : "them and keep the previous versions"):  bullpen resume \(id) --replace"
+    }
+
+    /// Looks once, before the first frame, whether the folder has frames already that may get in the way.
+    private func lookAround(_ folder: String, for frames: FrameSet, _ job: JobRecord) async throws {
+        guard !hasLookedAround else { return }
+        hasLookedAround = true
+        guard try store.frames(of: id).isEmpty, !job.request.replaces else { return }
+        let output = Self.folder(folder)
+        let found = try await onDrive(output) { FramesThere.of(frames, in: output) }
+        guard found != job.findings.framesThere else { return }
+        try store.change(id) { $0.findings.framesThere = found }
     }
 
     /// Whatever became of it, the frame doesn't have to render again any more.

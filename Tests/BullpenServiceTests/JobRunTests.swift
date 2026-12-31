@@ -330,23 +330,217 @@ struct JobRunTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: staging.path) == ["another-job\(old)-4"])
     }
 
-    @Test("A file that was there before is never overwritten")
-    func existingFile() async throws {
-        defer { remove() }
+    /// Files of somebody else with the names of these frames.
+    private func putInTheWay(_ frames: Int...) throws {
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        try Data("mine".utf8).write(to: output.appending(path: "2.png"))
+        for frame in frames { try Data("mine".utf8).write(to: output.appending(path: "\(frame).png")) }
+    }
+
+    private func staged(_ frame: Int, of job: JobID) -> URL {
+        output.appending(path: ".bullpen/staging/\(store.id)-job\(job)-\(frame)/\(frame).png")
+    }
+
+    @Test("A frame that was rendering when somebody asked for a new version isn't that version")
+    func askedMeanwhile() async throws {
+        defer { remove() }
+        try putInTheWay(1)
         let job = try add()
-        guard case .inTheWay(let reason) = await run(job, PretendWorker()) else {
+        let store = store
+        let worker = PretendWorker()
+        await worker.afterEachFrame { frame in
+            guard frame == 2 else { return }
+            _ = try? store.change(job) {
+                $0.findings.again = .init(frames: FrameSet([1]))
+                ($0.findings.again!.new, $0.findings.again!.askedAt) = (FrameSet([1]), Date())
+            }
+        }
+        guard case .inTheWay = await run(job, worker) else { return #expect(Bool(false)) }
+        #expect(await worker.rendered == [1, 2, 1, 3])
+        #expect(try store.job(job)?.findings.inTheWay == FrameSet([1]))
+    }
+
+    @Test("Chosen frames of a cancelled job don't make it forget what waits for its place")
+    func rerenderAnother() async throws {
+        defer { remove() }
+        try putInTheWay(2)
+        let job = try add()
+        guard case .inTheWay = await run(job, PretendWorker()) else { return #expect(Bool(false)) }
+        try store.change(job) {
+            $0.findings.again = .init(frames: FrameSet([1]))
+            $0.findings.again!.before = .init(state: .cancelled)
+            $0.findings.again!.askedAt = Date()
+        }
+        #expect(await run(job, PretendWorker()) == .asBefore)
+        #expect(try store.job(job)?.findings.inTheWay == FrameSet([2]))
+        try store.change(job) { ($0.state, $0.endedAt) = (.cancelled, Date()) }
+        let other = try add { $0.frames = FrameSet([7]) }
+        #expect(await run(other, PretendWorker()) == .finished)
+        #expect(FileManager.default.fileExists(atPath: staged(2, of: job).path))
+    }
+
+    @Test("Whatever somebody decides while the others render counts at the end", arguments: [true, false])
+    func decidedMeanwhile(replaces: Bool) async throws {
+        defer { remove() }
+        try putInTheWay(1)
+        let job = try add()
+        let (store, file) = (store, output.appending(path: "1.png"))
+        let worker = PretendWorker()
+        await worker.afterEachFrame { frame in
+            guard frame == 3 else { return }
+            if replaces {
+                _ = try? store.change(job) { $0.request.replaces = true }
+            } else {
+                try? FileManager.default.removeItem(at: file)
+            }
+        }
+        #expect(await run(job, worker) == .finished)
+        #expect(await worker.rendered == [1, 2, 3])
+        #expect(try ReplacedFrames.all(in: output).count == (replaces ? 1 : 0))
+    }
+
+    @Test("A file that all frames have in common beside their own holds nothing up until the end")
+    func sharedFile() async throws {
+        defer { remove() }
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try tinyPNG.write(to: home.appending(path: "tiny.png"))
+        let job = try add()
+        let script = "cp \(home.appending(path: "tiny.png").path) \"$0/$1.png\"; echo $1 > \"$0/camera.json\""
+        let running = makeRun(job, commandWorker("/bin/sh", "-c", script, "{into}", "{frame}"))
+        guard case .inTheWay(let question) = await running.run(shouldPause: { false }) else {
             return #expect(Bool(false))
         }
-        #expect(reason.contains("2.png already exists"))
+        #expect(question.hasPrefix("Frames 2-5 are rendered, but camera.json"))
+        try store.change(job) { $0.request.replaces = true }
+        #expect(await running.run(shouldPause: { false }) == .finished)
+    }
+
+    @Test("Frames that all have the same file name are noticed at once", arguments: [true, false])
+    func sameName(isThere: Bool) async throws {
+        defer { remove() }
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        if isThere { try Data("mine".utf8).write(to: output.appending(path: "out.png")) }
+        try tinyPNG.write(to: home.appending(path: "tiny.png"))
+        let job = try add { $0.frames = FrameSet(1...5) }
+        let worker = commandWorker(
+            "/bin/sh", "-c", "cp \(home.appending(path: "tiny.png").path) \"$0/out.png\"", "{into}", "{frame}"
+        )
+        #expect(
+            await run(job, worker)
+                == .failed(
+                    "Frames 1-2 have the same file name, out.png. Put the frame number into the name, and add the job again"
+                ))
+        #expect(try store.frames(of: job).count == 2)
+    }
+
+    @Test("A leftover file is never overwritten, and holds up only its own frame")
+    func existingFile() async throws {
+        defer { remove() }
+        try putInTheWay(2)
+        let job = try add()
+        let worker = PretendWorker()
+        guard case .inTheWay(let reason) = await run(job, worker) else { return #expect(Bool(false)) }
+        #expect(
+            reason
+                == "Frame 2 is rendered, but 2.png exists already. Move that file, then resume. Or replace it and keep the previous version:  bullpen resume \(job) --replace"
+        )
+        #expect(await worker.rendered == [1, 2, 3], "nobody has to come back in the night")
         #expect(try Data(contentsOf: output.appending(path: "2.png")) == Data("mine".utf8))
+        #expect(try store.frames(of: job).map(\.state) == [.done, .placing, .done])
+        #expect(try store.job(job)?.findings.inTheWay == FrameSet([2]))
+        // Asking again changes nothing, and renders nothing twice.
+        let again = PretendWorker()
+        #expect(await run(job, again) == .inTheWay(reason))
         // Once the person has moved their file away, the frame that is waiting takes its place.
-        #expect(try store.frames(of: job).map(\.state) == [.done, .placing])
         try FileManager.default.removeItem(at: output.appending(path: "2.png"))
-        let later = PretendWorker()
-        #expect(await run(job, later) == .finished)
-        #expect(await later.rendered == [3])
+        #expect(await run(job, again) == .finished)
+        #expect(await again.rendered.isEmpty)
+        #expect(try store.job(job)?.findings.inTheWay == nil)
+    }
+
+    @Test("Replacing what is in the way keeps every one of the previous files")
+    func replaceSeveral() async throws {
+        defer { remove() }
+        try putInTheWay(1, 3)
+        let job = try add()
+        let worker = PretendWorker()
+        guard case .inTheWay(let reason) = await run(job, worker) else { return #expect(Bool(false)) }
+        #expect(
+            reason.hasPrefix(
+                "Frames 1,3 are rendered, but 2 files with the same names exist already, starting with 1.png. Move those files"
+            ))
+        try store.change(job) { $0.request.replaces = true }
+        #expect(await run(job, worker) == .finished)
+        #expect(await worker.rendered == [1, 2, 3])
+        #expect(try ReplacedFrames.all(in: output).flatMap(\.files).sorted() == ["1.png", "3.png"])
+    }
+
+    @Test("A break in between doesn't lose what waits, and a file that is gone by then doesn't hold it up")
+    func waitsThroughBreaks() async throws {
+        defer { remove() }
+        try putInTheWay(1, 2)
+        let job = try add()
+        let worker = PretendWorker()
+        let running = makeRun(job, worker)
+        #expect(await running.run { await worker.rendered.count >= 2 } == .paused)
+        #expect(try store.job(job)?.findings.inTheWay == FrameSet([1, 2]))
+        #expect(await running.run { await worker.rendered.count >= 2 } == .paused)
+        for frame in [1, 2] {
+            #expect(FileManager.default.fileExists(atPath: staged(frame, of: job).path), "\(frame)")
+        }
+        try FileManager.default.removeItem(at: output.appending(path: "1.png"))
+        guard case .inTheWay(let reason) = await running.run(shouldPause: { false }) else {
+            return #expect(Bool(false))
+        }
+        #expect(reason.hasPrefix("Frame 2 is rendered") && files == ["1.png", "2.png", "3.png"])
+        #expect(await worker.rendered == [1, 2, 3])
+        #expect(try store.job(job)?.findings.inTheWay == FrameSet([2]))
+    }
+
+    @Test("A test frame that can't get into its place is asked about before the rest")
+    func testFrameInTheWay() async throws {
+        defer { remove() }
+        try putInTheWay(2)
+        let job = try add { $0.testFrames = FrameSet([2]) }
+        let worker = PretendWorker()
+        guard case .inTheWay = await run(job, worker) else { return #expect(Bool(false)) }
+        #expect(await worker.rendered == [2])
+        try store.change(job) { $0.request.replaces = true }
+        #expect(await run(job, worker) == .needsApproval)
+    }
+
+    @Test("What waits for its place survives another job in the same folder, for two weeks after a cancel")
+    func keptForResume() async throws {
+        defer { remove() }
+        try putInTheWay(2)
+        let first = try add()
+        guard case .inTheWay = await run(first, PretendWorker()) else { return #expect(Bool(false)) }
+        let staged = staged(2, of: first)
+        // In a queue of an older version, only the frame itself says that it waits.
+        try store.change(first) { $0.findings.inTheWay = nil }
+        for (ended, isThere) in [(-86400.0, true), (-15 * 86400, false)] {
+            try store.change(first) {
+                ($0.state, $0.endedAt) = (.cancelled, Date().addingTimeInterval(ended))
+            }
+            let other = try add { $0.frames = FrameSet([isThere ? 7 : 8]) }
+            #expect(await run(other, PretendWorker()) == .finished)
+            #expect(FileManager.default.fileExists(atPath: staged.path) == isThere)
+        }
+    }
+
+    @Test("Pictures that are there before the first frame are counted, and its own never are")
+    func framesThere() async throws {
+        defer { remove() }
+        try putInTheWay(2, 3, 900)
+        try Data().write(to: output.appending(path: "notes.txt"))
+        let job = try add()
+        guard case .inTheWay = await run(job, PretendWorker(), pauseAfter: 3) else {
+            return #expect(Bool(false))
+        }
+        #expect(try store.job(job)?.findings.framesThere == FramesThere(count: 2, example: "2.png"))
+        let clean = try add { $0.folder = output.appending(path: "new").path }
+        #expect(await run(clean, PretendWorker(), pauseAfter: 1) == .paused)
+        #expect(await run(clean, PretendWorker()) == .finished)
+        #expect(try store.job(clean)?.findings.framesThere == nil)
     }
 
     @Test("A frame is tried again after a crash, an error, a cut-short file or no file at all")

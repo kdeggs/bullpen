@@ -1024,6 +1024,7 @@ public actor Engine {
             job.state = .finished
             job.endedAt = now
             job.reason = nil
+            job.findings.framesThere = nil
             job.findings.again = nil
         case .asBefore:
             let before = job.findings.again?.before
@@ -1249,6 +1250,14 @@ public actor Engine {
                 .badRequest,
                 "\(job.request.name) has no finished \(others.count == 1 ? "frame" : "frames") \(others)")
         }
+        // There would be nothing to go back to if the new version fails.
+        if let waits = job.findings.inTheWay?.intersection(frames), !waits.isEmpty {
+            let (isOne, name) = (waits.count == 1, job.request.name)
+            throw Problem(
+                .notPossibleNow,
+                "\(isOne ? "Frame \(waits)" : "Frames \(waits)") of \(name) \(isOne ? "is" : "are") rendered and \(isOne ? "waits" : "wait"), because files with the same names are in the output folder. Move those files and resume the job, or replace them:  bullpen resume \(id) --replace. Then ask again"
+            )
+        }
         // Of a frame in the Trash there is no earlier version to go back to.
         try store.forget(
             known.filter { $0.state == .done && $0.files.isEmpty && frames.contains($0.frame) }.map(\.frame),
@@ -1415,8 +1424,10 @@ public actor Engine {
         guard early.subtracting(progress.over).isEmpty, let known = try? store.frames(of: job.id) else {
             return false
         }
-        // One can be rendered and not in its place yet, such as when a file is in the way.
-        return early.subtracting(FrameSet(known.filter { $0.state != .placing }.map(\.frame))).isEmpty
+        // One can be rendered and not in its place yet.
+        // Such a file waits for an answer, and must not keep the rest in front until then.
+        return early.subtracting(FrameSet(known.filter { $0.state != .placing }.map(\.frame)))
+            .subtracting(job.findings.inTheWay ?? FrameSet()).isEmpty
     }
 
     /// From then on, the rest runs only when nothing else can. A place that somebody chose before is for the early frames.
@@ -1959,6 +1970,22 @@ public actor Engine {
         // Nothing more comes from a job that has ended.
         details.bytesLeft = job.state.hasEnded ? nil : size?.left
         var warnings = job.findings.warnings ?? []
+        if !job.state.hasEnded, job.state != .paused, !job.request.replaces {
+            if let waits = job.findings.inTheWay {
+                warnings.append(
+                    "\(waits.count == 1 ? "Frame \(waits) is" : "Frames \(waits) are") rendered and \(waits.count == 1 ? "waits" : "wait"), because files with the same names are in the output folder. Bullpen asks about them before the job ends"
+                )
+            } else if let there = job.findings.framesThere {
+                warnings.append(there.sentence)
+            }
+        }
+        if let waits = job.findings.inTheWay, [.failed, .cancelled].contains(job.state),
+            job.endedAt.map({ clock().timeIntervalSince($0) < Looks.isOld }) == true
+        {
+            warnings.append(
+                "\(waits.count == 1 ? "Frame \(waits) is" : "Frames \(waits) are") rendered and never got into the output folder, because files with the same names are there. Resume the job within \(Int(Looks.isOld / 86400)) days to use \(waits.count == 1 ? "it" : "them")"
+            )
+        }
         if let size { warnings += spaceWarnings(job, left: size.left, each: size.each) }
         if let to = job.request.copyTo {
             let left = try store.copiesLeft(of: job.id)

@@ -882,14 +882,12 @@ struct SharingTests {
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         try Data("old".utf8).write(to: output.appending(path: "2.png"))
         let job = try store.add(request("shot"), at: Date())
-        guard case .inTheWay(let reason) = await run(job.id, PretendWorker()) else {
-            return #expect(Bool(false))
-        }
+        let worker = PretendWorker()
+        guard case .inTheWay(let reason) = await run(job.id, worker) else { return #expect(Bool(false)) }
         #expect(reason.hasSuffix("bullpen resume \(job.id) --replace"))
         try store.change(job.id) { $0.request.replaces = true }
-        let worker = PretendWorker()
         #expect(await run(job.id, worker) == .finished)
-        #expect(await worker.rendered == [3], "frame 2 was rendered before")
+        #expect(await worker.rendered == [1, 2, 3], "no frame renders twice")
         #expect(try Data(contentsOf: output.appending(path: "2.png")) == tinyPNG)
         let kept = FileManager.default.enumerator(
             at: output.appending(path: ".bullpen/replaced"), includingPropertiesForKeys: nil)
