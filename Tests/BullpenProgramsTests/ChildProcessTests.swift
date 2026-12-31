@@ -219,13 +219,14 @@ struct ChildProcessTests {
             }
         }
         let before = openPipes()
-        for _ in 0..<100 {
+        let starts = 500
+        for _ in 0..<starts {
             _ = try? ChildProcess(
                 .init(
                     command: ["/no/such/program"], directory: folder.path, environment: [:],
                     log: folder.appending(path: "render.log").path, hasChannel: true))
         }
-        // Tests that run at the same time open a few of their own.
-        #expect(openPipes() - before < 50)
+        // Tests that run at the same time open some of their own, but far fewer than one for each start.
+        #expect(openPipes() - before < starts / 2)
     }
 }
