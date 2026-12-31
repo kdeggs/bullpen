@@ -198,7 +198,12 @@ public final class Queue {
     /// Something changed during a look, which may have asked for the old screen.
     @ObservationIgnored private var looksAgain = false
 
-    public init(_ service: any Answering) { self.service = service }
+    /// Installs and starts the service, if this app has one in it.
+    let setup: Setup
+
+    public init(_ service: any Answering, setup: Setup = Setup()) {
+        (self.service, self.setup) = (service, setup)
+    }
 
     // MARK: What to show
 
@@ -732,7 +737,8 @@ public final class Queue {
             let report = try await service.ask(UpdatesAsk(looks: true))
             updates = report
             let words = UpdateWords(
-                report, rendering: rendering, canReopen: canReopen, isExporting: isExporting)
+                report, rendering: rendering, canReopen: canReopen, isExporting: isExporting,
+                setup: setup.stepWithPrograms)
             question = Question(words, problem: report.isBusy ? nil : report.problem)
         } catch let refusal as Problem {
             // It stands in the answer, and not on the screen as well.

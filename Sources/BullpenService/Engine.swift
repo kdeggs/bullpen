@@ -1251,8 +1251,9 @@ public actor Engine {
                 .badRequest,
                 "\(job.request.name) has no finished \(others.count == 1 ? "frame" : "frames") \(others)")
         }
-        // There would be nothing to go back to if the new version fails.
-        if let waits = job.findings.inTheWay?.intersection(frames), !waits.isEmpty {
+        // There would be nothing to go back to if the new version fails. A finished job has nothing left to resume, so
+        // there a new version is the only way on.
+        if job.state != .finished, let waits = job.findings.inTheWay?.intersection(frames), !waits.isEmpty {
             let (isOne, name) = (waits.count == 1, job.request.name)
             throw Problem(
                 .notPossibleNow,

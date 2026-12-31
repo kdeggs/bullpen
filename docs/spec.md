@@ -368,7 +368,7 @@ The `bullpen` command is an equal way in, for people, scripts and AI agents. It 
 - **Readable by default, JSON on request.** Add `--json` to any command that reports something.
 - **Clear endings.** Each command returns a documented exit code, so a script knows whether the render finished, failed or needs approval.
 - **Text art stays out of the way.** The logo shows only on the start screen in a terminal window, never in scripts, logs or JSON. `bullpen --version` is one plain line.
-- **One-click setup.** The command comes with the app and is turned on in Settings.
+- **Setup without Terminal.** A downloaded app has the service and the command in it. One button installs the service, and a switch in Settings adds the command as a link in `~/.local/bin`, or takes it away. If the shell doesn't look in that folder, Settings shows the line that adds it. Bullpen never edits files of the shell.
 
 ### Exit codes
 

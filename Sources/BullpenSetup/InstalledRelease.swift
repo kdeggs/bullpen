@@ -72,11 +72,13 @@ public struct InstalledRelease: Hashable, Sendable {
     /// Whether an update may replace it.
     public var isSigned: Bool { trust != nil }
 
+    /// macOS runs a downloaded app from a hidden place until somebody has moved it.
+    var isInTemporaryPlace: Bool { app.path(percentEncoded: false).contains("/AppTranslocation/") }
+
     /// Why this account can't replace it.
     public var obstacle: String? {
         let folder = app.deletingLastPathComponent().path(percentEncoded: false)
-        // macOS runs a downloaded app from a hidden place until somebody has moved it.
-        guard !folder.contains("/AppTranslocation/") else {
+        guard !isInTemporaryPlace else {
             return
                 "macOS keeps Bullpen in a temporary place, because it hasn't been moved since the download. Move it to the Applications folder of your home folder, and open it from there. It then shows how to connect it again."
         }
@@ -207,8 +209,10 @@ public struct InstalledRelease: Hashable, Sendable {
         try? FileManager.default.removeItem(at: old)
         if rename(Self.path(new), Self.path(old)) == 0 { try? FileManager.default.removeItem(at: old) }
     }
-    /// Deletes the app itself. It must not run any more.
-    public func remove() throws {
+    /// Deletes the app itself, and the link to its command. It must not run any more.
+    public func remove(user: URL = .homeDirectory) throws {
+        let link = CommandLink(to: self, user: user)
+        do { try link.turnOff() } catch { throw Failure(description: "\(error)") }
         tidy()
         guard info?["CFBundleIdentifier"] as? String == InstalledApp.identifier else { return }
         guard rename(Self.path(app), Self.path(old)) == 0 else {
