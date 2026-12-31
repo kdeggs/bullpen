@@ -8,6 +8,10 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 
 - The text in the app, the command and the docs is easier to read.
 
+### Fixed
+
+- Uninstalling waits up to a minute for the app to quit, and says so.
+
 ## [1.0.0] - 2026-12-31
 
 The first release.
