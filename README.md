@@ -26,7 +26,7 @@ Bullpen runs Blender, ffmpeg and any other renderer that works from the command 
 
 ## Install
 
-You need an Apple silicon Mac with macOS 26 or newer, and Xcode 27.
+You need an Apple silicon Mac with macOS 26 or newer, and Xcode 27. For Blender scenes, Blender 4.5 or newer.
 
 ```bash
 git clone https://github.com/kdeggs/bullpen.git
@@ -50,7 +50,7 @@ Open the Mac app and choose **New render**:
 open ~/Applications/Bullpen.app
 ```
 
-Or queue a Blender animation from Terminal. Go to the folder with your scene, and use its name in place of `opening.blend`. The scene has to save an image sequence, not a video. The frames go to the output folder that is set in the scene:
+Or queue a Blender animation from Terminal. Go to the folder with your scene, and use its name in place of `opening.blend`. The scene has to save an image sequence, not a video, and simulations should be baked. The frames go to the output folder that is set in the scene:
 
 ```bash
 bullpen add -- blender -b opening.blend -a

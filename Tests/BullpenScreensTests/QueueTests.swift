@@ -850,6 +850,13 @@ struct TimingTests {
         await queue.look()
         #expect(queue.current == JobID(14) && queue.problem == nil && queue.hasSceneChanged(closing))
         #expect(service.state.withLock { $0.changes }.isEmpty, "nothing is approved yet")
+        var doubtful = closing
+        doubtful.details?.warnings = ["This scene has a simulation that isn't baked"]
+        let notices = ReviewScreen.notices(doubtful, isChanged: true)
+        #expect(
+            notices.suffix(2) == [
+                ReviewScreen.changed(closing), "This scene has a simulation that isn't baked",
+            ])
         // New test frames can also come from the command.
         var others = closing
         others.details?.testResults = [.init(frame: 1, file: "1.png", seconds: 9, at: Date())]

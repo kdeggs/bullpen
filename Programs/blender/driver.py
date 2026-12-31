@@ -27,6 +27,10 @@ import time
 READ_FD = 3
 WRITE_FD = 4
 FINISHED_MARK = ".finished"
+# Older versions haven't been tested.
+OLDEST_BLENDER = (4, 5, 0)
+# From here on, a render can be asked for a range of frames of its own.
+RANGE_BLENDER = (5, 0, 0)
 LINEAR_FORMATS = ("OPEN_EXR", "OPEN_EXR_MULTILAYER", "HDR")
 # The light in the picture that shows a view, after the exposure, in stops around 1. With 64 steps, one of them is 1
 # itself.
@@ -67,6 +71,10 @@ class Driver:
         self.last_progress = 0.0
 
     @property
+    def version(self):
+        return tuple(self.bpy.app.version)
+
+    @property
     def scene(self):
         return self.bpy.context.scene
 
@@ -85,6 +93,10 @@ class Driver:
         return 0
 
     def why_not(self):
+        if self.version < OLDEST_BLENDER:
+            oldest = ".".join(str(part) for part in OLDEST_BLENDER[:2])
+            return (f"This is Blender {self.bpy.app.version_string}, and Bullpen needs {oldest} or newer for single "
+                    "frames. With an older one, put bullpen turn in front of your own command")
         if self.scene.render.is_movie_format:
             return "This scene saves a movie file. Bullpen needs an image format, such as PNG or OpenEXR"
         return None
@@ -114,7 +126,92 @@ class Driver:
             about["samples"] = cycles.samples
         about.update(self.look())
         about.update(self.view_of_light())
+        about.update(self.doubts())
         return about
+
+    def doubts(self):
+        """What may turn out differently than somebody expects. They hear it before the first frame. Only what is sure."""
+        home = self.home()
+        outside = {os.path.normpath(self.bpy.path.abspath(self.folder_of(node)[1])) for node in self.output_nodes()}
+        about = {"outside": sorted(path for path in outside if not self.is_inside(path, home))}
+        try:
+            about["unbaked"] = self.unbaked()
+        except Exception as error:  # Add-ons can put anything into a scene. The frames still render the same.
+            print(f"The simulations of the scene can't be looked at: {error}")
+        cycles = getattr(self.scene, "cycles", None)
+        if self.scene.render.engine == "CYCLES" and cycles is not None:
+            about["lacksGPU"] = self.device(cycles) is None
+        return {name: value for name, value in about.items() if value}
+
+    def unbaked(self):
+        """The objects with a simulation that is worked out while the frames render. What it looks like then depends on the
+        frames before, and those may be missing, such as with test frames or after a crash.
+
+        Simulations of Geometry Nodes don't say whether they are baked, so they aren't named.
+        """
+        found = []
+        world = getattr(self.scene, "rigidbody_world", None)
+        if world is not None and world.enabled and world.collection is not None and world.collection.objects:
+            if not world.point_cache.is_baked:
+                found.append("Rigid bodies")
+        for thing in self.rendered_objects():
+            if not all(self.is_baked(modifier) for modifier in thing.modifiers if modifier.show_render):
+                found.append(thing.name)
+        return found
+
+    def rendered_objects(self):
+        """In the order of the scene, also the ones that only show up as copies of a collection."""
+        found, seen = {}, set()
+
+        def add(things):
+            for thing in things:
+                if thing.hide_render or thing.name_full in found:
+                    continue
+                found[thing.name_full] = thing
+                if thing.instance_type == "COLLECTION" and thing.instance_collection is not None:
+                    look_in(thing.instance_collection)
+
+        def look_in(collection):
+            if collection.hide_render or collection.name_full in seen:
+                return
+            seen.add(collection.name_full)
+            add(collection.objects)
+            for child in collection.children:
+                look_in(child)
+
+        def look_at(layer):
+            if layer.collection.hide_render:
+                return
+            # Switched off for this view layer. A collection inside of it can be on again.
+            if not layer.exclude:
+                add(layer.collection.objects)
+            for child in layer.children:
+                look_at(child)
+
+        for view_layer in self.scene.view_layers:
+            if view_layer.use:
+                look_at(view_layer.layer_collection)
+        return found.values()
+
+    @staticmethod
+    def is_baked(modifier):
+        """Also true if it isn't a simulation at all."""
+        if modifier.type in ("CLOTH", "SOFT_BODY"):
+            return modifier.point_cache.is_baked
+        if modifier.type == "FLUID" and modifier.fluid_type == "DOMAIN":
+            return modifier.domain_settings.has_cache_baked_data
+        if modifier.type == "DYNAMIC_PAINT" and modifier.canvas_settings is not None:
+            # The others save pictures, and only when somebody bakes them.
+            return all(
+                surface.point_cache.is_baked for surface in modifier.canvas_settings.canvas_surfaces
+                if surface.is_active and surface.surface_format == "VERTEX")
+        if modifier.type == "PARTICLE_SYSTEM":
+            system = modifier.particle_system
+            # Hair without dynamics stands still, and so do particles without physics.
+            moves = system.use_hair_dynamics if system.settings.type == "HAIR" else (
+                system.settings.physics_type in ("NEWTON", "BOIDS", "FLUID"))
+            return not moves or system.point_cache.is_baked
+        return True
 
     def look(self):
         """What people check before a long render. Anything this Blender doesn't have is left out."""
@@ -249,7 +346,12 @@ class Driver:
     def output_nodes(self):
         """The File Output nodes of the scene, also inside groups. They save files of their own with every frame."""
         found, seen = [], set()
-        trees = [getattr(self.scene, "compositing_node_group", None) or getattr(self.scene, "node_tree", None)]
+        if not getattr(self.scene.render, "use_compositing", True):
+            return found
+        trees = [getattr(self.scene, "compositing_node_group", None)]
+        # Before Blender 5, a scene could keep nodes that it didn't use.
+        if self.version < RANGE_BLENDER and getattr(self.scene, "use_nodes", False):
+            trees = [self.scene.node_tree]
         while trees:
             tree = trees.pop()
             if tree is None or tree.name in seen:
@@ -262,19 +364,32 @@ class Driver:
                     trees.append(node.node_tree)
         return found
 
+    def home(self):
+        """The folder that the scene saves its frames in."""
+        return os.path.normpath(os.path.dirname(self.bpy.path.abspath(self.scene.render.filepath)))
+
+    @staticmethod
+    def folder_of(node):
+        """The property of a File Output node, which has another name since Blender 5, and what it says."""
+        name = "directory" if hasattr(node, "directory") else "base_path"
+        return name, getattr(node, name)
+
+    @staticmethod
+    def is_inside(path, folder):
+        return path == folder or path.startswith(folder.rstrip(os.sep) + os.sep)
+
     def redirect(self, nodes, into):
         """Sends what File Output nodes save inside the output folder along with the frame, into the same subfolder.
 
         A node that saves somewhere else keeps its place. Returns what to put back afterwards.
         """
-        home = os.path.normpath(os.path.dirname(self.bpy.path.abspath(self.scene.render.filepath)))
+        home = self.home()
         usual = []
         for node in nodes:
-            # Blender 5 renamed the property.
-            name = "directory" if hasattr(node, "directory") else "base_path"
-            path = os.path.normpath(self.bpy.path.abspath(getattr(node, name)))
-            if path == home or path.startswith(home.rstrip(os.sep) + os.sep):
-                usual.append((node, name, getattr(node, name)))
+            name, folder = self.folder_of(node)
+            path = os.path.normpath(self.bpy.path.abspath(folder))
+            if self.is_inside(path, home):
+                usual.append((node, name, folder))
                 setattr(node, name, os.path.normpath(os.path.join(into, os.path.relpath(path, home))))
         return usual
 
@@ -290,7 +405,7 @@ class Driver:
         began = self.clock()
         try:
             os.makedirs(into, exist_ok=True)
-            result = self.bpy.ops.render.render(animation=True, frame_start=frame, frame_end=frame)
+            result = self.render_only(frame)
             files = sorted(
                 os.path.relpath(os.path.join(folder, name), into)
                 for folder, _, names in os.walk(into) for name in names if not name.startswith(".")
@@ -310,6 +425,19 @@ class Driver:
             render.filepath, render.use_overwrite, render.use_placeholder = usual
             for node, name, path in nodes:
                 setattr(node, name, path)
+
+    def render_only(self, frame):
+        render = self.bpy.ops.render.render
+        if self.version >= RANGE_BLENDER:
+            return render(animation=True, frame_start=frame, frame_end=frame)
+        scene = self.scene
+        usual = scene.frame_start, scene.frame_end, scene.frame_step
+        try:
+            # Blender moves the other end along if the range would be empty, so the start comes first.
+            scene.frame_start, scene.frame_end, scene.frame_step = frame, frame, 1
+            return render(animation=True)
+        finally:
+            scene.frame_start, scene.frame_end, scene.frame_step = usual
 
     def on_stats(self, *arguments):
         """Blender calls this many times a second. Two reports a second are plenty."""

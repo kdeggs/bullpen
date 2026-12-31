@@ -2039,6 +2039,7 @@ public actor Engine {
                 "\(waits.count == 1 ? "Frame \(waits) is" : "Frames \(waits) are") rendered and never got into the output folder, because files with the same names are there. Resume the job within \(Int(Looks.isOld / 86400)) days to use \(waits.count == 1 ? "it" : "them")"
             )
         }
+        if !job.state.hasEnded { warnings += job.findings.scene?.warnings ?? [] }
         if let size { warnings += spaceWarnings(job, left: size.left, each: size.each) }
         if let to = job.request.copyTo {
             let left = try store.copiesLeft(of: job.id)

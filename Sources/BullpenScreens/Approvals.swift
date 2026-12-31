@@ -213,9 +213,7 @@ struct ReviewScreen: View {
                     .accessibilityElement(children: .combine)
                 }
                 if let problem = queue.problem { Notice(text: problem) { queue.problem = nil } }
-                if let note = job.note { Notice(text: "Note: \(note)") }
-                if let failed = Self.failed(job) { Notice(text: failed) }
-                if isChanged { Notice(text: Self.changed(job)) }
+                ForEach(Self.notices(job, isChanged: isChanged), id: \.self) { Notice(text: $0) }
                 FrameView(job: job, chosen: shown, overlay: overlay, hasGrid: false)
                 if frames.count > 1 { strip }
                 if let done = job.framesDone, done > frames.count, !frames.isEmpty {
@@ -232,6 +230,11 @@ struct ReviewScreen: View {
         .background(palette.stage)
     }
 
+    /// What to know before the rest renders.
+    static func notices(_ job: JobReport, isChanged: Bool) -> [String] {
+        [job.note.map { "Note: \($0)" }, failed(job), isChanged ? changed(job) : nil].compactMap(\.self)
+            + (job.details?.warnings ?? [])
+    }
     private var isChanged: Bool { queue.hasSceneChanged(job) }
     static func changed(_ job: JobReport, now: Date = Date()) -> String {
         let what =

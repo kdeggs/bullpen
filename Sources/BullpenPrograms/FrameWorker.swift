@@ -27,10 +27,41 @@ public struct SceneFacts: Hashable, Sendable, Codable {
     public var lookName: String?
     /// Where the scene would save its frames.
     public var folder: String?
+    /// Folders outside of that one in which it saves more files with every frame, such as passes.
+    public var otherFolders: [String]?
+    /// What has a simulation that is worked out while the frames render.
+    public var unbaked: [String]?
+    /// The scene asks for a GPU, and the program isn't set up for one.
+    public var lacksGPU: Bool?
     /// The scene and the files it links to.
     public var files: [String]
 
     public init(files: [String] = []) { self.files = files }
+
+    /// What the owner should know before many frames are rendered.
+    public var warnings: [String] {
+        func list(_ some: [String]) -> String {
+            let shown = some.prefix(3).joined(separator: ", ")
+            return some.count > 3 ? "\(shown) and \(some.count - 3) more" : shown
+        }
+        var warnings: [String] = []
+        if let otherFolders, !otherFolders.isEmpty {
+            warnings.append(
+                "File Output nodes of this scene also save to \(list(otherFolders)). Bullpen doesn't check those files, and they replace older ones with the same names"
+            )
+        }
+        if let unbaked, !unbaked.isEmpty {
+            warnings.append(
+                "This scene has a simulation that isn't baked: \(list(unbaked)). Frames can look different if the ones before them weren't rendered, such as test frames. Bake it in Blender first"
+            )
+        }
+        if lacksGPU == true {
+            warnings.append(
+                "This scene asks for the GPU, and Blender isn't set up for it, so the frames render on the CPU. In Blender, choose Metal in Settings > System"
+            )
+        }
+        return warnings
+    }
 }
 
 /// Why a frame didn't come out.

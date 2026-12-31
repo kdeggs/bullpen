@@ -550,7 +550,7 @@ All six steps are part of version 1. The core comes first, so the extras can't h
 | --- | --- |
 | macOS asks again for folder access after each unsigned build | Test it first. A free Apple ID certificate may settle it on your own Mac, and signed releases settle it for everyone |
 | macOS slows background services | Compare render speed directly during the proof |
-| Cloth, smoke and other simulations change when frames are rendered one at a time | Warn, and offer a mode without breaks |
+| Cloth, smoke and other simulations change when frames are rendered one at a time | Warn if a simulation of the scene isn't baked. Blender doesn't say it for Geometry Nodes |
 | The Mac readings library falls behind a macOS update | Pin its version, test each reading and hide what fails |
 | GPU use can't be matched to a program | Show it for the whole Mac only |
 | Agents skip Bullpen because it is one more thing to learn | Keep the first step to one word in front of their command |

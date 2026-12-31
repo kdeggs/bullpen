@@ -11,6 +11,15 @@ import unittest
 from driver import Channel, Driver
 
 
+def pretend_collection(name, objects=(), hidden=False):
+    return types.SimpleNamespace(
+        name=name, name_full=name, objects=list(objects), children=[], hide_render=hidden)
+
+
+def pretend_layer(collection, children=(), exclude=False):
+    return types.SimpleNamespace(collection=collection, children=list(children), exclude=exclude)
+
+
 def pretend_blender(render, movie=False, engine="CYCLES", nodes=(), more=()):
     settings = types.SimpleNamespace(
         filepath="//frames/shot_", use_overwrite=False, use_placeholder=True, is_movie_format=movie,
@@ -26,6 +35,8 @@ def pretend_blender(render, movie=False, engine="CYCLES", nodes=(), more=()):
             samples=128, device="GPU", use_adaptive_sampling=True, adaptive_threshold=0.0199999,
             use_denoising=True, denoiser="OPENIMAGEDENOISE"),
         compositing_node_group=types.SimpleNamespace(name="Compositing", nodes=list(nodes)),
+        rigidbody_world=None, view_layers=[
+            types.SimpleNamespace(use=True, layer_collection=pretend_layer(pretend_collection("Scene")))],
     )
     linked = [
         "/projects/one/wood.png", "/projects/one/textures/../wood.png", "/blender/5.2/brushes.blend",
@@ -38,7 +49,7 @@ def pretend_blender(render, movie=False, engine="CYCLES", nodes=(), more=()):
             blend_paths=lambda **options: linked, resource_path=lambda kind: "/blender/5.2"),
         context=types.SimpleNamespace(scene=scene, preferences=types.SimpleNamespace(addons={
             "cycles": types.SimpleNamespace(preferences=types.SimpleNamespace(compute_device_type="METAL"))})),
-        app=types.SimpleNamespace(version_string="5.2.3", handlers=types.SimpleNamespace(render_stats=[])),
+        app=types.SimpleNamespace(version=(5, 2, 3), version_string="5.2.3", handlers=types.SimpleNamespace(render_stats=[])),
     )
     bpy.ops = types.SimpleNamespace(render=types.SimpleNamespace(render=lambda **frames: render(bpy, **frames)))
     return bpy
@@ -162,6 +173,110 @@ class DriverTests(unittest.TestCase):
         self.assertEqual(told[1]["files"], ["depth/0001.exr", "shot_0001.png"])
         self.assertFalse(told[0]["sizeOfEveryFile"])
         self.assertEqual([inside.directory, group.directory], ["//frames/depth/", "//frames"])
+
+    def test_names_folders_that_it_can_not_protect(self):
+        nodes = [self.output_node(folder) for folder in ("//frames/depth/", "//masks/", "/elsewhere", "//masks")]
+        _, told = self.run_driver(pretend_blender(save_a_frame, nodes=nodes))
+        self.assertEqual(told[0]["outside"], ["/elsewhere", "/projects/one/masks"])
+
+        # Without compositing, none of them saves anything.
+        bpy = pretend_blender(save_a_frame, nodes=nodes)
+        bpy.context.scene.render.use_compositing = False
+        self.assertNotIn("outside", self.run_driver(bpy)[1][0])
+
+    def thing(self, name, *modifiers, hidden=False, copies=None):
+        for modifier in modifiers:
+            modifier.show_render = getattr(modifier, "show_render", True)
+        return types.SimpleNamespace(
+            name=name, name_full=name, modifiers=list(modifiers), hide_render=hidden,
+            instance_type="COLLECTION" if copies else "NONE", instance_collection=copies)
+
+    def test_names_simulations_that_are_not_baked(self):
+        def cache(baked):
+            return types.SimpleNamespace(is_baked=baked)
+
+        def cloth(baked, **more):
+            return types.SimpleNamespace(type="CLOTH", point_cache=cache(baked), **more)
+
+        def smoke(baked, kind="DOMAIN"):
+            return types.SimpleNamespace(
+                type="FLUID", fluid_type=kind, domain_settings=types.SimpleNamespace(has_cache_baked_data=baked))
+
+        def particles(kind, moves=False, physics="NEWTON", **more):
+            return types.SimpleNamespace(type="PARTICLE_SYSTEM", **more, particle_system=types.SimpleNamespace(
+                point_cache=cache(False), settings=types.SimpleNamespace(type=kind, physics_type=physics),
+                use_hair_dynamics=moves))
+
+        def paint(kind):
+            surface = types.SimpleNamespace(is_active=True, surface_format=kind, point_cache=cache(False))
+            return types.SimpleNamespace(
+                type="DYNAMIC_PAINT", canvas_settings=types.SimpleNamespace(canvas_surfaces=[surface]))
+
+        bpy = pretend_blender(save_a_frame)
+        things = [
+            self.thing("Table", types.SimpleNamespace(type="BEVEL")), self.thing("Cape", cloth(False)),
+            self.thing("Flag", cloth(True)), self.thing("Tent", cloth(False, show_render=False)),
+            self.thing("Helper", cloth(False), hidden=True), self.thing("Fire", smoke(False)),
+            self.thing("Burner", smoke(False, "FLOW")), self.thing("Rain", particles("EMITTER")),
+            self.thing("Fur", particles("HAIR")), self.thing("Mane", particles("HAIR", True)),
+            self.thing("Stars", particles("EMITTER", physics="NO")),
+            self.thing("Dust", particles("EMITTER", show_render=False)),
+            self.thing("Wall", paint("IMAGE")), self.thing("Snow", paint("VERTEX")),
+            self.thing("Copies", copies=pretend_collection("Crowd", [self.thing("Scarf", cloth(False))])),
+        ]
+        off = [self.thing("Unseen", cloth(False))]
+        bpy.context.scene.view_layers[0].layer_collection = pretend_layer(
+            pretend_collection("Scene", things), [
+                pretend_layer(pretend_collection("Not rendered", off, hidden=True)),
+                pretend_layer(pretend_collection("Switched off", off), [
+                    pretend_layer(pretend_collection("On again", [self.thing("Banner", cloth(False))]))], exclude=True)])
+        bpy.context.scene.rigidbody_world = types.SimpleNamespace(
+            enabled=True, collection=types.SimpleNamespace(objects=["Brick"]), point_cache=cache(False))
+        _, told = self.run_driver(bpy)
+        self.assertEqual(told[0]["unbaked"], ["Rigid bodies", "Cape", "Fire", "Rain", "Mane", "Snow", "Scarf", "Banner"])
+        # Whatever an add-on puts there, the frames render.
+        bpy.context.scene.view_layers = [None]
+        with contextlib.redirect_stdout(io.StringIO()):
+            _, told = self.run_driver(bpy, self.ask(1))
+        self.assertNotIn("unbaked", told[0])
+        self.assertEqual(told[1]["event"], "wrote")
+
+    def test_says_if_blender_has_no_gpu_for_a_scene_that_asks_for_one(self):
+        bpy = pretend_blender(save_a_frame)
+        bpy.context.preferences.addons["cycles"].preferences.compute_device_type = "NONE"
+        self.assertTrue(self.run_driver(bpy)[1][0]["lacksGPU"])
+        bpy.context.scene.cycles.device = "CPU"
+        self.assertNotIn("lacksGPU", self.run_driver(bpy)[1][0])
+
+    def older(self, version, render=None, **more):
+        bpy = pretend_blender(render or save_a_frame, **more)
+        bpy.app.version, bpy.app.version_string = version, ".".join(map(str, version))
+        scene = bpy.context.scene
+        scene.node_tree, scene.use_nodes = scene.compositing_node_group, True
+        del scene.compositing_node_group
+        return bpy
+
+    def test_before_blender_5_the_scene_has_the_range(self):
+        def render(bpy, animation):
+            scene = bpy.context.scene
+            self.assertEqual(scene.frame_step, 1)
+            return save_a_frame(bpy, animation, scene.frame_start, scene.frame_end)
+
+        bpy = self.older((4, 5, 18), render, nodes=[self.output_node("//masks/")])
+        bpy.context.scene.frame_step = 2
+        _, told = self.run_driver(bpy, self.ask(300))
+        self.assertEqual(told[0]["outside"], ["/projects/one/masks"])
+        self.assertEqual((told[1]["event"], told[1]["files"]), ("wrote", ["shot_0300.png"]))
+        scene = bpy.context.scene
+        self.assertEqual((scene.frame_start, scene.frame_end, scene.frame_step), (1, 240, 2))
+        # Nodes that the scene keeps and doesn't use save nothing.
+        scene.use_nodes = False
+        self.assertNotIn("outside", self.run_driver(bpy)[1][0])
+
+    def test_refuses_versions_that_nobody_has_tried(self):
+        code, told = self.run_driver(self.older((4, 2, 9)))
+        self.assertEqual((code, told[0]["event"]), (1, "failed"))
+        self.assertIn("This is Blender 4.2.9, and Bullpen needs 4.5 or newer", told[0]["message"])
 
     def test_marks_a_frame_only_when_all_of_it_is_saved(self):
         def render(bpy, frame_start, **rest):

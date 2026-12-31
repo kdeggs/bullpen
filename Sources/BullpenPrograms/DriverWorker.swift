@@ -33,6 +33,10 @@ public actor DriverWorker: FrameWorker {
         var color: String?
         var look: String?
         var lookName: String?
+        /// These three only come from the driver for Blender.
+        var outside: [String]?
+        var unbaked: [String]?
+        var lacksGPU: Bool?
 
         /// Reads a line. One that isn't a message means nothing, because it can't come from a driver.
         static func read(_ line: Data) -> Event? {
@@ -256,6 +260,13 @@ public actor DriverWorker: FrameWorker {
         {
             (facts.look, facts.lookName) = (look, Self.line(event.lookName))
         }
+        // They end up in sentences, so a few are enough.
+        func some(_ lines: [String]?) -> [String]? {
+            let found = (lines ?? []).prefix(1000).compactMap(Self.line)
+            return found.isEmpty ? nil : found
+        }
+        (facts.otherFolders, facts.unbaked) = (some(event.outside), some(event.unbaked))
+        facts.lacksGPU = event.lacksGPU == true ? true : nil
         // Any other one would begin wherever this service runs.
         facts.folder = event.folder.flatMap {
             $0.hasPrefix("/") && !$0.unicodeScalars.contains(where: Self.isControl) ? $0 : nil
