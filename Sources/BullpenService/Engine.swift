@@ -442,7 +442,7 @@ public actor Engine {
                     guard left.isUncertain, !isFromBefore, $0.state == .waiting else { return }
                     $0.state = .paused
                     $0.reason =
-                        "Bullpen restarted while this was running, and can't tell whether it finished. "
+                        "Bullpen restarted while this was running and can't tell whether it finished. "
                         + "Resuming starts the command again from the beginning"
                 }
                 forget(id)
@@ -1447,7 +1447,9 @@ public actor Engine {
         if let now = try? now?.get() { return versions == [now] ? .same : .changed }
         if (try? touched?.get())?.any == true { return .changed }
         store.note(
-            .approved, "The scene files are too large to compare in full, or their drive is slow", for: id,
+            .approved,
+            "Bullpen couldn't compare the scene files in full, because they're too large or their drive is slow",
+            for: id,
             at: clock())
         return .same
     }
@@ -1522,7 +1524,7 @@ public actor Engine {
         guard changed.limits.graphicsJobs <= settings.limits.graphicsJobs || isOwner else {
             throw Problem(
                 .needsApproval,
-                "Only the owner of this Mac raises the number of GPU jobs at once, because too many can reset the GPU. They can do it in Settings of the app"
+                "Only the owner of this Mac can raise the number of GPU jobs at once, because too many can cause a GPU reset. They can do that in the app, under Settings"
             )
         }
         try store.set(name, to: try Settings.key(name).typed(changed))
@@ -1882,17 +1884,18 @@ public actor Engine {
         }) {
             throw Problem(
                 .notPossibleNow,
-                "\(next.request.name) waits for job \(id) and may need its frames, so they stay")
+                "\(next.request.name) is waiting for job \(id) and may need its frames, so they can't be moved"
+            )
         }
         guard try store.job(id)?.state.hasEnded == true, active[id] == nil, leftOver[id] == nil else {
-            throw Problem(.notPossibleNow, "Job \(id) hasn't ended, so its frames stay")
+            throw Problem(.notPossibleNow, "Job \(id) hasn't ended, so its frames can't be moved")
         }
         guard trashing.insert(id).inserted else { throw Self.isTrashing(id) }
     }
     func endTrash(_ id: JobID) { trashing.remove(id) }
     private static func isTrashing(_ id: JobID) -> Problem {
         Problem(
-            .notPossibleNow, "The frames of job \(id) are on their way to the Trash. Ask again in a moment")
+            .notPossibleNow, "The frames of job \(id) are being moved to the Trash. Ask again in a moment")
     }
 
     /// Adds up what the GPU uses while one render has it for itself. With another one beside it, nobody could say whose it
@@ -2027,7 +2030,7 @@ public actor Engine {
         if !job.state.hasEnded, job.state != .paused, !job.request.replaces {
             if let waits = job.findings.inTheWay {
                 warnings.append(
-                    "\(waits.count == 1 ? "Frame \(waits) is" : "Frames \(waits) are") rendered and \(waits.count == 1 ? "waits" : "wait"), because files with the same names are in the output folder. Bullpen asks about them before the job ends"
+                    "\(waits.count == 1 ? "Frame \(waits) is" : "Frames \(waits) are") rendered but \(waits.count == 1 ? "waits" : "wait"), because the output folder already has files with the same names. Bullpen will ask you about them before the job ends"
                 )
             } else if let there = job.findings.framesThere {
                 warnings.append(there.sentence)
@@ -2037,7 +2040,7 @@ public actor Engine {
             job.endedAt.map({ clock().timeIntervalSince($0) < Looks.isOld }) == true
         {
             warnings.append(
-                "\(waits.count == 1 ? "Frame \(waits) is" : "Frames \(waits) are") rendered and never got into the output folder, because files with the same names are there. Resume the job within \(Int(Looks.isOld / 86400)) days to use \(waits.count == 1 ? "it" : "them")"
+                "\(waits.count == 1 ? "Frame \(waits) is" : "Frames \(waits) are") rendered, but didn't get into the output folder because it already has files with the same names. Resume the job within \(Int(Looks.isOld / 86400)) days to use \(waits.count == 1 ? "it" : "them")"
             )
         }
         if !job.state.hasEnded { warnings += job.findings.scene?.warnings ?? [] }

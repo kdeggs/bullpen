@@ -108,7 +108,7 @@ struct PluginStoreTests {
         let other = try make("two", name: "Other")
         #expect(
             await problem { try await store.add(other, replacing: true) }?.hasPrefix(
-                "The plug-in Sample takes sampler already") == true)
+                "The plug-in Sample already handles sampler") == true)
         #expect(try folders() == ["Sample"])
     }
 

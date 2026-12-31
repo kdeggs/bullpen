@@ -145,7 +145,7 @@ public final class PluginStore: Sendable {
             if let program = plugin.programs.first(where: other.programs.contains) {
                 throw Problem(
                     .badRequest,
-                    "The plug-in \(other.name) takes \(program) already. Remove that one first, or leave out \(program)"
+                    "The plug-in \(other.name) already handles \(program). Remove that one first, or leave out \(program)"
                 )
             }
         }

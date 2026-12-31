@@ -138,7 +138,7 @@ public struct UpdateFolder: Sendable {
         guard let (last, isHalf) = look() else { return }
         var progress = last
         let wasInstalling = progress.state == .installing
-        (progress.state, progress.reason) = (.failed, "The update was cut short")
+        (progress.state, progress.reason) = (.failed, "The update was interrupted")
         if let release, isHalf || wasInstalling {
             do {
                 if isHalf { try release.swap() }
@@ -150,7 +150,7 @@ public struct UpdateFolder: Sendable {
             } catch {
                 // The one that fits stays beside it until this works.
                 progress.reason =
-                    "The update was cut short, and the app doesn't fit the service yet. \(error)"
+                    "The update was interrupted, and the app doesn't fit the service yet. \(error)"
                 if progress != self.progress {
                     progress.waitsFor = []
                     try? keep(progress)
@@ -206,7 +206,7 @@ public struct Updater: Sendable {
     public func update(to version: ReleaseVersion) async throws -> UpdateReport.Progress {
         let folder = UpdateFolder(home: home)
         guard let claim = folder.claim() else {
-            throw InstalledRelease.Failure(description: "An update is on its way already")
+            throw InstalledRelease.Failure(description: "An update is already in progress")
         }
         defer {
             folder.forgetDecision()
@@ -360,7 +360,7 @@ public struct Room: Sendable {
             try Task.checkCancellation()
             guard let left = answer ?? nil else {
                 throw ServiceAgent.Failure(
-                    description: "The service doesn't say what is running, so nothing was installed")
+                    description: "The service didn't say what's running, so nothing was installed")
             }
             if last != left.map(\.job) { change(left) }
             guard !left.isEmpty else { return }

@@ -11,7 +11,9 @@ struct GuideCommand: ParsableCommand {
 
               bullpen agents on codex
             """)
-    @Flag(name: .long, help: "Print the whole skill file, with the part that tells an agent when to use it.")
+    @Flag(
+        name: .long,
+        help: "Print the whole skill file, including the part that tells an agent when to use it.")
     var skill = false
 
     func run() { Out.write(skill ? Self.file : Self.text, to: STDOUT_FILENO) }
@@ -30,8 +32,8 @@ struct AgentsCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "agents", abstract: "Show, install or remove agent guides.",
         discussion: """
-            The guide tells an agent how to use Bullpen. It is one file in your home folder that new sessions can read, and
-            turning it off removes that file.
+            The guide tells an agent how to use Bullpen. It's one file in your home folder that new sessions can read, \
+            and turning it off removes that file again.
 
               bullpen agents on claude-code
               bullpen agents off codex
@@ -74,16 +76,16 @@ struct AgentsCommand: AsyncParsableCommand {
 
     struct On: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
-            abstract: "Add the guide for an agent, or bring it up to date.")
+            abstract: "Add the guide for an agent, or update it.")
         @Argument(help: "claude-code or codex.") var agent: AgentGuide.Agent
-        @Flag(name: .long, help: "Add it without showing the text and asking first.") var yes = false
+        @Flag(name: .long, help: "Add the guide without showing it and asking first.") var yes = false
         @Flag(name: .long, help: "Replace a guide that you wrote or changed.") var replace = false
         func run() async throws {
             let file = guide.file(for: agent).path(percentEncoded: false).tilde
             if !yes, ![.on, .byHand].contains(guide.state(of: agent)) {
                 guard isatty(STDIN_FILENO) == 1 else {
                     throw ValidationError(
-                        "Nobody is here to confirm it. To add \(file) without asking, use --yes")
+                        "This needs your confirmation. To add \(file) without asking, use --yes")
                 }
                 Out.line(AgentGuide.text)
                 Out.write("Save this as \(file)? [y/N] ", to: STDOUT_FILENO)
@@ -105,7 +107,7 @@ struct AgentsCommand: AsyncParsableCommand {
     struct Off: AsyncParsableCommand {
         static let configuration = CommandConfiguration(abstract: "Remove the guide for an agent.")
         @Argument(help: "claude-code or codex.") var agent: AgentGuide.Agent
-        @Flag(name: .long, help: "Remove it even if you have changed it.") var evenEdited = false
+        @Flag(name: .long, help: "Remove the guide even if you've changed it.") var evenEdited = false
         func run() async throws {
             let wasThere = guide.state(of: agent) != .off
             // Exit code 3 is only for a service that can't be reached.

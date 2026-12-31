@@ -143,7 +143,7 @@ struct FramePlacerTests {
         #expect(try ReplacedFrames.all(in: folder.url).isEmpty)
     }
 
-    @Test("A file that is cut short never reaches the output folder, and neither does the rest of its frame")
+    @Test("A file that is incomplete never reaches the output folder, and neither does the rest of its frame")
     func cutShort() throws {
         for (name, data) in Self.old { try folder.write(data, name) }
         var files = Self.new

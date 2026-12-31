@@ -278,7 +278,7 @@ final class VideoExportTests {
         #expect(try names() == ["shot-hevc.mp4"])
     }
 
-    @Test("A frame that is cut short or of another size ends up in no video", arguments: ["cut", "size"])
+    @Test("A frame that is incomplete or of another size ends up in no video", arguments: ["cut", "size"])
     func wrongFrames(_ what: String) async throws {
         let plan = try plan(Array(1...30), wanted: 1...30, "h264")
         let file = folder.appending(path: "f_0012.png")
@@ -293,7 +293,7 @@ final class VideoExportTests {
             error?.description.hasPrefix(
                 what == "size"
                     ? "f_0012.png is 160 × 90, and the frames before it are 320 × 180"
-                    : "f_0012.png is cut short")
+                    : "f_0012.png is incomplete")
                 == true, "\(error?.description ?? "")")
     }
 

@@ -307,8 +307,8 @@ public actor JobRun {
                 ? "Frame \(setAside) failed" : "All \(setAside.count) frames failed"
         }
         return setAside.count == 1
-            ? "Frame \(setAside) failed. All other frames finished"
-            : "Frames \(setAside) failed. All other frames finished"
+            ? "Frame \(setAside) failed, but all the others finished"
+            : "Frames \(setAside) failed, but all the others finished"
     }
 
     /// - Parameter there: Frames that have an earlier version, which one that failed before doesn't.
@@ -316,7 +316,7 @@ public actor JobRun {
         let isOne = failed.count == 1
         let stays =
             failed.subtracting(there).isEmpty
-            ? isOne ? ". The earlier version stays" : ". The earlier versions stay" : ""
+            ? isOne ? ". The previous version is kept" : ". The previous versions are kept" : ""
         return "\(isOne ? "Frame" : "Frames") \(failed) failed\(stays)"
     }
 
@@ -447,7 +447,7 @@ public actor JobRun {
     static func warnings(about folder: OutputFolder) -> [String] {
         var warnings: [String] = []
         if folder.isTemporary {
-            warnings.append("The output folder is temporary. macOS may delete the frames")
+            warnings.append("The output folder is temporary, so macOS may delete the frames")
         }
         if let service = folder.syncedBy {
             warnings.append("\(service) syncs the output folder. That can slow down the render")
@@ -717,7 +717,8 @@ public actor JobRun {
                 if !isInterrupted {
                     let next =
                         attempt <= rules.retries
-                        ? "Retry \(attempt) of \(rules.retries)" : "No retries left. The frame is set aside"
+                        ? "Retry \(attempt) of \(rules.retries)"
+                        : "No retries left, so Bullpen skips this frame"
                     note(
                         attempt <= rules.retries ? .retry : .setAside,
                         "Frame \(frame) failed: \(failure.sentence). \(next)")
@@ -733,7 +734,7 @@ public actor JobRun {
             try store.change(id) { $0.findings.failedTries = [frame: attempt] }
         }
         if try !store.finished(FrameSet([frame]), of: id, limit: 1).isEmpty {
-            note(.setAside, "The earlier version of frame \(frame) stays")
+            note(.setAside, "The previous version of frame \(frame) is kept")
         } else {
             try store.record(
                 FrameRecord(
@@ -929,7 +930,7 @@ public actor JobRun {
         }
         let isOne = files.count == 1
         return
-            "\(frames.count == 1 ? "Frame \(frames) is" : "Frames \(frames) are") rendered, but \(PlacementProblem.exists(files).there). Move \(isOne ? "that file" : "those files"), then resume. Or replace \(isOne ? "it and keep the previous version" : "them and keep the previous versions"):  bullpen resume \(id) --replace"
+            "\(frames.count == 1 ? "Frame \(frames) is" : "Frames \(frames) are") rendered, but \(PlacementProblem.exists(files).there). Move \(isOne ? "that file" : "those files") and resume the job, or replace \(isOne ? "it and keep the previous version" : "them and keep the previous versions"):  bullpen resume \(id) --replace"
     }
 
     /// Looks once, before the first frame, whether the folder has frames already that may get in the way.

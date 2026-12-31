@@ -10,25 +10,29 @@ struct TurnCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "turn", abstract: "Run your own script once the Mac has room.",
         discussion: """
-            Your script runs right here, with its own input, output and variables, and its exit code is what this command
-            returns. If Bullpen itself is the problem, it returns 125 and your script doesn't run.
+            Your script runs right here, with its own input, output and environment, and this command returns its exit \
+            code. If something goes wrong in Bullpen itself, it returns 125 and your script doesn't run.
 
               bullpen turn -- ./render.sh
 
-            Between two frames the script can call  bullpen checkpoint  to let a quick job go in.
+            If the script renders several frames, it can call bullpen checkpoint between them to let a quick job run.
             """)
 
-    @Option(name: .long, help: "What to call it. Usually the name of the script.") var name: String?
-    @Option(name: .long, help: "How long it takes, such as 40s or 2h, if you know.") var estimate: String?
-    @Option(name: .long, help: "How much memory it needs, such as 18GB, if you know.") var memory: String?
-    @Option(name: .long, help: "Start only after this job has ended. Can be given more than once.") var after:
+    @Option(name: .long, help: "Name of the job. Defaults to the name of the script.") var name: String?
+    @Option(name: .long, help: "Estimated duration, such as 40s or 2h, if you know it.") var estimate: String?
+    @Option(name: .long, help: "Memory the job needs, such as 18GB, if you know it.") var memory: String?
+    @Option(name: .long, help: "Start only after this job has ended. Repeat for multiple jobs.") var after:
         [Int] = []
     @Option(name: .long, help: "first, next, background, after:<job>, hold or automatic.") var priority:
         String?
-    @Flag(name: .long, help: "It mostly uses the CPU, so it can run beside a GPU job.") var cpu = false
-    @Flag(name: .long, help: "It mostly uses the GPU. That is what Bullpen expects, except for ffmpeg.")
+    @Flag(name: .long, help: "For scripts that mostly use the CPU, so they can run alongside a GPU job.")
+    var cpu = false
+    @Flag(
+        name: .long,
+        help: "For scripts that mostly use the GPU. This is the usual assumption, except for ffmpeg.")
     var gpu = false
-    @Flag(name: .long, help: "Never pause it, even if it calls bullpen checkpoint.") var noPauses = false
+    @Flag(name: .long, help: "Never pause this script, even if it calls bullpen checkpoint.") var noPauses =
+        false
     @OptionGroup var who: AsOption
     @Argument(parsing: .postTerminator, help: "Your command, after --.") var command: [String] = []
 
@@ -414,13 +418,13 @@ struct CheckpointCommand: AsyncParsableCommand {
         commandName: "checkpoint",
         abstract: "Call between frames to let a quick job run.",
         discussion: """
-            Returns when the script can continue: at once, or after the other job. If the job was cancelled it returns 6,
-            and the script should stop.
+            Returns when the script can continue, which is right away unless a quick job runs first. If the job was \
+            cancelled, it returns 6 and the script should stop.
 
-            It works inside a script that runs with  bullpen turn. Anywhere else it does nothing.
+            This only does something in a script that runs with bullpen turn.
             """)
 
-    @Option(name: .long, help: "The job, if it isn't the one this script runs in.") var job: Int?
+    @Option(name: .long, help: "The job, if it's not the one this script belongs to.") var job: Int?
 
     func run() async throws {
         let name = ProcessInfo.processInfo.environment["BULLPEN_JOB"]

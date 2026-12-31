@@ -29,7 +29,7 @@ public struct FrameProblem: Error, Hashable, Sendable, CustomStringConvertible {
         switch kind {
         case .missing: "Missing"
         case .unreadable(let reason): "Can't be read: \(reason)"
-        case .cutShort: "Cut short"
+        case .cutShort: "Incomplete"
         case .damaged(let detail): detail.prefix(1).uppercased() + detail.dropFirst()
         case .changing: "Still being written"
         case .wrongSize(let found, let expected): "\(found) instead of \(expected)"
@@ -40,7 +40,7 @@ public struct FrameProblem: Error, Hashable, Sendable, CustomStringConvertible {
         switch kind {
         case .missing: "\(file) is missing"
         case .unreadable(let reason): "\(file) can't be read: \(reason)"
-        case .cutShort: "\(file) is cut short"
+        case .cutShort: "\(file) is incomplete"
         case .damaged(let detail): "\(file) is damaged: \(detail)"
         case .changing: "\(file) is still being written"
         case .wrongSize(let found, let expected): "\(file) is \(found), expected \(expected)"

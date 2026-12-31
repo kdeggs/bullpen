@@ -34,7 +34,7 @@ public struct AppSetup: Sendable {
     public var obstacle: String? {
         guard release?.isInTemporaryPlace == true else { return nil }
         return
-            "Move Bullpen to the Applications folder first, and open it from there. Until then, macOS runs a new download from a temporary place, and the service needs one that stays."
+            "Move Bullpen to your Applications folder and open it from there. macOS is running this download from a temporary location, where the service can't be installed."
     }
 
     /// Installs the service, or starts the one that is installed. Goes on to the end once it has begun.

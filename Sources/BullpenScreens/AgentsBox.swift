@@ -139,8 +139,8 @@ struct GuideSheet: View {
     private var detail: String {
         guard ask.turnsOn else { return "Removing the guide also deletes your changes." }
         return replaces
-            ? "This replaces the file that is there now, which isn't kept."
-            : "This adds one file that new sessions can read. Turning the switch off removes it."
+            ? "This replaces the file that's there now, and the old one won't be kept."
+            : "This adds one file that new sessions can read, and turning the switch off removes it again."
     }
     private var action: String {
         ask.turnsOn

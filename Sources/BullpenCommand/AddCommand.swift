@@ -7,18 +7,18 @@ import Foundation
 struct RenderOptions: ParsableArguments {
     @Option(
         name: .customLong("to"),
-        help: "The output folder. A Blender scene names its own, if you leave this out.")
+        help: "The output folder. Without it, a Blender scene uses its own.")
     var folder: String?
     @Option(
         name: .long,
         help:
-            "A second folder, for example on another drive. Every finished frame is copied there and checked."
+            "A second folder, for example on another drive. Bullpen copies every finished frame there and checks the copy."
     )
     var copyTo: String?
     @Option(
         name: .long,
         help:
-            "Run this once after a job that has started ends, such as './done.sh {state} {folder}'. {state} is finished, failed or cancelled. It isn't run by a shell, and what it leaves in the background ends with it."
+            "Command to run once a job that has started ends, such as './done.sh {state} {folder}'. {state} is finished, failed or cancelled. It doesn't run in a shell, and anything it starts in the background ends with it."
     )
     var then: String?
     @Option(name: .long, help: "The frames to render, such as 1-240, 1,60,120 or 1-100x10.") var frames:
@@ -32,7 +32,7 @@ struct RenderOptions: ParsableArguments {
         Int?
     @Flag(
         name: .long,
-        help: "After the frames that come first, run the rest in the background.")
+        help: "Once the first frames are done, run the rest in the background.")
     var restInBackground = false
     @Option(
         name: .long,
@@ -40,16 +40,19 @@ struct RenderOptions: ParsableArguments {
             "Estimated job duration, such as 40s or 2h. Quick jobs can run between frames of a longer render."
     )
     var estimate: String?
-    @Option(name: .long, help: "How much memory it needs, such as 18GB, if you know.") var memory: String?
+    @Option(name: .long, help: "Memory the job needs, such as 18GB, if you know it.") var memory: String?
     @Option(name: .long, help: "first, next, background, after:<job>, hold or automatic.") var priority:
         String?
     @Option(name: .long, help: "A note for whoever picks up the job next.") var note: String?
-    @Flag(name: .long, help: "The command mostly uses the CPU. It can run alongside a GPU job.") var cpu =
+    @Flag(name: .long, help: "For commands that mostly use the CPU, so they can run alongside a GPU job.")
+    var cpu =
         false
-    @Flag(name: .long, help: "The command mostly uses the GPU. Bullpen usually assumes that.")
+    @Flag(name: .long, help: "For commands that mostly use the GPU. This is the usual assumption.")
     var gpu = false
-    @Flag(name: .long, help: "Never pause it between frames for another job.") var noPauses = false
-    @Flag(name: .long, help: "Replace frames that are in the output folder. The old ones are kept.")
+    @Flag(name: .long, help: "Never pause this job between frames for another one.") var noPauses = false
+    @Flag(
+        name: .long,
+        help: "Replace frames that are already in the output folder. The previous versions are kept.")
     var replace = false
 
     var options: JobOptions {
@@ -70,14 +73,14 @@ struct RenderOptions: ParsableArguments {
 
 /// What `add` and `run` have in common.
 struct NewJob: ParsableArguments {
-    @Option(name: .long, help: "What to call the job. Usually the name of the scene or script.") var name:
+    @Option(name: .long, help: "Name of the job. Defaults to the name of the scene or script.") var name:
         String?
     @OptionGroup var render: RenderOptions
     @Option(name: .long, help: "Start with the options of this preset. See: bullpen presets") var preset:
         String?
     @Option(
         name: .long,
-        help: "Take the options, and the command if there is none, from this job file in the project.")
+        help: "Use the options from this job file, and also its command if you don't give one.")
     var file: String?
     @Option(
         name: .long,
@@ -86,17 +89,17 @@ struct NewJob: ParsableArguments {
     @Option(
         name: .customLong("env"),
         help:
-            "Pass this environment variable to the job. Of those in your shell, only PATH is passed on by default."
+            "Pass this environment variable to the job. From your shell, only PATH is passed on by default."
     )
     var variables: [String] = []
     @Option(
         name: .long,
-        help: "Why it should go ahead of somebody else's job. The owner of this Mac reads it and decides.")
+        help: "Reason for going ahead of someone else's job, shown to the owner of this Mac.")
     var why: String?
     @OptionGroup var who: AsOption
     @Argument(
         parsing: .postTerminator,
-        help: "Your command, after --. With {frame} and {into} in it, it runs once for each frame.")
+        help: "Your command, after --. If it contains {frame} and {into}, it runs once for each frame.")
     var command: [String] = []
 
     /// With the options of the preset, if there is one. What is typed counts first, then the job file, then the preset.
@@ -180,10 +183,10 @@ struct AddCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "add", abstract: "Add a job to the queue.",
         discussion: """
-            The job belongs to Bullpen and goes on when you close this window.
+            Bullpen runs the job in the background, so it continues after you close this window.
 
               bullpen add -- blender -b opening.blend -a
-              bullpen add --frames 1-240 --to frames -- ./render.sh --frame {frame} --out {into}
+              bullpen add --frames 1-240 --to frames -- ./render.sh {frame} {into}
             """)
 
     @OptionGroup var new: NewJob
@@ -202,8 +205,8 @@ struct RunCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "run", abstract: "Queue a command and follow its progress and log.",
         discussion: """
-            The service runs the job, so closing this window doesn't stop it. Returns when the job ends or its test frames need
-            approval, and in a script also when it needs attention.
+            Bullpen runs the job in the background, so closing this window doesn't stop it. The command returns when the \
+            job ends or its test frames need approval. In a script, it also returns when the job needs attention.
 
               bullpen run -- blender -b opening.blend -a
             """)

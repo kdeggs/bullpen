@@ -33,7 +33,7 @@ struct Question: Equatable {
         (title, detail, yes, no) = ("Cancel \(job)?", loss, "Cancel Job", "Keep Job")
     }
     private static let stays =
-        "from Live, Frames, the history and the search. Rendered frames stay where they are, and Bullpen still uses the render times for estimates. This can't be undone."
+        "from Live, Frames, the history and search. Your rendered frames aren't deleted, and Bullpen still uses the render times for its estimates. This can't be undone."
     init(removing job: String) {
         title = "Remove \(job) from the history?"
         (detail, yes, no) = ("It disappears \(Self.stays)", "Remove Job", "Keep Job")
@@ -41,8 +41,10 @@ struct Question: Equatable {
     init(removing count: Int, olderThan days: Int?) {
         let jobs = Words.count(count, "job")
         title = "Remove \(jobs) from the history?"
-        let which = days.map { "They ended more than \($0) days ago" } ?? "These are all jobs that have ended"
-        detail = "\(which), whatever the filters show. They disappear \(Self.stays)"
+        let which =
+            days.map { "This includes every job that ended more than \($0) days ago" }
+            ?? "This includes every job that has ended"
+        detail = "\(which), no matter which filters are on. They disappear \(Self.stays)"
         (yes, no) = ("Remove \(Words.count(count, "Job"))", count == 1 ? "Keep Job" : "Keep Jobs")
     }
 
@@ -112,7 +114,7 @@ struct Question: Equatable {
     private static func isSure() -> Bool {
         let alert = NSAlert()
         alert.messageText = "A video is still exporting"
-        alert.informativeText = "Quitting cancels the export. Jobs in the queue keep running."
+        alert.informativeText = "If you quit now, the export is cancelled. Jobs in the queue keep running."
         alert.addButton(withTitle: "Keep Exporting")
         alert.addButton(withTitle: "Cancel Export and Quit")
         NSApplication.shared.activate()

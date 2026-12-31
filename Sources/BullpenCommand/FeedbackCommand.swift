@@ -4,9 +4,10 @@ import Foundation
 
 struct FeedbackCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "feedback", abstract: "Save a draft about something that is missing. Nothing is posted.",
+        commandName: "feedback",
+        abstract: "Save a draft about something that's missing. This doesn't post anything.",
         discussion: """
-            Without options it lists the drafts. The owner of the Mac reads a draft and decides whether to post it.
+            Without options, this lists the drafts. The owner of the Mac reads them and decides which ones to post.
 
               bullpen feedback --title "Read a frame list from a file" --tried "…" --missing "…" --instead "…"
               bullpen feedback 3
@@ -14,7 +15,7 @@ struct FeedbackCommand: AsyncParsableCommand {
             """)
 
     @Argument(help: "The number of a draft to show.") var draft: Int?
-    @Option(name: .long, help: "What is missing, in a few words.") var title: String?
+    @Option(name: .long, help: "What's missing, in a few words.") var title: String?
     @Option(name: .long, help: "What you were trying to do.") var tried: String?
     @Option(name: .long, help: "What was missing or got in the way.") var missing: String?
     @Option(name: .long, help: "What you did instead.") var instead: String?
@@ -32,11 +33,12 @@ struct FeedbackCommand: AsyncParsableCommand {
         if title != nil || tried != nil || missing != nil || instead != nil {
             guard let title, let tried, let missing else {
                 throw ValidationError(
-                    "A draft needs --title, --tried and --missing, so somebody can act on it")
+                    "A draft needs --title, --tried and --missing, so that someone can act on it")
             }
             guard [title, tried, missing, instead ?? ""].allSatisfy({ $0.count <= Redaction.longest }) else {
                 throw ValidationError(
-                    "Keep each part under \(Redaction.longest) characters. The first few lines say the most")
+                    "Keep each part under \(Redaction.longest) characters, and put the most important things first"
+                )
             }
             let project = Caller.project(of: FileManager.default.currentDirectoryPath)
             let clean = Redaction(project: project)
@@ -72,12 +74,12 @@ struct FeedbackCommand: AsyncParsableCommand {
             Out.line("\(style.good("Opened in the browser")) as a prefilled GitHub issue.")
             Out.line(
                 style.dim(
-                    "Issues can be public. Read it closely before you submit it, because names and paths can slip through."
+                    "Issues are public. Read it closely before you submit it, because names and paths can slip through."
                 ))
             Out.line("\(style.dim("To throw the draft away:  "))bullpen feedback --discard \(open)")
         } else if let discard {
             try box.remove(discard)
-            Out.line("Draft \(discard) is gone.")
+            Out.line("Deleted draft \(discard).")
         } else if let draft {
             let draft = try box.find(draft)
             if common.json { return try printJSON(draft) }

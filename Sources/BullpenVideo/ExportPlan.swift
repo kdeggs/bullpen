@@ -122,7 +122,10 @@ public struct ExportPlan: Hashable, Sendable {
         guard missing.isEmpty || repeatsMissing else {
             let words =
                 missing.count == 1 ? "Frame \(missing[0]) is missing" : "\(missing.count) frames are missing"
-            throw Failure("\(words). Render them first, or fill the gaps with repeated frames")
+            let isOne = missing.count == 1
+            throw Failure(
+                "\(words). Render \(isOne ? "it" : "them") first, or fill the \(isOne ? "gap" : "gaps") with repeated frames"
+            )
         }
         guard audioExcess == nil || audioEnd != nil else {
             throw Failure(

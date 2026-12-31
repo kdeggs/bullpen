@@ -5,7 +5,7 @@ import Foundation
 
 struct SpaceCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "space", abstract: "Show how much room the frames of each job take.",
+        commandName: "space", abstract: "Show how much disk space the frames of each job take up.",
         discussion: "To move old frames to the Trash:  bullpen trash <job>")
     @OptionGroup var common: Common
 
@@ -43,8 +43,8 @@ struct TrashCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "trash", abstract: "Move the frames of a job that has ended to the Trash.",
         discussion: """
-            Files that were changed since the render stay in place, and the job stays in the history. Previous versions of
-            the frames go too. With --replaced, only those go.
+            This also moves the previous versions of the frames. With --replaced, it moves only those. Files that were \
+            changed after rendering are left where they are, and the job stays in the history.
             """)
     @OptionGroup var job: JobArgument
     @Flag(name: .long, help: "Move only previous versions to the Trash.") var replaced = false

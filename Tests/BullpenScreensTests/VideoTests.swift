@@ -75,7 +75,7 @@ final class VideoTests {
         #expect(try export.plan().missing == [7])
         #expect(ExportScreen.held(try export.plan()) == "The video repeats frame 6 for 7.")
         export.frames = "20-30"
-        #expect(ExportScreen.held(try export.plan()) == "None of the frames in this range is in the folder.")
+        #expect(ExportScreen.held(try export.plan()) == "None of the frames in this range are in the folder.")
         export.frames = "1-12"
         #expect(!export.knowsRate, "nobody has said what it is, so the screen asks to check it")
         #expect(export.typed()?.contains("--missing") == false)
@@ -96,7 +96,7 @@ final class VideoTests {
         }
         export.start()
         await export.wait()
-        #expect(export.problem?.contains("exists already") == true)
+        #expect(export.problem?.contains("already exists") == true)
         for wrong in ["", "x", "0"] {
             export.fps = wrong
             #expect(throws: (any Error).self) { _ = try export.plan() }

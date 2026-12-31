@@ -637,7 +637,7 @@ struct DeskTests {
             add(name) { ($0.name, $0.command, $0.frames) = (name, ["Sampler", "x.json"], FrameSet(1...9)) }
         }
         try write("1.0")
-        #expect(await problem(sampler("early"))?.message.contains("runs as a whole command") == true)
+        #expect(await problem(sampler("early"))?.message.contains("runs as one command") == true)
         for sender in [nil, me, Sender(name: "Script")] {
             let refused = await problem(PluginsAsk(add: mine.path, sender: sender))
             #expect(
@@ -905,13 +905,13 @@ struct DeskTests {
             }
         }
         let words =
-            "The output folder has 2 files with frame numbers of this job already, such as shot_0005.png. They stay, and Bullpen asks before it replaces any of them"
+            "The output folder already has 2 files with frame numbers from this job, such as shot_0005.png. Bullpen will ask you before replacing any of them"
         #expect(try await client.ask(PreviewAsk(job: ask())).framesThere == words)
         let job = try await client.ask(ask())
         #expect(job.details?.warnings == [words])
         try store.change(job.job) { $0.findings.inTheWay = FrameSet([5]) }
         let now = try await client.ask(ShowAsk(job: job.job)).details?.warnings
-        #expect(now?.count == 1 && now?[0].hasPrefix("Frame 5 is rendered and waits") == true, "\(now ?? [])")
+        #expect(now?.count == 1 && now?[0].hasPrefix("Frame 5 is rendered but waits") == true, "\(now ?? [])")
         // What the scene itself gives reason to say, until the job is over.
         var facts = SceneFacts()
         facts.unbaked = ["Cape"]
@@ -1080,7 +1080,7 @@ struct DeskTests {
                 add("a") {
                     $0.command = ["./export.sh"]
                     $0.frames = FrameSet([1])
-                })?.contains("To use a frame range, give the command for one frame too") == true)
+                })?.contains("To use a frame range, also give the command for a single frame") == true)
         #expect(
             await problem(add("a") { $0.frameCommand = ["render", "{into}"] })?.contains("{frame}") == true)
         #expect(

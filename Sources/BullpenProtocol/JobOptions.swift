@@ -159,7 +159,7 @@ public struct JobOptions: Codable, Hashable, Sendable {
             ask.everyNth = every
         }
         guard restInBackground != true || testFrames != nil || firstFrames != nil || every != nil else {
-            throw Problem(.badRequest, "Say which frames come first, so that it is clear what the rest is")
+            throw Problem(.badRequest, "Say which frames come first, so that Bullpen knows what the rest is")
         }
         ask.restInBackground = restInBackground == true ? true : nil
         ask.expectedSeconds = try estimate.map(Self.seconds)

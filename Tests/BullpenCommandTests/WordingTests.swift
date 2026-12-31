@@ -38,8 +38,10 @@ struct WordingTests {
         #expect(lines[2] == "Yesterday" && lines.count == 6 && lines[5].contains("5 older jobs"))
         let none = HistoryAsk.Answer(version: "1", jobs: [], count: 0, submitters: [])
         #expect(HistoryCommand.text(none, plain, isFiltered: true) == "No job matches.")
-        #expect(HistoryCommand.text(none, plain, isFiltered: false) == "No job has ended yet.")
-        #expect(HistoryCommand.text(.init(jobs: 1)) == "1 job removed from the history. Their frames stay.")
+        #expect(HistoryCommand.text(none, plain, isFiltered: false) == "No jobs have ended yet.")
+        #expect(
+            HistoryCommand.text(.init(jobs: 1))
+                == "1 job removed from the history. Their frames weren't deleted.")
         #expect(HistoryCommand.day("2026-02-30") == nil && HistoryCommand.day("2026-2-3") == nil)
         #expect(HistoryCommand.day("2026-02-28") != nil)
         for wrong in [
@@ -202,7 +204,7 @@ struct WordingTests {
                 == "Updated to version 1.1.0. One and Two resume by themselves.")
         #expect(
             UpdateCommand.end(progress(.undone), plain)
-                == "Version 1.1.0 didn't start, so version 1.0.0 runs again, with the same queue.\n  Log           bullpen service log"
+                == "Version 1.1.0 didn't start, so Bullpen went back to version 1.0.0 with the same queue.\n  Log           bullpen service log"
         )
         #expect(
             UpdateCommand.end(
@@ -210,13 +212,15 @@ struct WordingTests {
                 == "Version 1.1.0 wasn't installed. Apple hasn't checked the download, so nothing was installed."
         )
         #expect(
-            UpdateCommand.end(progress(.calledOff), plain) == "The update is cancelled. Nothing was changed.")
+            UpdateCommand.end(progress(.calledOff), plain)
+                == "The update is cancelled, and nothing was changed.")
         let asked = ChangeRequest(
             id: 4, state: .expired, kind: .update, job: .noJob, name: "Bullpen 1.1.0", version: "1.1.0",
             requestedBy: "Codex", at: Date(), answeredAt: Date())
         #expect(
             RequestsCommand.text(.init(open: [], answered: [asked]), plain).contains(
-                "Over, because that version is installed or isn't offered any more. Install Bullpen 1.1.0?"))
+                "Closed, because that version is already installed or no longer available. Install Bullpen 1.1.0?"
+            ))
     }
 
     @Test("Every setting stands apart from its value, however long its name is")
@@ -276,7 +280,7 @@ struct WordingTests {
             question(.byHand(.after(JobID(2))), ahead: "Logo")
                 == "Move Shot right behind Title, ahead of Logo?")
         #expect(question(.background, ahead: nil) == "Run Shot only when nothing else can?")
-        #expect(question(.byHand(.hold), ahead: nil) == "Hold Shot until somebody starts it?")
+        #expect(question(.byHand(.hold), ahead: nil) == "Hold Shot until someone starts it?")
         #expect(question(.automatic, ahead: nil) == "Let Bullpen find the place of Shot?")
     }
 
@@ -299,7 +303,7 @@ struct WordingTests {
                 scene.olderFrames = try? FrameSet(parsing: "1-61")
                 scene.uncheckedFiles = 1
                 details.scene = scene
-                details.warnings = ["The output folder is temporary. macOS may delete the frames"]
+                details.warnings = ["The output folder is temporary, so macOS may delete the frames"]
                 $0.details = details
             }, plain, now: added)
         for line in [
@@ -310,7 +314,7 @@ struct WordingTests {
             "  Linked files  1 file couldn't be read, so changes in it go unnoticed",
             "  Time left     Estimated 2 h 45 min to 3 h, based on recent frames",
             "  Next          Pauses after this frame for job 15", "Follow the log:   bullpen log 12 --follow",
-            "  Warning       The output folder is temporary. macOS may delete the frames",
+            "  Warning       The output folder is temporary, so macOS may delete the frames",
         ] { #expect(text.split(separator: "\n").contains(Substring(line)), "\(line)") }
     }
 
@@ -403,7 +407,7 @@ struct WordingTests {
         var report = RemovalReport()
         #expect(
             UninstallCommand.words(for: report, home: home)
-                == ["Bullpen is uninstalled. Rendered frames are where they were."])
+                == ["Bullpen is uninstalled. Your rendered frames weren't touched."])
         report.foldersWithFrames = (1...12).map { "/shots/\($0)" }
         report.scripts = [
             .init(job: JobID(3), name: "export.sh", isRunning: true),
@@ -453,6 +457,18 @@ struct WordingTests {
         #expect(
             claude.contains("sandbox.network.allowUnixSockets") && claude.contains("/tmp/none/bullpend.sock"))
         #expect(explain(.notAllowed, ["CODEX_SANDBOX": "seatbelt"]).contains("outside the sandbox"))
+    }
+}
+
+@Suite("Help texts")
+struct HelpTests {
+    @Test("Each place in the queue has a line of its own in the help, and none is longer than the window")
+    func places() {
+        let lines = PriorityCommand.helpMessage(columns: 80).split(separator: "\n")
+        for place in ["first", "next", "after:12", "background", "hold", "automatic"] {
+            #expect(lines.count { $0.hasPrefix(place + "  ") } == 1, "\(place)")
+        }
+        #expect(lines.allSatisfy { $0.count <= 80 || $0.hasPrefix("USAGE") })
     }
 }
 

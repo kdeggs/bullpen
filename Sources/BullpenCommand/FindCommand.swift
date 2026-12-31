@@ -4,14 +4,15 @@ import Foundation
 
 struct FindCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "find", abstract: "Find jobs by name, sender, folder or command, and frames by number.",
+        commandName: "find",
+        abstract: "Find jobs by name, submitter, folder or command, and frames by number.",
         discussion: """
-            Also finds jobs that ended long ago.
+            This also finds jobs that ended long ago.
 
               bullpen find opening
               bullpen find opening 88
             """)
-    @Argument(help: "Words that the job has to have, and the number of a frame.") var words: [String]
+    @Argument(help: "Words to look for, and the number of a frame.") var words: [String]
     @OptionGroup var common: Common
 
     func run() async throws {

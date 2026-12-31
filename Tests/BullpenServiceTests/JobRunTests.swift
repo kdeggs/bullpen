@@ -441,7 +441,7 @@ struct JobRunTests {
         guard case .inTheWay(let reason) = await run(job, worker) else { return #expect(Bool(false)) }
         #expect(
             reason
-                == "Frame 2 is rendered, but 2.png exists already. Move that file, then resume. Or replace it and keep the previous version:  bullpen resume \(job) --replace"
+                == "Frame 2 is rendered, but 2.png already exists. Move that file and resume the job, or replace it and keep the previous version:  bullpen resume \(job) --replace"
         )
         #expect(await worker.rendered == [1, 2, 3], "nobody has to come back in the night")
         #expect(try Data(contentsOf: output.appending(path: "2.png")) == Data("mine".utf8))
@@ -466,7 +466,7 @@ struct JobRunTests {
         guard case .inTheWay(let reason) = await run(job, worker) else { return #expect(Bool(false)) }
         #expect(
             reason.hasPrefix(
-                "Frames 1,3 are rendered, but 2 files with the same names exist already, starting with 1.png. Move those files"
+                "Frames 1,3 are rendered, but 2 files with the same names already exist, starting with 1.png. Move those files"
             ))
         try store.change(job) { $0.request.replaces = true }
         #expect(await run(job, worker) == .finished)
@@ -595,7 +595,7 @@ struct JobRunTests {
         let job = try add()
         let worker = PretendWorker()
         await worker.always(2, .crash)
-        #expect(await run(job, worker) == .failed("Frame 2 failed. All other frames finished"))
+        #expect(await run(job, worker) == .failed("Frame 2 failed, but all the others finished"))
         #expect(await worker.rendered.filter { $0 == 2 }.count == 4)
         #expect(files == ["1.png", "3.png"])
     }

@@ -15,12 +15,12 @@ enum Describe {
         switch job.state {
         case .rendering: sentences.append("It is starting now.")
         case .waiting: sentences.append((job.reason ?? "It is waiting") + ".")
-        case .held: sentences.append("It is on hold. To start it:  bullpen resume \(job.job)")
+        case .held: sentences.append("It's on hold. To start it:  bullpen resume \(job.job)")
         default: break
         }
         if let request = job.request {
             sentences.append(
-                "Going ahead of somebody else's job needs approval. Request \(request) waits for the owner of this Mac."
+                "Going ahead of someone else's job needs approval. Request \(request) is waiting for the owner of this Mac."
             )
         }
         if let left = job.timeLeft {
@@ -61,7 +61,7 @@ enum Describe {
                 + (failed.map { style.bad(" Failed: \($0).") } ?? "")
         case .paused, .held:
             return
-                "\(style.warn("Paused.")) \(job.name)\(job.reason.map { ": \($0)" } ?? " waits until somebody resumes it")"
+                "\(style.warn("Paused.")) \(job.name)\(job.reason.map { ": \($0)" } ?? " waits until someone resumes it")"
         case .waiting where job.needsAnswer == true:
             // Some reasons begin with the same words.
             let reason = job.reason.map { $0.hasPrefix("Can't start. ") ? String($0.dropFirst(13)) : $0 }

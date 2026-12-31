@@ -153,7 +153,8 @@ struct Patience {
         tries += 1
         if tries == 3 {
             Out.aside(
-                style.warn("The Bullpen service doesn't answer. It may be restarting, so this tries again."))
+                style.warn(
+                    "The Bullpen service isn't answering. It may be restarting, so this will try again."))
         }
         try await Task.sleep(for: .seconds(1))
     }
@@ -204,7 +205,8 @@ enum Service {
                 ? "The Bullpen service isn't running. To start it:  bullpen service restart"
                 : "The Bullpen service isn't installed. To install it:  bullpen service install"
         case .notAllowed:
-            let start = "This program isn't allowed to reach the Bullpen service. A sandbox keeps it out."
+            let start =
+                "This program isn't allowed to reach the Bullpen service, because it runs in a sandbox."
             switch Caller.agent(in: environment)?.name {
             case "Claude Code":
                 return start

@@ -10,7 +10,7 @@ struct FrameProblemTests {
             FrameProblem(file: "shot_0095.png", kind: kind).description
         }
         #expect(text(.missing) == "shot_0095.png is missing")
-        #expect(text(.cutShort) == "shot_0095.png is cut short")
+        #expect(text(.cutShort) == "shot_0095.png is incomplete")
         #expect(
             text(.unreadable(systemReason(5))) == "shot_0095.png can't be read: the drive isn't responding")
         let sizes = FrameProblem.Kind.wrongSize(

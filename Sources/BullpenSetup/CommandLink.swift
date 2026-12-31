@@ -44,7 +44,7 @@ public struct CommandLink: Sendable {
         switch state {
         case .foreign:
             throw ServiceAgent.Failure(
-                description: "Another program is at \(path), so it stays. Move it away first")
+                description: "There's already another program at \(path). Move it somewhere else first")
         case .fromSource: return
         case .off, .on, .otherCopy: break
         }

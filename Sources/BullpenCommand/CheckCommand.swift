@@ -8,11 +8,12 @@ struct CheckCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "check", abstract: "Check rendered frames for problems.",
         discussion: """
-            Reads every frame of the numbered image sequences in a folder, and changes nothing. The service isn't needed.
-            It flags damaged files, wrong sizes, transparent or solid frames, sudden jumps and slow frames. Whether one of
-            them is wrong is for you to say.
+            Reads every frame of the numbered image sequences in a folder and flags damaged files, wrong sizes, \
+            transparent or solid frames, sudden jumps and slow frames. A flag is a hint, so look at the frame before you \
+            decide. Nothing is changed, and it also works without the background service.
 
-            It looks for gaps between the first and the last frame it finds. It can't know which frames should be there.
+            It also looks for gaps between the first and the last frame it finds, but it can't know whether frames are \
+            missing before or after those.
 
               bullpen check ~/Renders/opening
 

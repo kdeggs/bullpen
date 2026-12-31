@@ -475,7 +475,7 @@ public actor Desk {
         guard !job.isWhole, !job.request.isTurn else {
             throw Problem(
                 .notPossibleNow,
-                "\(job.request.name) runs as a whole command, so single frames can't be re-rendered")
+                "\(job.request.name) runs as one command, so single frames can't be re-rendered")
         }
         // A marked frame can be gone since.
         let frames = try ask.frames ?? store.marked(of: job.id).intersection(rendered(job.id))
@@ -550,7 +550,7 @@ public actor Desk {
                 let tests = job.request.testFrames ?? FrameSet()
                 throw Problem(
                     .sceneChanged,
-                    "The scene or a file it uses has changed since the test frames of \(job.request.name), and the rest would render from it as it is now. For new test frames:  bullpen rerender \(ask.job) \(tests). To go on anyway:  bullpen approve \(ask.job) --changed-scene"
+                    "The scene, or a file it uses, has changed since the test frames of \(job.request.name) were rendered. If you go on, the rest will render from the new version. For new test frames:  bullpen rerender \(ask.job) \(tests). To approve it anyway:  bullpen approve \(ask.job) --changed-scene"
                 )
             }
             try await engine.approve(ask.job)
@@ -681,7 +681,7 @@ public actor Desk {
             ] where value != nil {
                 throw Problem(
                     .badRequest,
-                    "This runs as a whole command. To use \(name), give the command for one frame too"
+                    "This runs as one command. To use \(name), also give the command for a single frame"
                 )
             }
         }
@@ -720,7 +720,7 @@ public actor Desk {
         if ask.restInBackground == true {
             guard ask.testFrames != nil || ask.firstFrames != nil || ask.everyNth != nil else {
                 throw Problem(
-                    .badRequest, "Say which frames come first, so that it is clear what the rest is")
+                    .badRequest, "Say which frames come first, so that Bullpen knows what the rest is")
             }
             request.restInBackground = true
         }
@@ -914,7 +914,7 @@ public actor Desk {
                 guard name != "look-for-updates" || value == "off" || ask.sender?.isPerson == true else {
                     throw Problem(
                         .needsApproval,
-                        "Only the owner of this Mac decides whether Bullpen asks GitHub for new versions. They can turn it on in Settings of the app"
+                        "Only the owner of this Mac decides whether Bullpen checks GitHub for updates. They can turn it on in the app, under Settings"
                     )
                 }
                 try await engine.set(name, to: value, isOwner: ask.sender?.isPerson == true)
@@ -1001,7 +1001,7 @@ public actor Desk {
             guard ask.sender?.isPerson == true else {
                 throw Problem(
                     .needsApproval,
-                    "Only the owner of this Mac can remove a plug-in: in Settings of the app, or in Terminal with  "
+                    "Only the owner of this Mac can remove a plug-in, either in the app under Settings or in Terminal with  "
                         + "bullpen plugins remove \(CommandLineText.quoted([name]))")
             }
             return answer(
@@ -1060,7 +1060,7 @@ public actor Desk {
 
     private func remove(_ ask: RemoveAsk) throws -> RemoveAsk.Answer {
         guard ask.sender.isPerson == true else {
-            throw Problem(.needsApproval, "Only the owner of this Mac removes jobs from the history")
+            throw Problem(.needsApproval, "Only the owner of this Mac can remove jobs from the history")
         }
         let jobs: [JobRecord]
         switch (ask.job, ask.before) {

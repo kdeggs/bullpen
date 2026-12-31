@@ -150,7 +150,7 @@ struct CommandLinkTests {
         await #expect(throws: ServiceAgent.Failure.self) { try await source.start() }
         #expect(try setup("Applications").hasPrograms && setup("Applications").obstacle == nil)
         let download = try setup("AppTranslocation/one/d")
-        #expect(download.obstacle?.contains("Move Bullpen to the Applications folder") == true)
+        #expect(download.obstacle?.contains("Move Bullpen to your Applications folder") == true)
         await #expect(throws: ServiceAgent.Failure.self) { try await download.start() }
         await #expect(throws: ServiceAgent.Failure.self) { try await download.connect { _ in } }
         #expect(!FileManager.default.fileExists(atPath: agents.path), "nothing was installed")

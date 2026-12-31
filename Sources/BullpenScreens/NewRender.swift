@@ -27,10 +27,11 @@ struct NewRender: Equatable {
         var detail: String {
             switch self {
             case .automatic:
-                "Bullpen runs it alongside other jobs when the GPU and memory allow."
-            case .first: "Another render may pause after its current frame to let this job run."
-            case .background: "Pauses between frames for any other job, and resumes when the Mac is free."
-            case .manual: "Stays where you put it. Automatic jobs are scheduled around it."
+                "Runs alongside other jobs whenever the GPU and memory allow it."
+            case .first: "Another render may pause after its current frame to make room for this job."
+            case .background:
+                "Pauses between frames whenever another job needs the Mac, and continues once it's free again."
+            case .manual: "Stays exactly where you put it, and automatic jobs are scheduled around it."
             }
         }
     }
@@ -236,10 +237,11 @@ struct NewRender: Equatable {
     func jobFile(in directory: String) throws -> JobOptions {
         let (words, runsIn) = try program()
         guard waitsFor == nil else {
-            throw Incomplete(sentence: "A job file can't wait for one job. Choose None under Wait for")
+            throw Incomplete(sentence: "A job file can't wait for a specific job, so set Wait for to None")
         }
         if priority == .manual, case .byHand(.after) = place {
-            throw Incomplete(sentence: "A job file can't stand behind one job. Choose another place")
+            throw Incomplete(
+                sentence: "A job file can't go behind a specific job, so choose another place in the queue")
         }
         guard source != .command || runsIn == directory else {
             throw Incomplete(sentence: "Save it in the folder that the command runs in")
@@ -276,7 +278,7 @@ struct NewRender: Equatable {
             let video = Self.whole(video)
             guard !FileManager.default.fileExists(atPath: video) else {
                 throw Incomplete(
-                    sentence: "There is a file with the name of the video already. Choose another name")
+                    sentence: "There's already a file with that name, so choose another one")
             }
             // Never over a file that is there. Players expect this pixel format.
             var words = ["ffmpeg", "-n", "-framerate", frameRate, "-start_number", number, "-i", pattern]

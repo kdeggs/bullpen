@@ -61,7 +61,7 @@ Your program runs the script itself, and Bullpen only says when:
 1. `turn` puts it in line and answers with the job.
 2. `turn_wait` answers once there is room. With `"may_run": false` the job was cancelled, and the script must not run.
 3. Run the script, and name its process with `turn_started`. Its place then stays taken for as long as it runs, even if your program goes away.
-4. `turn_cancelled` answers with `"may_run": false` if somebody cancels it meanwhile, so that you can stop the script. It also answers when the turn ends.
+4. `turn_cancelled` answers with `"may_run": false` if someone cancels it meanwhile, so that you can stop the script. It also answers when the turn ends.
 5. `turn_checkpoint`, between two frames, gives the place away if another job needs it and answers when it is back. Any program may ask this, also over another connection.
 6. `turn_end` says how it ended, with `exit_code`.
 
@@ -69,13 +69,13 @@ A script that runs inside a job already has that job's number in the variable `B
 
 The turn belongs to the connection that asked for it, and only that one can use the other questions about it, apart from `turn_checkpoint`. When it closes, the turn ends with the script, or at once if none was named.
 
-A script goes on while the service restarts, and keeps its place. Connect again from the same program, name the script again with `turn_started` before you ask for anything else, and send `turn_end` when it has ended. `show` tells you if somebody cancelled it meanwhile. If the connection breaks while `turn_checkpoint` waits, connect and ask it again before the script goes on, because another job may have the place by then. If you asked for a turn, or for a step inside a job, and the connection broke before the answer, ask for it again.
+A script keeps running while the service restarts, and it keeps its place. Connect again from the same program, name the script again with `turn_started` before you ask for anything else, and send `turn_end` when it has ended. `show` tells you if someone cancelled it meanwhile. If the connection breaks while `turn_checkpoint` waits, connect and ask it again before the script goes on, because another job may have the place by then. If you asked for a turn, or for a step inside a job, and the connection broke before the answer, ask for it again.
 
 ### Who is asking
 
 `add`, `control`, `priority`, `note` and `turn` carry a `sender`: a `name`, and the `project` folder if there is one. The same name in the same project counts as the same sender. Without a project, only the same `session` does. `"is_person": true` stands for the owner of the Mac, who may change every job. This prevents mistakes between agents of one person. It isn't a security barrier.
 
-`control` and `priority` about somebody else's job, or going ahead of one, are kept as a request. The service refuses with `needs_approval`, and `request` in the problem is its number. `why` tells the owner the reason. `add` puts the job in its usual place and names the request in the answer. A request ends when its job does, or the job it would go ahead of or stand behind. `status` lists the open ones in `requests`.
+`control` and `priority` about someone else's job, or going ahead of one, are kept as a request. The service refuses with `needs_approval`, and `request` in the problem is its number. `why` tells the owner the reason. `add` puts the job in its usual place and names the request in the answer. A request ends when its job does, or the job it would go ahead of or stand behind. `status` lists the open ones in `requests`.
 
 ## Rules
 

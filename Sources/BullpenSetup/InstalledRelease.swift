@@ -80,11 +80,11 @@ public struct InstalledRelease: Hashable, Sendable {
         let folder = app.deletingLastPathComponent().path(percentEncoded: false)
         guard !isInTemporaryPlace else {
             return
-                "macOS keeps Bullpen in a temporary place, because it hasn't been moved since the download. Move it to the Applications folder of your home folder, and open it from there. It then shows how to connect it again."
+                "macOS is running Bullpen from a temporary location, because it hasn't been moved since the download. Move it to the Applications folder in your home folder and open it from there. Bullpen then shows how to connect it again."
         }
         guard access(folder, W_OK) == 0, access(app.path(percentEncoded: false), W_OK) == 0 else {
             return
-                "Bullpen is in a folder this account can't change. Move it to the Applications folder of your home folder, or ask whoever manages this Mac."
+                "Bullpen is in a folder this account can't change. Move it to the Applications folder in your home folder, or ask whoever manages this Mac."
         }
         return nil
     }

@@ -16,7 +16,7 @@ public struct BlenderCommand: Hashable, Sendable {
         public var sentence: String {
             switch self {
             case .noFramesAsked:
-                "This Blender command doesn't render frames by itself. Add -a or -f, or give the command for one frame"
+                "This Blender command doesn't render any frames. Add -a or -f, or give the command for a single frame"
             case .relativeFrame(let text):
                 "Bullpen can't tell which frame -f \(text) means. Use the frame's number"
             case .missingValue(let option): "\(option) needs a value"

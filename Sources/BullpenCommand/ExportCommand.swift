@@ -10,13 +10,13 @@ struct ExportCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "export", abstract: "Export video from an image sequence.",
         discussion: """
-            Works with any numbered image sequence, and uses the encoders built into macOS. Each video is opened again to
-            check its frame count and size.
+            Works with any numbered image sequence and uses the encoders built into macOS. Bullpen opens each video \
+            again to check its frame count and size.
 
               bullpen export ~/Renders/opening --fps 24 --format h264:1080p,prores
 
-            Formats: h264, hevc (10-bit color) and prores (422 HQ). Add :4k, :1080p or :720p for
-            that size. Without one, the video is as large as the frames.
+            Formats: h264, hevc (10-bit color) and prores (422 HQ). Add :4k, :1080p or :720p to change the size. \
+            Otherwise the video is as large as the frames.
             """)
     enum Missing: String, ExpressibleByArgument, CaseIterable { case `repeat` }
 
@@ -116,7 +116,7 @@ struct ExportCommand: AsyncParsableCommand {
             )
         }
         guard let perSecond = fps ?? job?.details?.scene?.fps, let rate = FrameRate(perSecond) else {
-            throw Problem(.badRequest, "Specify a frame rate, such as --fps 24")
+            throw Problem(.badRequest, "Add a frame rate, such as --fps 24")
         }
         let wanted: [Int]
         if let frames {

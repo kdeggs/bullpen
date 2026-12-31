@@ -23,11 +23,11 @@ struct PluginsBox: View {
         var detail: String {
             switch self {
             case .add(let plugin, let folder, let old):
-                "This plug-in is a program that will run on this Mac, under your account. Add it only if you trust where it comes from.\n\nIt \(plugin.does)."
-                    + (old == nil ? "" : " The old version isn't kept.")
+                "A plug-in is a program that runs on this Mac under your account, so only add it if you trust where it comes from.\n\nIt \(plugin.does)."
+                    + (old == nil ? "" : " The old version won't be kept.")
                     + "\n\n\((folder as NSString).abbreviatingWithTildeInPath)"
             case .remove(let plugin):
-                "New jobs with \(plugin.programs.joined(separator: ", ")) won't render frame by frame any more. Rendered frames stay."
+                "New jobs with \(plugin.programs.joined(separator: ", ")) won't render frame by frame any more. The frames you've already rendered aren't affected."
             }
         }
         var action: String {

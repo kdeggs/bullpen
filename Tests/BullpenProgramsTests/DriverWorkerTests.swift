@@ -194,7 +194,7 @@ struct DriverWorkerTests {
         )
         let warnings = try await worker.open().warnings
         #expect(warnings.count == 3)
-        #expect(warnings[0].hasPrefix("File Output nodes of this scene also save to /masks"))
+        #expect(warnings[0].hasPrefix("This scene also has File Output nodes that save to /masks"))
         #expect(warnings[1].contains("isn't baked: Cape, Fire, Rain and 1 more. "))
         #expect(warnings[2].contains("Blender isn't set up for it"))
         await worker.close()

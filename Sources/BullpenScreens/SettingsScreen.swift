@@ -85,10 +85,10 @@ struct SettingsScreen: View {
                     "memory-free", from: Limits.leastMemoryToKeepFree,
                     to: (queue.mac?.memoryTotalBytes).map(Limits.mostMemoryToKeepFree), step: 1, 1024),
                 "Free memory to keep",
-                "Jobs wait if starting them would leave less")
+                "Jobs wait when starting them would leave less than this")
             number(
                 .gigabytes("disk-free", step: 10, 1000), "Free disk space to keep",
-                "Jobs pause while the drive for their frames has less")
+                "Jobs pause when the drive they save to has less than this")
         }
     }
 
@@ -122,7 +122,7 @@ struct SettingsScreen: View {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Light(kind: .look)
                     Text(
-                        "Heavy scenes together can overload the GPU. If macOS resets it, Bullpen goes back to one job."
+                        "Two heavy scenes at once can overload the GPU. If macOS has to reset it, Bullpen goes back to one job at a time."
                     )
                     .font(.small).fixedSize(horizontal: false, vertical: true)
                 }
@@ -132,8 +132,8 @@ struct SettingsScreen: View {
     }
 
     static func gpuWords(_ mac: MacReport?, most: Int) -> String {
-        let reset = mac?.gpuResetAt.map { "The GPU was reset last \(Reading.day($0))" }
-        return ["Up to \(most) can share the GPU, and each gets slower", reset].compactMap(\.self).joined(
+        let reset = mac?.gpuResetAt.map { "The last GPU reset was \(Reading.day($0))" }
+        return ["Up to \(most) can share the GPU, but each one gets slower", reset].compactMap(\.self).joined(
             separator: ". ")
     }
     static func priceOfMore(resetWait: String?) -> String {
@@ -142,7 +142,7 @@ struct SettingsScreen: View {
                 "waits \(Words.length($0)) and "
             } ?? ""
         return
-            "They share one GPU, so each of them gets slower. If the GPU is overloaded, macOS resets it. The screen can freeze for a moment, and the frames that were rendering are lost. Bullpen then \(wait)goes back to one GPU job at a time, and renders those frames again."
+            "The two jobs share one GPU, so each of them gets slower. If that's too much for the GPU, macOS resets it: the screen can freeze for a moment, and you lose the frames that were rendering. Bullpen then \(wait)goes back to one GPU job at a time and renders those frames again."
     }
 
     private var activity: some View {
@@ -175,7 +175,7 @@ struct SettingsScreen: View {
         SettingsBox(title: "Output") {
             if queue.settings.isEmpty { AfterAMoment { VStack(spacing: 0) { SkeletonLines(count: 1) } } }
             choice(
-                "frames-go-to", "Frames go to", "For a job that names no folder",
+                "frames-go-to", "Frames go to", "For jobs without an output folder",
                 [
                     ("scene", "As set in the scene"), ("project", "Renders, next to the project"),
                     ("", "One folder"),
@@ -202,7 +202,7 @@ struct SettingsScreen: View {
                 "Can run between two frames of a longer render")
             number(
                 .minutes("quick-share", in: 0...60), "Time for quick jobs",
-                "Out of every hour of a longer render")
+                "Per hour of a longer render")
             if let hours = queue.settings["hours"] { HoursLine(value: hours.value) { change("hours", $0) } }
         }
     }
@@ -212,7 +212,7 @@ struct SettingsScreen: View {
             if queue.settings.isEmpty { AfterAMoment { VStack(spacing: 0) { SkeletonLines(count: 4) } } }
             number(
                 .count("retries", in: 0...20), "Retries for a failed frame",
-                "Then the frame is set aside. Three failed frames in a row end the job")
+                "After that, Bullpen skips the frame. Three failed frames in a row end the job")
             if let flagged = queue.settings["rerender-flagged"] {
                 line(
                     "Re-render flagged frames",
@@ -229,13 +229,13 @@ struct SettingsScreen: View {
                     read: { $0 == "always" ? 0 : Double($0.dropLast()) },
                     write: { $0 == 0 ? "always" : "\(Int($0))d" }), "Keep previous versions of frames",
                 queue.settings["keep-replaced"]?.value == "always"
-                    ? "Set to 0 to keep them until you delete them" : "Then they go to the Trash")
+                    ? "Set to 0 to keep them until you delete them" : "After that, they go to the Trash")
             number(
                 .init(
                     name: "reset-wait", step: 1, range: 0...60, unit: "min",
                     read: { $0 == "off" ? 0 : TypedAmount.seconds($0).map { $0 / 60 } },
                     write: { $0 == 0 ? "off" : "\(Int($0))m" }), "Wait after a GPU reset",
-                "Then one GPU job runs at a time")
+                "After that, only one GPU job runs at a time")
         }
     }
 
@@ -511,7 +511,8 @@ private struct HoursLine: View {
 
     var body: some View {
         SettingsLine(
-            title: "Limit long renders to set hours", detail: "Over 1 h remaining, or no estimate"
+            title: "Limit long renders to set hours",
+            detail: "Applies to renders with over 1 h left or no estimate"
         ) {
             Switch(title: "Limit long renders to set hours", isOn: value != "off") {
                 change($0 ? Self.usual : "off")

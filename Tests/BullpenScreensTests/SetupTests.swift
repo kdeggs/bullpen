@@ -31,7 +31,7 @@ struct PretendSetup: SettingUp {
             "download",
             .init(
                 obstacle:
-                    "Move Bullpen to the Applications folder first, and open it from there. Until then, macOS runs a new download from a temporary place, and the service needs one that stays."
+                    "Move Bullpen to your Applications folder and open it from there. macOS is running this download from a temporary location, where the service can't be installed."
             )
         ),
         ("stopped", .init(isInstalled: true)),

@@ -78,8 +78,10 @@ struct ExportScreen: View {
                         Field(title: "Frame rate", text: $export.fps, hint: "24")
                     }
                     if !export.knowsRate {
-                        Text("The frame rate of the scene isn't known, so check it.").font(.small)
-                            .foregroundStyle(palette.amber)
+                        Text("Bullpen doesn't know the scene's frame rate, so make sure this is right.").font(
+                            .small
+                        )
+                        .foregroundStyle(palette.amber)
                     }
                     if let all = export.sequences, all.count > 1 {
                         HStack {
@@ -163,10 +165,10 @@ struct ExportScreen: View {
     /// What somebody would see in the video in place of the missing frames.
     static func held(_ plan: ExportPlan) -> String {
         let held = plan.repeats
-        guard !held.isEmpty else { return "None of the frames in this range is in the folder." }
+        guard !held.isEmpty else { return "None of the frames in this range are in the folder." }
         guard held.count <= 3 else {
             return
-                "Repeats fill in for \(Words.count(plan.missing.count, "missing frame")): the previous frame, or the first one at the start."
+                "\(Words.count(plan.missing.count, "frame")) \(plan.missing.count == 1 ? "is" : "are") missing. Missing frames repeat the previous frame, or the first one at the start of the range."
         }
         let words = held.map { "frame \($0.frame) for \($0.for)" }
         return "The video repeats \(Reading.list(words))."
@@ -237,7 +239,8 @@ struct ExportScreen: View {
                     title: "Output folder", text: $export.target, kind: .folder("Choose where the videos go"))
                 VStack(alignment: .leading, spacing: 5) {
                     Field(title: "File name", text: $export.name)
-                    Text("Format and any selected size are added").font(.small).foregroundStyle(palette.quiet)
+                    Text("Bullpen adds the format, and the size if you choose one").font(.small)
+                        .foregroundStyle(palette.quiet)
                 }
             }
             HStack {
@@ -333,7 +336,7 @@ struct ExportScreen: View {
                 Text("Verified")
             }
             .padding(.top, 8)
-            Text("The frame count and size of each file were checked.").foregroundStyle(palette.quiet)
+            Text("Bullpen checked the frame count and size of each file.").foregroundStyle(palette.quiet)
                 .padding(.bottom, 8)
             ForEach(export.made, id: \.file) { one in
                 palette.line.frame(height: 1)

@@ -924,7 +924,7 @@ struct SharingTests {
         #expect(try store.job(job.id)?.findings.folder == moved)
         #expect(
             try store.job(job.id)?.findings.warnings == [
-                "The output folder is temporary. macOS may delete the frames"
+                "The output folder is temporary, so macOS may delete the frames"
             ])
     }
 
@@ -969,7 +969,7 @@ struct SharingTests {
         let lines = try store.events(of: job.id).map(\.text)
         #expect(lines[0] == "Frame 1 failed: The render program crashed with signal 11. Retry 1 of 3")
         #expect(lines[1].wholeMatch(of: /Frame 1 finished in [\d.]+ s, \d+ bytes/) != nil)
-        #expect(lines.last == "Frame 2 failed: Out of memory. No retries left. The frame is set aside")
+        #expect(lines.last == "Frame 2 failed: Out of memory. No retries left, so Bullpen skips this frame")
         #expect(lines.count == 6)
     }
 }

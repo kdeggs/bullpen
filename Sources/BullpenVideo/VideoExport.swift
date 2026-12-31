@@ -42,7 +42,7 @@ public struct VideoExport: Sendable {
     public var outputs: [Output]
     /// Whether files that are there already make room.
     public var replaces = false
-    /// Whether every frame is read in full first and has the size of the others. A picture that is cut short opens as
+    /// Whether every frame is read in full first and has the size of the others. A picture that is incomplete opens as
     /// well, and is black from there on.
     public var checksFrames = true
 
@@ -62,7 +62,8 @@ public struct VideoExport: Sendable {
         }
         for output in outputs where !replaces && FileManager.default.fileExists(atPath: output.file.path) {
             throw Failure(
-                "\(output.file.lastPathComponent) exists already. Choose another name, or allow replacing it")
+                "\(output.file.lastPathComponent) already exists. Choose another name, or allow Bullpen to replace it"
+            )
         }
         if checksFrames {
             let stop = Stop()
@@ -173,7 +174,8 @@ public struct VideoExport: Sendable {
             let ready = Ready(buffers: try writers.map { try $0.buffer(of: image) })
             // macOS may read parts of the picture only when it is drawn.
             guard !checksFrames || savedAt() == before else {
-                throw Failure("\(file.lastPathComponent) was saved again meanwhile. Export once more")
+                throw Failure(
+                    "\(file.lastPathComponent) was changed during the export. Export the video again")
             }
             return ready
         }
@@ -440,7 +442,8 @@ private final class Writer: @unchecked Sendable {
             isPlaced = true
         } catch CocoaError.fileWriteFileExists {
             throw VideoExport.Failure(
-                "\(output.file.lastPathComponent) exists already. Choose another name, or allow replacing it")
+                "\(output.file.lastPathComponent) already exists. Choose another name, or allow Bullpen to replace it"
+            )
         } catch {
             throw VideoExport.Failure(
                 "\(output.file.lastPathComponent) can't be saved: \(error.localizedDescription)")

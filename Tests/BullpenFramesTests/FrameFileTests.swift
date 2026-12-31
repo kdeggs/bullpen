@@ -273,7 +273,7 @@ struct FrameFileTests {
         #expect(!isAccepted(try folder.write(data.dropLast(2), "frame.jpg")))
     }
 
-    @Test("An OpenEXR file that was never closed is cut short, even at its full length")
+    @Test("An OpenEXR file that was never closed is incomplete, even at its full length")
     func unclosedEXR() throws {
         let writer = EXRWriter(compression: 3)
         var data = writer.data()
