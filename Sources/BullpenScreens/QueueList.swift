@@ -53,7 +53,7 @@ struct QueueList: View {
                 Spacer()
                 if let aside { Text(aside).foregroundStyle(palette.quiet) }
                 if let more {
-                    Button("Show all", action: more).buttonStyle(.plain).foregroundStyle(palette.quiet)
+                    Button("Show all", action: more).buttonStyle(BareButton()).foregroundStyle(palette.quiet)
                         .accessibilityLabel("Show all jobs that have ended")
                 }
             }
@@ -108,7 +108,7 @@ struct JobRow: View {
             .background(isShown ? palette.selected : .clear)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BareButton(radius: 0, outset: 0))
         .help(job.hasEnded ? job.name : Wording.activity(job))
         .contextMenu { JobMenu(job: job, queue: queue) }
         .accessibilityElement(children: .ignore)

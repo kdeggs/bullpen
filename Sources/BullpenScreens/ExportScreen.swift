@@ -451,15 +451,14 @@ struct PlaybackBar: View {
                 )
                 .accessibilityLabel("Preparing")
             } else if playback.isReady {
-                Slider(
+                SmallSlider(
+                    title: "Frame",
                     value: Binding(
                         get: { Double(playback.place) },
                         set: { place in
                             playback.pause()
                             Task { await playback.go(to: Int(place)) }
-                        }), in: 0...Double(max(1, playback.count - 1))
-                )
-                .controlSize(.small).accessibilityLabel("Frame").accessibilityValue("\(playback.frame)")
+                        }), range: 0...Double(max(1, playback.count - 1)), spoken: "\(playback.frame)")
                 Text(
                     [
                         "Frame \(playback.frame)", FrameList.timecode(playback.frame, fps: fps),
@@ -479,7 +478,8 @@ struct PlaybackBar: View {
                 }
                 if !audio.isEmpty { Button("No audio") { audio = "" } }
             }
-            .menuStyle(.button).buttonStyle(PlainButton()).fixedSize()
+            .menuStyle(.button).buttonStyle(PlainLook()).fixedSize()
+            .modifier(FocusRing(radius: 8, outset: 3))
             Button("Close playback", action: close).buttonStyle(PlainButton())
         }
     }

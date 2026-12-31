@@ -30,6 +30,8 @@ struct Palette: Equatable {
     var flapTop: Color
     var flapBottom: Color
     var flapFold: Color
+    /// Around the control that the keyboard is on. No other line has this color.
+    var focus: Color
 
     static let dark = Palette(
         stage: .hex(0x191a1a), panel: .hex(0x0f2a20), box: .hex(0x0b2018), stripe: .hex(0x112e23),
@@ -37,7 +39,8 @@ struct Palette: Equatable {
         quiet: .hex(0xa9bdb3), quietOnStage: .hex(0xa5aaa7), red: .hex(0xe03a3a), amber: .hex(0xf0b45c),
         flagged: .hex(0xff7d6b),
         green: .hex(0x6cc497), bar: .hex(0x6f7974), chartFill: .hex(0x16372b), stitchLeft: .hex(0x4a4d4c),
-        flapTop: .hex(0x0b2018), flapBottom: .hex(0x0f2a20), flapFold: .black.opacity(0.55))
+        flapTop: .hex(0x0b2018), flapBottom: .hex(0x0f2a20), flapFold: .black.opacity(0.55),
+        focus: .hex(0x7cb8ff))
 
     static let light = Palette(
         stage: .hex(0xd3d5d3), panel: .hex(0xeef3e9), box: .hex(0xfbfcf8), stripe: .hex(0xe4ecdd),
@@ -45,7 +48,8 @@ struct Palette: Equatable {
         quiet: .hex(0x465a4e), quietOnStage: .hex(0x3f4d45), red: .hex(0xc62828), amber: .hex(0x8a5000),
         flagged: .hex(0xa82a1c),
         green: .hex(0x1d7a4c), bar: .hex(0x6f7572), chartFill: .hex(0xd3e2ca), stitchLeft: .hex(0x8b908d),
-        flapTop: .hex(0xffffff), flapBottom: .hex(0xeef3e9), flapFold: .hex(0x14261d).opacity(0.16))
+        flapTop: .hex(0xffffff), flapBottom: .hex(0xeef3e9), flapFold: .hex(0x14261d).opacity(0.16),
+        focus: .hex(0x0a58ca))
 
     /// More contrast, for people who ask the Mac for it.
     var stronger: Palette {
@@ -81,6 +85,8 @@ struct Looks: ViewModifier {
             .font(.body13)
             .foregroundStyle(chosen.text)
             .tint(chosen.text)
+            // Buttons draw their own, because the one of macOS hardly shows on these grounds.
+            .focusEffectDisabled()
     }
 }
 

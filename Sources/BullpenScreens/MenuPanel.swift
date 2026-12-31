@@ -324,7 +324,7 @@ private struct OtherRender: View {
             .background(isHovered ? palette.selected : .clear)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BareButton(radius: 0, outset: 0))
         .onHover { isHovered = $0 }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(job.name), \(Reading.frames(job) ?? "rendering")")
