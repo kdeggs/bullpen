@@ -42,6 +42,17 @@ struct PretendSetup: SettingUp {
 @MainActor
 @Suite("Setting up from the app")
 struct SetupTests {
+    @Test("The hint about Terminal stays closed, whatever the shell answers afterwards")
+    func hint() {
+        var hint = TerminalHint()
+        hint.show("add it")
+        hint.show("add it there")
+        #expect(hint.command == "add it there")
+        hint.close()
+        hint.show("add it")
+        #expect(hint.command == nil)
+    }
+
     @Test("Says what kept it from working, and can try again")
     func failure() async {
         let setup = Setup(PretendSetup(problem: "The disk is full"))

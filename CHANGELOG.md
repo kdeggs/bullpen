@@ -11,6 +11,7 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 ### Fixed
 
 - Uninstalling waits up to a minute for the app to quit, and says so.
+- The hint about Terminal in Optional setup doesn't come back after you click Done.
 
 ## [1.0.0] - 2026-12-31
 
