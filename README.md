@@ -21,12 +21,21 @@ You're 96 frames into an animation when someone needs a still for review. Bullpe
 
 Bullpen runs Blender, ffmpeg and any other renderer that works from the command line. The Mac app, Terminal, your scripts and AI agents share one queue. Jobs in the queue keep running when you close the window.
 
-> [!NOTE]
-> **Build it from source.** There is no release to download yet, and features and commands may still change.
-
 ## Install
 
-You need an Apple silicon Mac with macOS 26 or newer, and Xcode 27. For Blender scenes, Blender 4.5 or newer.
+You need an Apple silicon Mac with macOS 26 or newer. For Blender scenes, Blender 4.5 or newer.
+
+1. Download the [newest release](https://github.com/kdeggs/bullpen/releases/latest) and open the zip file.
+2. Move **Bullpen** to your Applications folder and open it.
+3. Choose **Install service**. The service runs your jobs in the background, also when the app is closed. It starts whenever you log in.
+4. For Terminal, scripts and AI agents, turn on the **bullpen command**, right there or later in Settings.
+
+Bullpen can check for updates once a day if you turn that on. You choose when to install one. Renders pause after the current frame and resume after the update.
+
+<details>
+<summary><b>Build it from source</b></summary>
+
+You also need Xcode 27.
 
 ```bash
 git clone https://github.com/kdeggs/bullpen.git
@@ -42,13 +51,13 @@ Then install the background service. It starts now, and whenever you log in:
 bullpen service install
 ```
 
+To update, run `git pull && make install` in the same folder, then `bullpen service install` again.
+
+</details>
+
 ## Start rendering
 
-Open the Mac app and choose **New render**:
-
-```bash
-open ~/Applications/Bullpen.app
-```
+Open Bullpen and choose **New render**.
 
 Or queue a Blender animation from Terminal. Go to the folder with your scene, and use its name in place of `opening.blend`. The scene has to save an image sequence, not a video, and simulations should be baked. The frames go to the output folder that is set in the scene:
 
@@ -151,7 +160,7 @@ The app and the command talk to the same background service through a [documente
 
 ## Uninstall
 
-Run `bullpen uninstall`. It removes the service, the command, the app, the queue with its history, the plug-ins, and the settings. Rendered frames stay. While jobs haven't ended, it stops and says how to cancel them.
+Run `bullpen uninstall`. Without the command, run `/Applications/Bullpen.app/Contents/Helpers/bullpen uninstall`. It removes the service, the command, the app, the queue with its history, the plug-ins, and the settings. Rendered frames stay. While jobs haven't ended, it stops and says how to cancel them.
 
 ## Contributing
 

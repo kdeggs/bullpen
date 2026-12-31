@@ -4,6 +4,10 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-30
+
+The first release.
+
 ### Added
 
 - Scheduler: decides which jobs may start, when a long render pauses for a short one, and why every other job waits.
