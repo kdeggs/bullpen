@@ -59,6 +59,15 @@ struct SettingsTests {
         #expect(kind.next(after: value, up: false) == down)
     }
 
+    @Test("VoiceOver says the unit of a number in full")
+    func spokenNumbers() {
+        let minutes = NumberSetting.minutes("quick-job", in: 1...60)
+        #expect(minutes.spoken("5m") == "5 minutes" && minutes.spoken("1m") == "1 minute")
+        #expect(minutes.spoken("off") == nil, "the service has a word for it")
+        #expect(NumberSetting.gigabytes("memory-free", step: 1, 1024).spoken("8GB") == "8 GB")
+        #expect(NumberSetting.count("retries", in: 0...20).spoken("0") == "0")
+    }
+
     @Test("A plug-in is added as the owner after a look at it, and what the service refuses is shown")
     func plugins() async throws {
         let service = try busyQueue()

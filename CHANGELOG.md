@@ -14,6 +14,7 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 - The hint about Terminal in Optional setup doesn't come back after you click Done.
 - Thumbnails say when a frame can't be opened, so it doesn't look like a black one. VoiceOver also says when a frame is loading.
 - If a file is in the way of a finished frame, the app shows the whole question and has a button for replacing the file. Before, only the command could do that.
+- VoiceOver says the units of settings in full and names the filter in History.
 
 ## [1.0.0] - 2026-12-31
 

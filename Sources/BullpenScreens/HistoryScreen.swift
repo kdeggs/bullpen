@@ -80,6 +80,7 @@ struct HistoryScreen: View {
                 prompt: Text("Name, folder or job number").foregroundStyle(palette.quiet)
             )
             .labelsHidden().textFieldStyle(.plain).autocorrectionDisabled()
+            .accessibilityLabel("Filter by name, folder or job number")
             .padding(.horizontal, 10).frame(minWidth: 180, maxWidth: 320).frame(height: 32)
             .background(palette.button, in: .rect(cornerRadius: 6))
             .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(palette.line) }
