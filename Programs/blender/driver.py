@@ -238,10 +238,13 @@ class Driver:
             os.path.join(os.path.dirname(path), "blendcache_" + os.path.basename(path).removesuffix(".blend"))
             for path in paths if path.endswith(".blend")
         }
-        return sorted(
+        kept = [
             path for path in paths
             if not path.startswith(own) and (path not in caches or os.path.exists(path))
-        )
+        ]
+        # The scene first, and the others in an order that stays.
+        scene = self.bpy.data.filepath
+        return sorted(kept, key=lambda path: (not scene or path != os.path.normpath(scene), path))
 
     def output_nodes(self):
         """The File Output nodes of the scene, also inside groups. They save files of their own with every frame."""

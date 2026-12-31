@@ -661,7 +661,48 @@ public final class Queue {
     /// The person at this Mac. They may change every job.
     private static let person = Sender(name: "You", isPerson: true)
 
+    /// Test frames that show another version of the scene than the one that would render now. New ones may come from
+    /// somewhere else, so it says which ones.
+    private(set) var changedScenes: [JobID: [JobReport.LatestFrame]] = [:]
+    /// The rest renders only from what the test frames show, unless somebody says that the changed scene is fine, too.
+    func approve(_ job: JobID, evenIfChanged: Bool = false) async {
+        let ask = ControlAsk(
+            job: job, action: .approve, sender: Self.person, evenIfChanged: evenIfChanged ? true : nil)
+        changedScenes[job] = nil
+        await tell {
+            do {
+                let report = try await $0.ask(ask)
+                if shown?.job == report.job { shown?.state = report.state }
+            } catch let refusal as Problem where refusal.code == .sceneChanged {
+                try await offerNewTests(of: job, $0)
+            }
+        }
+    }
+    /// The choice stands beside the test frames.
+    private func offerNewTests(of job: JobID, _ service: any Answering) async throws {
+        changedScenes[job] = try await service.ask(ShowAsk(job: job)).details?.testResults ?? []
+        if shown?.job != job || screen != .live {
+            screen = .live
+            pick(job)
+        }
+    }
+    func renderNewTests(of job: JobReport) async {
+        guard let tests = job.details?.testFrames else { return }
+        changedScenes[job.job] = nil
+        await change {
+            try await $0.ask(RerenderAsk(job: job.job, frames: tests, sender: Self.person))
+        }
+    }
+    /// Whether the scene was saved again, as far as anybody can tell without reading all of it.
+    func hasSceneChanged(_ job: JobReport) -> Bool {
+        guard job.state == .needsApproval, let scene = job.details?.scene else { return false }
+        let older = scene.olderFrames?.intersection(job.details?.testFrames ?? FrameSet()).isEmpty == false
+        let isKnown = changedScenes[job.job].map { $0 == job.details?.testResults ?? [] } ?? false
+        return isKnown || scene.changedAt != nil || older
+    }
+
     func control(_ job: JobID, _ action: ControlAsk.Action, why: String? = nil) async {
+        if action == .approve { return await approve(job) }
         await change { try await $0.ask(ControlAsk(job: job, action: action, sender: Self.person, why: why)) }
     }
 
@@ -785,9 +826,14 @@ public final class Queue {
     }
 
     func answer(_ request: Int, allows: Bool) async {
+        let job = requests.first { $0.id == request }?.job
         await tell {
-            _ = try await $0.ask(AnswerRequestAsk(request: request, allows: allows, sender: Self.person))
-            requests.removeAll { $0.id == request }
+            do {
+                _ = try await $0.ask(AnswerRequestAsk(request: request, allows: allows, sender: Self.person))
+                requests.removeAll { $0.id == request }
+            } catch let refusal as Problem where refusal.code == .sceneChanged && job != nil {
+                try await offerNewTests(of: job!, $0)
+            }
         }
     }
     func place(_ job: JobID, _ placement: Placement) async {

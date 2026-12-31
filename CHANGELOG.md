@@ -14,6 +14,7 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 - Mac readings: memory, power, GPU use by program, GPU resets and renders started outside Bullpen.
 - Background service: answers clients over a private socket, installs as a launch agent, and comes back after a crash while renders go on.
 - Settings: GPU jobs at once, memory and disk space to keep free, what happens while somebody uses the Mac, hours for long renders, battery, retries, queue order and quick jobs.
+- Test frames: a job can render a few first and wait for approval. If the scene has changed by then, Bullpen offers new ones.
 - Storage: replaces existing frames only when asked and keeps the old ones, renders the others meanwhile, notices another drive with the same name, warns about temporary and synced folders, and lists frames from an older version of the scene.
 - Live readings of this Mac, with temperatures, fans and power from macmon.
 - The `bullpen` command: `add`, `run`, `turn`, `checkpoint`, `watch`, `status`, `show`, `log`, `wait`, `priority`, `note`, `pause`, `resume`, `stop`, `cancel`, `approve`, `requests`, `presets`, `plugins`, `find`, `check`, `rerender`, `mark`, `space`, `trash`, `export`, `mac`, `settings`, `guide`, `agents`, `feedback`, `update`, `service` and `uninstall`.

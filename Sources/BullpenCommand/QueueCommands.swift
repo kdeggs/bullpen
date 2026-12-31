@@ -173,7 +173,9 @@ struct ShowCommand: AsyncParsableCommand {
                 field(
                     "Scene file",
                     style.warn("Changed \(Reading.day(changed, now: now))")
-                        + ". The render uses the version it loaded")
+                        + (job.state == .needsApproval
+                            ? ". The rest would render from the scene as it is now"
+                            : ". The render uses the version it loaded"))
             }
             if let older = scene.olderFrames {
                 field("Older scene", "Frames \(older) were rendered from an earlier version")
@@ -368,9 +370,12 @@ struct WaitCommand: AsyncParsableCommand {
 
 /// Asks for one change, and says what is true now.
 private func change(
-    _ job: JobArgument, _ action: ControlAsk.Action, _ who: AsOption, _ why: WhyOption, _ common: Common
+    _ job: JobArgument, _ action: ControlAsk.Action, _ who: AsOption, _ why: WhyOption, _ common: Common,
+    evenIfChanged: Bool = false
 ) async throws {
-    let ask = ControlAsk(job: job.id, action: action, sender: who.sender, why: why.text)
+    let ask = ControlAsk(
+        job: job.id, action: action, sender: who.sender, why: why.text,
+        evenIfChanged: evenIfChanged ? true : nil)
     let report = try await WhyOption.explain(common) { try await Service.ask(ask) }
     if common.json { return try printJSON(report) }
     let style = Style.usual()
@@ -428,10 +433,13 @@ struct ApproveCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "approve", abstract: "Accept the test frames of a job and render the rest.")
     @OptionGroup var job: JobArgument
+    @Flag(name: .long, help: "Also if the scene has changed since the test frames.") var changedScene = false
     @OptionGroup var who: AsOption
     @OptionGroup var why: WhyOption
     @OptionGroup var common: Common
-    func run() async throws { try await change(job, .approve, who, why, common) }
+    func run() async throws {
+        try await change(job, .approve, who, why, common, evenIfChanged: changedScene)
+    }
 }
 
 struct PriorityCommand: AsyncParsableCommand {

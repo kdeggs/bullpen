@@ -112,7 +112,8 @@ class DriverTests(unittest.TestCase):
         lost = "/projects/one/caches/blendcache_smoke"
         _, told = self.run_driver(pretend_blender(save_a_frame, more=[scene, used, lost]))
         self.assertEqual(
-            told[0]["files"], sorted(["/projects/one/shot.blend", "/projects/one/wood.png", scene, used, lost]))
+            told[0]["files"],
+            ["/projects/one/shot.blend", *sorted(["/projects/one/wood.png", scene, used, lost])], "the scene is first")
 
     def test_image_sizes_are_the_ones_blender_uses(self):
         for width, height, scale, size in [(2560, 1440, 70, (1792, 1008)), (100, 90, 29, (29, 26)), (33, 7, 50, (16, 3))]:

@@ -538,7 +538,22 @@ public actor Desk {
             }
             try await engine.cancel(ask.job, why: why)
         case .stopAfterFrame: try await engine.stop(ask.job)
-        case .approve: try await engine.approve(ask.job)
+        case .approve:
+            let scene = await engine.scene(sinceTestsOf: ask.job)
+            if case .unreadable(let file) = scene {
+                throw Problem(
+                    .notPossibleNow,
+                    "\(file) is missing or can't be read, so the rest of \(job.request.name) can't render. Put it back or connect its drive, then approve again"
+                )
+            }
+            if ask.evenIfChanged != true, scene == .changed {
+                let tests = job.request.testFrames ?? FrameSet()
+                throw Problem(
+                    .sceneChanged,
+                    "The scene or a file it uses has changed since the test frames of \(job.request.name), and the rest would render from it as it is now. For new test frames:  bullpen rerender \(ask.job) \(tests). To go on anyway:  bullpen approve \(ask.job) --changed-scene"
+                )
+            }
+            try await engine.approve(ask.job)
         }
         return try await report(ask.job)
     }

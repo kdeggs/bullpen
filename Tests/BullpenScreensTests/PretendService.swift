@@ -37,6 +37,8 @@ final class PretendService: Answering {
         /// Of every frame with an odd number.
         var versions: [VersionsAsk.Version] = []
         var unreachable: Client.Unreachable?
+        /// Since the test frames, as the service finds out when somebody approves them.
+        var isSceneChanged = false
         /// What the next change is answered with, instead of being done.
         var refusal: Problem?
         /// How long the answers to some questions take.
@@ -209,14 +211,22 @@ final class PretendService: Answering {
             case is RequestsAsk: answer = RequestsAsk.Answer(open: state.status.requests ?? [], answered: [])
             case let ask as AnswerRequestAsk:
                 if let refusal = state.refusal { throw refusal }
-                state.changes.append("\(ask.allows ? "allow" : "decline") request \(ask.request)")
                 let request = state.status.requests!.first { $0.id == ask.request }!
+                if ask.allows, request.kind.action == .approve, state.isSceneChanged {
+                    throw Problem(.sceneChanged, "The scene has changed")
+                }
+                state.changes.append("\(ask.allows ? "allow" : "decline") request \(ask.request)")
                 state.status.requests!.removeAll { $0.id == ask.request }
                 if state.status.requests!.isEmpty { state.status.requests = nil }
                 answer = request
             case let ask as ControlAsk:
                 if let refusal = state.refusal { throw refusal }
-                state.changes.append("\(ask.action.rawValue) \(ask.job)" + (ask.why.map { ": \($0)" } ?? ""))
+                if ask.action == .approve, state.isSceneChanged, ask.evenIfChanged != true {
+                    throw Problem(.sceneChanged, "The scene has changed")
+                }
+                state.changes.append(
+                    "\(ask.action.rawValue) \(ask.job)" + (ask.evenIfChanged == true ? " changed" : "")
+                        + (ask.why.map { ": \($0)" } ?? ""))
                 answer = try job(ask.job)
             case let ask as PriorityAsk:
                 if let refusal = state.refusal { throw refusal }

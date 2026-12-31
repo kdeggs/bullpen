@@ -43,7 +43,7 @@ Check `code` in programs and show `message` to people. If the service couldn't r
 | `history` | Jobs that have ended, newest first, by `state`, `submitted_by` and `text`. It shows 100 without a `limit`, and 1,000 at most. `count` is how many fit, and `submitters` lists everybody who has a job there. With the `version` of the last answer as `since`, `jobs` is missing if nothing has changed |
 | `remove` | Take a `job` that has ended off the queue, the history and the search, or all that ended `before` a time. Only the owner can do that. Their frames stay. `only_counts` says how many it would be |
 | `preview` | Where the same job would stand if it were added now. Nothing is saved |
-| `control` | An `action`: `pause`, `resume`, `cancel`, `approve`, or `stop_after_frame`. `resume_replacing` resumes and lets files that are in the way make room |
+| `control` | An `action`: `pause`, `resume`, `cancel`, `approve`, or `stop_after_frame`. `approve` is refused with `scene_changed` if the scene isn't the one any more that the test frames show, unless `even_if_changed` is true. `resume_replacing` resumes and lets files that are in the way make room |
 | `priority` | Give a job another place in line: `automatic`, `first`, `background`, `next`, `after:12` or `hold` |
 | `requests` | What waits for the owner of the Mac to decide, and how the last requests were answered. `owned_by` names whoever submitted the job, if it isn't the one who asks |
 | `answer_request` | The owner's answer: `"allows": true` does what was asked for, once |

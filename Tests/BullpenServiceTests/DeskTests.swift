@@ -1,4 +1,5 @@
 import BullpenCore
+import BullpenFrames
 import BullpenMac
 import BullpenPrograms
 import Darwin
@@ -768,6 +769,90 @@ struct DeskTests {
         #expect(try await client.ask(RemoveAsk(job: opening, sender: person)).jobs == 1)
         _ = try await client.ask(RerenderAsk(job: opening, frames: FrameSet([1]), sender: person))
         #expect(try store.job(opening)?.findings.isRemoved == nil)
+        try await close()
+    }
+
+    @Test(
+        "Approving test frames means the scene that they show, unless somebody says that the new one is fine")
+    func approveWhatWasSeen() async throws {
+        let client = try client()
+        let scene = URL(filePath: home.path).appending(path: "shot.blend")
+        try Data("evening".utf8).write(to: scene)
+        mac.state.withLock { $0.hold = .queuePaused }
+        let job = try await client.ask(
+            add("shot", from: person) {
+                ($0.frames, $0.testFrames) = (FrameSet(1...240), FrameSet([1, 120]))
+            }
+        ).job
+        let seen = SceneVersion.of(files: [scene]).id
+        var facts = SceneFacts(files: [scene.path])
+        facts.frames = FrameSet(1...240)
+        try store.change(job) {
+            ($0.state, $0.findings.scene, $0.findings.version) = (.needsApproval, facts, seen)
+        }
+        for frame in [1, 120] {
+            try store.record(
+                FrameRecord(
+                    job: job, frame: frame, state: .done, files: ["\(frame).png"], attempts: 1, scene: seen,
+                    at: Date()))
+        }
+        func approve(evenIfChanged: Bool? = nil) async throws -> JobReport {
+            try await client.ask(
+                ControlAsk(job: job, action: .approve, sender: person, evenIfChanged: evenIfChanged))
+        }
+        try Data("morning".utf8).write(to: scene)
+        let refusal = await #expect(throws: Problem.self) { try await approve() }
+        #expect(refusal?.code == .sceneChanged)
+        #expect(
+            refusal?.message.contains("bullpen rerender \(job) 1,120. ") == true, "\(refusal?.message ?? "")")
+        #expect(try store.job(job)?.isApproved == false && store.job(job)?.state == .needsApproval)
+        // Saved again with the same content is the same scene.
+        try Data("evening".utf8).write(to: scene)
+        #expect(try await approve().state != .needsApproval)
+        try store.change(job) { ($0.state, $0.isApproved) = (.needsApproval, false) }
+        try Data("morning".utf8).write(to: scene)
+        #expect(try await approve(evenIfChanged: true).state != .needsApproval)
+        #expect(try store.job(job)?.isApproved == true)
+        // Without the scene, going on anyway is no way out.
+        try store.change(job) { ($0.state, $0.isApproved) = (.needsApproval, false) }
+        try FileManager.default.removeItem(at: scene)
+        let missing = await #expect(throws: Problem.self) { try await approve(evenIfChanged: true) }
+        #expect(
+            missing?.code == .notPossibleNow
+                && missing?.message.contains("is missing or can't be read") == true)
+        // An image that a script puts into its scene isn't the scene, and may never have been there.
+        try store.change(job) {
+            $0.findings.scene?.files = ["/nowhere/wood.<UDIM>.png"]
+            $0.findings.version = SceneVersion.of(files: [URL(filePath: "/nowhere/wood.<UDIM>.png")]).id
+        }
+        #expect(await engine.scene(sinceTestsOf: job) == .changed)
+        #expect(try await approve(evenIfChanged: true).state != .needsApproval)
+        // A cache that takes longer to read than anybody waits. Its date says enough.
+        try Data("evening".utf8).write(to: scene)
+        let cache = URL(filePath: home.path).appending(path: "smoke.vdb")
+        try Data().write(to: cache)
+        let isRead = DispatchSemaphore(value: 0)
+        try store.change(job) {
+            $0.findings.scene?.files = [scene.path, cache.path, "/nowhere/wood.<UDIM>.png"]
+            $0.findings.uncheckedFiles = ["/nowhere/wood.<UDIM>.png"]
+            // Long ago, and new test frames can be from today.
+            $0.startedAt = Date(timeIntervalSinceNow: -86400)
+        }
+        for (rendered, now) in [(-3600.0, Engine.SceneNow.changed), (3600, .same)] {
+            for frame in [1, 120] {
+                try store.record(
+                    FrameRecord(
+                        job: job, frame: frame, state: .done, files: ["\(frame).png"], attempts: 1,
+                        scene: seen,
+                        at: Date(timeIntervalSinceNow: rendered)))
+            }
+            let found = await engine.scene(sinceTestsOf: job, patience: .milliseconds(100)) { _ in
+                isRead.wait()
+                return ""
+            }
+            isRead.signal()
+            #expect(found == now)
+        }
         try await close()
     }
 

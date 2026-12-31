@@ -1,4 +1,5 @@
 import BullpenCore
+import BullpenFrames
 import BullpenMac
 import BullpenPrograms
 import BullpenProtocol
@@ -1403,6 +1404,58 @@ public actor Engine {
             }
         }
         await decide()
+    }
+
+    enum SceneNow: Equatable {
+        case same, changed
+        /// The scene file that the command names, and nothing can render without it.
+        case unreadable(String)
+    }
+
+    /// Whether the rest would show something else than the test frames that somebody has looked at.
+    ///
+    /// - Parameter patience: Somebody waits for the answer, and large caches take minutes to read. Then the dates have to
+    ///   do: a file that was touched since the first of these frames began counts as changed. A drive that doesn't even
+    ///   say that holds up the render later, and not the answer now.
+    func scene(
+        sinceTestsOf id: JobID, patience: Duration = .seconds(8),
+        reading version: @escaping @Sendable ([URL]) -> String = { SceneVersion.of(files: $0).id }
+    ) async -> SceneNow {
+        guard let job = try? store.job(id), let files = job.findings.scene?.files, let scene = files.first,
+            let tests = job.request.testFrames, let frames = try? store.frames(of: id)
+        else { return .same }
+        let seen = frames.filter { $0.state == .done && tests.contains($0.frame) }
+        let versions = Set(seen.compactMap(\.scene))
+        guard !versions.isEmpty else { return .same }
+        let urls = files.map { URL(filePath: $0) }
+        let start = seen.map { $0.at.addingTimeInterval(-($0.seconds ?? 0)) }.min() ?? job.addedAt
+        // What nobody could read back then says nothing now either.
+        let others = files.filter { job.findings.uncheckedFiles?.contains($0) != true }
+        // A scene that a script builds has no file, and then the first one is something that it uses.
+        let name = (scene as NSString).lastPathComponent
+        let isNamed = job.request.command.contains { ($0 as NSString).lastPathComponent == name }
+        let touched = await DriveWork.shared.run(in: "Dates \(scene)", patience: .seconds(2), wait: .init()) {
+            _ in
+            (isThere: access(scene, R_OK) == 0, any: others.contains { Self.wasTouched($0, since: start) })
+        }
+        if isNamed, let touched = try? touched?.get(), !touched.isThere { return .unreadable(scene) }
+        // Apart from what a render asks about the same scene, which may take longer.
+        let now = await DriveWork.shared.run(in: "Test \(scene)", patience: patience, wait: .init()) { _ in
+            version(urls)
+        }
+        if let now = try? now?.get() { return versions == [now] ? .same : .changed }
+        if (try? touched?.get())?.any == true { return .changed }
+        store.note(
+            .approved, "The scene files are too large to compare in full, or their drive is slow", for: id,
+            at: clock())
+        return .same
+    }
+    /// Also true if an older file took its place, because that is new for macOS.
+    private static func wasTouched(_ file: String, since start: Date) -> Bool {
+        var info = stat()
+        guard stat(file, &info) == 0 else { return true }
+        // Whole seconds, so one that was saved right before counts as older.
+        return Double(max(info.st_mtimespec.tv_sec, info.st_ctimespec.tv_sec)) > start.timeIntervalSince1970
     }
 
     public func approve(_ id: JobID) async throws {
