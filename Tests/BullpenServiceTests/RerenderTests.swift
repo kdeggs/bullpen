@@ -294,6 +294,25 @@ struct RerenderTests {
         #expect(try done(job) == [1, 2, 3, 4, 5, 6])
     }
 
+    @Test("A frame that waits for its place isn't thrown away for a new version, whatever else is asked for")
+    func waiting() async throws {
+        defer { remove() }
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        try Data("mine".utf8).write(to: output.appending(path: "2.png"))
+        let engine = try engine()
+        let id = try await engine.add(try request()).id
+        try await waitUntil("it asks") { try store.job(id)?.state == .paused }
+        #expect(try done(id) == [1, 3, 4, 5, 6])
+        let refusal = await #expect(throws: Problem.self) { try await engine.rerender(id, FrameSet([2, 5])) }
+        #expect(refusal?.message.hasPrefix("Frame 2 of shot is rendered and waits, because files") == true)
+        try await engine.rerender(id, FrameSet([5]))
+        try await engine.resume(id, replacing: true)
+        _ = try await ended(id, .finished)
+        var all: [Int] = []
+        for worker in workers.withLock({ $0 }) { all += await worker.rendered }
+        #expect(all.filter { $0 == 2 }.count == 1 && all.filter { $0 == 5 }.count == 2, "\(all)")
+    }
+
     @Test("Cancelled while a new version waits for its place, the job still has every frame")
     func cancelledInBetween() async throws {
         defer { remove() }
@@ -323,6 +342,12 @@ struct RerenderTests {
             $0.state = .waiting
         }
         var job = try #require(try store.job(id))
+        #expect(await engine.isAtRest(job))
+        // Rendered, and somebody has to decide about the file in its place. The rest doesn't wait for that in front.
+        try store.record(
+            FrameRecord(job: id, frame: 1, state: .placing, files: ["1.png"], attempts: 1, at: Date()))
+        #expect(await !engine.isAtRest(job))
+        job.findings.inTheWay = FrameSet([1])
         #expect(await engine.isAtRest(job))
         job.findings.again = .init(frames: FrameSet([2]))
         #expect(await !engine.isAtRest(job))

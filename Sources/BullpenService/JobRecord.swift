@@ -95,6 +95,14 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         var unmeasuredSeconds: Double?
         /// What the owner should know about the output folder.
         public var warnings: [String]?
+        /// Pictures that were in the output folder before the first frame, with frame numbers of this job.
+        public var framesThere: FramesThere?
+        /// Frames that are rendered and wait, because other files are in their place.
+        public var inTheWay: FrameSet?
+        mutating func noLongerInTheWay(_ frames: FrameSet) {
+            let left = inTheWay?.subtracting(frames)
+            inTheWay = left?.isEmpty == false ? left : nil
+        }
         /// The drive the frames go to. Another one with the same name isn't used.
         public var volume: OutputFolder.Volume?
         /// From earlier jobs with the same command.

@@ -89,7 +89,7 @@ Bullpen replaces `{frame}` with the frame number, and `{into}` with the folder w
 
 ### Keep every finished frame
 
-- **Frame by frame.** Bullpen checks each frame before it moves it into the output folder, and reads PNG, JPEG, TIFF and OpenEXR files in full. Files that are there already stay, unless you allow replacing them, and then the previous versions are kept. After a crash or a restart, the job resumes with the frames that are missing.
+- **Frame by frame.** Bullpen checks each frame before it moves it into the output folder, and reads PNG, JPEG, TIFF and OpenEXR files in full. Files that are there already stay, and hold up only the frames with the same names. Bullpen asks about those at the end, and keeps the previous versions if you replace them. After a crash or a restart, the job resumes with the frames that are missing.
 - **Retries.** You choose how often a failed frame is tried again. If it still fails, it is set aside, so the rest can finish. If three frames in a row fail every time, the job ends.
 - **Test frames first.** A job can render a few frames and wait for your approval.
 - **A history of every job,** by day, with filters. Look up an old render, its log and its frames.

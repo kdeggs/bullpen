@@ -27,6 +27,8 @@ public struct PreviewAsk: Ask {
         /// What its frames should take, going by a past render of the same scene. An estimate.
         public var sizeBytes: Int64?
         public var bytesPerFrame: Int64?
+        /// If the folder has pictures already with frame numbers of this job.
+        public var framesThere: String?
         public init(name: String, freeDiskBytes: Int64? = nil) {
             self.name = name
             self.freeDiskBytes = freeDiskBytes

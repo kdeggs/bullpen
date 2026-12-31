@@ -1,4 +1,5 @@
 import BullpenCore
+import BullpenFrames
 import BullpenMac
 import BullpenPrograms
 import BullpenProtocol
@@ -223,7 +224,9 @@ public actor Desk {
                 let placement = try real(ask.job.placement ?? .automatic)
                 // Until the owner allows a place ahead of others, it waits in its usual one.
                 let other = try await overtaken(by: nil, at: placement, asking: ask.job.sender)
-                return try await engine.preview(request, at: other == nil ? placement : .automatic)
+                var answer = try await engine.preview(request, at: other == nil ? placement : .automatic)
+                answer.framesThere = await framesThere(request)?.sentence
+                return answer
             }
         case ControlAsk.name: return try await reply(ControlAsk.self) { try await control($0) }
         case PriorityAsk.name:
@@ -562,9 +565,13 @@ public actor Desk {
         let placement = try real(ask.placement ?? .automatic)
         let other = try await overtaken(by: nil, at: placement, asking: ask.sender)
         if other != nil { try requests.check(.move, nil, to: placement, by: ask.sender, why: ask.why) }
+        let there = await framesThere(request)
         // It can wait in its usual place until somebody has decided.
         let job = try await engine.add(
             request, placement: other == nil ? placement : .automatic, usual: usual)
+        if let there {
+            try store.change(job.id) { $0.findings.framesThere = $0.findings.framesThere ?? there }
+        }
         var report = try await report(job.id, isDetailed: true)
         if let other {
             report.request = try requests.keep(
@@ -572,6 +579,17 @@ public actor Desk {
             ).id
         }
         return report
+    }
+
+    /// Pictures that are in the output folder already, as far as that is known before the job starts. `nil` if the drive
+    /// takes its time, because nobody should wait for this.
+    private func framesThere(_ request: JobRecord.Request) async -> FramesThere? {
+        guard !request.replaces, let folder = request.folder, let frames = request.frames else { return nil }
+        let output = URL(filePath: folder, directoryHint: .isDirectory)
+        let found = await DriveWork.shared.run(in: output, patience: .seconds(1), wait: .init()) {
+            FramesThere.of(frames.union(request.testFrames ?? FrameSet()), in: output)
+        }
+        return (try? found?.get()).flatMap(\.self)
     }
 
     /// What a job is asked to be, or why it can't be that. With the usual place if its folder comes from there, because

@@ -37,7 +37,8 @@ let package = Package(
         .target(
             name: "BullpenScreens",
             dependencies: [
-                "BullpenCore", "BullpenPictures", "BullpenProtocol", "BullpenSetup", "BullpenVideo",
+                "BullpenCore", "BullpenFrames", "BullpenPictures", "BullpenProtocol", "BullpenSetup",
+                "BullpenVideo",
             ],
             resources: [.copy("Fonts")]),
         .target(

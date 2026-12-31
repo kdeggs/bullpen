@@ -771,6 +771,35 @@ struct DeskTests {
         try await close()
     }
 
+    @Test("Whoever adds a job hears about frames that are in its folder already")
+    func framesThere() async throws {
+        let client = try client()
+        let folder = URL(filePath: home.path).appending(path: "frames")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for name in ["shot_0005.png", "shot_0006.png", "shot_0900.png", "notes.txt"] {
+            try Data().write(to: folder.appending(path: name))
+        }
+        func ask(_ change: (inout AddAsk) -> Void = { _ in }) -> AddAsk {
+            add("shot", from: person) {
+                ($0.frames, $0.folder) = (FrameSet(1...240), folder.path)
+                change(&$0)
+            }
+        }
+        let words =
+            "The output folder has 2 files with frame numbers of this job already, such as shot_0005.png. They stay, and Bullpen asks before it replaces any of them"
+        #expect(try await client.ask(PreviewAsk(job: ask())).framesThere == words)
+        let job = try await client.ask(ask())
+        #expect(job.details?.warnings == [words])
+        try store.change(job.job) { $0.findings.inTheWay = FrameSet([5]) }
+        let now = try await client.ask(ShowAsk(job: job.job)).details?.warnings
+        #expect(now?.count == 1 && now?[0].hasPrefix("Frame 5 is rendered and waits") == true, "\(now ?? [])")
+        // Somebody who wants to replace them knows that they are there.
+        #expect(try await client.ask(PreviewAsk(job: ask { $0.replaces = true })).framesThere == nil)
+        #expect(
+            try await client.ask(PreviewAsk(job: ask { $0.frames = FrameSet(300...400) })).framesThere == nil)
+        try await close()
+    }
+
     @Test("A preview says where a job would stand, refuses what adding would, and saves nothing")
     func preview() async throws {
         let client = try client()
