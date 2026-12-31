@@ -93,7 +93,8 @@ struct HistoryScreen: View {
                 Divider()
                 Button("All Jobs That Have Ended…") { Task { await queue.remove(olderThan: nil) } }
             }
-            .menuStyle(.button).buttonStyle(PlainButton()).fixedSize()
+            .menuStyle(.button).buttonStyle(PlainLook()).fixedSize()
+            .modifier(FocusRing(radius: 8, outset: 3))
         }
         .padding(.horizontal, 18).padding(.vertical, 12)
     }
@@ -213,7 +214,7 @@ struct HistoryRow: View {
                 .lineLimit(1)
                 .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(BareButton())
             .help("Show this job")
             Menu {
                 HistoryMenu(job: job, queue: queue)
@@ -221,6 +222,7 @@ struct HistoryRow: View {
                 Image(systemName: "ellipsis").frame(width: 28, height: 28).contentShape(.rect)
             }
             .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
+            .modifier(FocusRing(radius: 4, outset: 2))
             .accessibilityLabel("More for \(job.name)")
         }
         .padding(.horizontal, 18).padding(.vertical, 8)

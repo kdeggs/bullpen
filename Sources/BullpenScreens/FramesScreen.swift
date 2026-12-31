@@ -141,7 +141,7 @@ struct FramesScreen: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
         .background(palette.stage)
-        .focusable().focusEffectDisabled().focused($isFocused)
+        .focusable().focused($isFocused)
         .onMoveCommand { direction in
             switch direction {
             case .left: queue.step(by: -1)
@@ -291,8 +291,7 @@ struct FramesScreen: View {
             if comparison != nil {
                 Button("Close comparison") { comparison = nil }.buttonStyle(PlainButton(isOn: true))
                 Text("A/B wipe").foregroundStyle(palette.quietOnStage).accessibilityHidden(true)
-                Slider(value: $wipe, in: 0...1).controlSize(.small).frame(maxWidth: 220).accessibilityLabel(
-                    "A/B wipe")
+                SmallSlider(title: "A/B wipe", value: $wipe, range: 0...1).frame(maxWidth: 220)
             } else {
                 Menu("Compare") {
                     ForEach(Comparison.choices(versions ?? []), id: \.comparison) { choice in
@@ -303,7 +302,8 @@ struct FramesScreen: View {
                         if let file = Self.choosePicture() { (comparison, isFull) = (.file(file), false) }
                     }
                 }
-                .menuStyle(.button).buttonStyle(PlainButton()).fixedSize()
+                .menuStyle(.button).buttonStyle(PlainLook()).fixedSize()
+                .modifier(FocusRing(radius: 8, outset: 3))
             }
             Button("100%") { isFull.toggle() }.buttonStyle(PlainButton(isOn: isFull))
                 .help(
@@ -507,6 +507,7 @@ struct WhichJob: View {
             }
         }
         .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
+        .modifier(FocusRing(radius: 4, outset: 2))
         .accessibilityLabel("Job")
         .accessibilityValue(queue.shown.map { "\($0.name), \(Self.state($0))" } ?? "None")
     }
@@ -602,7 +603,7 @@ struct StripFrame: View {
             .frame(width: 92)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BareButton())
         .task(id: key) {
             guard let key else {
                 isGone = true

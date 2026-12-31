@@ -32,8 +32,7 @@ struct ContactSheet: View {
                 ).foregroundStyle(palette.quietOnStage)
                 Spacer()
                 Text("Thumbnail size").foregroundStyle(palette.quietOnStage).accessibilityHidden(true)
-                Slider(value: $size, in: Self.sizes).frame(width: 130).controlSize(.small)
-                    .accessibilityLabel("Thumbnail size")
+                SmallSlider(title: "Thumbnail size", value: $size, range: Self.sizes).frame(width: 130)
             }
             GeometryReader { place in
                 ScrollViewReader { reader in
@@ -72,7 +71,7 @@ struct ContactSheet: View {
                 }
             }
         }
-        .focusable().focusEffectDisabled().focused($isFocused)
+        .focusable().focused($isFocused)
         .onMoveCommand { direction in
             switch direction {
             case .left: queue.frames.move(by: -1)

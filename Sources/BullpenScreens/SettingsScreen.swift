@@ -440,7 +440,7 @@ struct Switch: View {
                 }
                 .animation(keepsStill ? nil : .easeOut(duration: 0.15), value: isOn)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BareButton(radius: 13))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityValue(isOn ? "On" : "Off")
@@ -467,8 +467,9 @@ struct Choice: View {
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
-        .buttonStyle(PlainButton())
+        .buttonStyle(PlainLook())
         .fixedSize()
+        .modifier(FocusRing(radius: 8, outset: 3))
         .accessibilityLabel(title)
         .accessibilityValue(shown)
     }

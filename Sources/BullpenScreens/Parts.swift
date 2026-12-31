@@ -309,7 +309,16 @@ struct Chip: View {
 }
 
 /// Every button of the app. `isOn` marks the chosen one of a few, or the main one on a screen.
-struct PlainButton: ButtonStyle {
+struct PlainButton: PrimitiveButtonStyle {
+    var isOn = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button(configuration).buttonStyle(PlainLook(isOn: isOn)).modifier(FocusRing(radius: 8, outset: 3))
+    }
+}
+
+/// Only the look, for menus. They don't take a style with a ring of its own, so they get `FocusRing` beside it.
+struct PlainLook: ButtonStyle {
     var isOn = false
     @Environment(\.palette) private var palette
     @Environment(\.isEnabled) private var isEnabled
@@ -332,6 +341,68 @@ struct PlainButton: ButtonStyle {
             .contentShape(.rect)
             .onHover { isHovered = $0 }
     }
+}
+
+/// A button without a look of its own, such as a row of a list.
+struct BareButton: PrimitiveButtonStyle {
+    var radius: CGFloat = 4
+    /// How far the ring lies outside. A row that fills its column has it at its edge.
+    var outset: CGFloat = 2
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button(configuration).buttonStyle(.plain).modifier(FocusRing(radius: radius, outset: outset))
+    }
+}
+
+struct SmallSlider: View {
+    let title: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    /// What VoiceOver says instead of a percentage.
+    var spoken: String?
+
+    var body: some View {
+        let slider = Slider(value: $value, in: range).controlSize(.small).accessibilityLabel(title)
+        Group { if let spoken { slider.accessibilityValue(spoken) } else { slider } }
+            .modifier(FocusRing(radius: 6, outset: 4))
+    }
+}
+
+/// Shows which control the keyboard is on. It goes around the button, because its label doesn't know.
+struct FocusRing: ViewModifier {
+    let radius: CGFloat
+    let outset: CGFloat
+    @FocusState private var isFocused: Bool
+    @Environment(\.palette) private var palette
+
+    func body(content: Content) -> some View {
+        content.focused($isFocused).overlay {
+            if isFocused {
+                RoundedRectangle(cornerRadius: radius).strokeBorder(palette.focus, lineWidth: 2)
+                    .background { ComesIntoView() }
+                    .padding(-outset).allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+    }
+}
+
+/// Scrolls the page to where it appears, because a page doesn't follow the keyboard by itself.
+private struct ComesIntoView: NSViewRepresentable {
+    final class Place: NSView {
+        private var hasShown = false
+        override func layout() {
+            super.layout()
+            guard !hasShown, window != nil, !bounds.isEmpty else { return }
+            hasShown = true
+            // The page is still being laid out.
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                scrollToVisible(bounds.insetBy(dx: 0, dy: -16))
+            }
+        }
+    }
+    func makeNSView(context: Context) -> Place { Place() }
+    func updateNSView(_ view: Place, context: Context) {}
 }
 
 /// A name and its value. Without a value there is no row.

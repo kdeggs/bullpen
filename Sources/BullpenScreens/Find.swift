@@ -32,7 +32,8 @@ struct SearchField: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                 }
-                .buttonStyle(.plain).foregroundStyle(palette.quiet).accessibilityLabel("Clear the search")
+                .buttonStyle(BareButton()).foregroundStyle(palette.quiet).accessibilityLabel(
+                    "Clear the search")
             }
         }
         .help(Self.finds)
@@ -114,7 +115,7 @@ struct FoundList: View {
             .background(isPicked ? palette.button : .clear)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BareButton(radius: 0, outset: 0))
         .accessibilityAddTraits(isPicked ? .isSelected : [])
     }
 }

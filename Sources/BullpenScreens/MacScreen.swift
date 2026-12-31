@@ -330,7 +330,7 @@ struct Issues: View {
                     } label: {
                         row(issue).contentShape(.rect)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(BareButton())
                     .help("Open the log of this job")
                 } else {
                     row(issue)

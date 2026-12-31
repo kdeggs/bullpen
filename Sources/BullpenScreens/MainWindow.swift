@@ -98,7 +98,7 @@ private struct Header: View {
                 .background(isOn ? palette.button : .clear, in: .rect(cornerRadius: 6))
                 .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BareButton(radius: 6, outset: 0))
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }

@@ -274,7 +274,8 @@ struct NewRenderScreen: View {
                     Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
                 }
             }
-            .menuStyle(.button).menuIndicator(.hidden).buttonStyle(PlainButton()).fixedSize()
+            .menuStyle(.button).menuIndicator(.hidden).buttonStyle(PlainLook()).fixedSize()
+            .modifier(FocusRing(radius: 8, outset: 3))
             .accessibilityLabel(title).accessibilityValue(shown)
         }
     }
@@ -427,7 +428,8 @@ private struct PresetMenu: View {
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
             }
         }
-        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(PlainButton()).fixedSize()
+        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(PlainLook()).fixedSize()
+        .modifier(FocusRing(radius: 8, outset: 3))
         .accessibilityLabel("Presets and job files")
         .alert("Save as preset", isPresented: $isNaming) {
             TextField("Name", text: $name)
@@ -521,7 +523,15 @@ private struct Pick<Value: Hashable>: View {
 }
 
 /// Like the plain button, and as wide as there is room.
-private struct WideButton: ButtonStyle {
+private struct WideButton: PrimitiveButtonStyle {
+    let isOn: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button(configuration).buttonStyle(WideLook(isOn: isOn)).modifier(FocusRing(radius: 8, outset: 3))
+    }
+}
+
+private struct WideLook: ButtonStyle {
     let isOn: Bool
     @Environment(\.palette) private var palette
     func makeBody(configuration: Configuration) -> some View {

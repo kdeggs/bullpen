@@ -37,7 +37,7 @@ struct NeedsYou: View {
             .background(isShown ? palette.selected : .clear)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BareButton(radius: 0, outset: 0))
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isShown ? .isSelected : [])
     }
@@ -279,7 +279,7 @@ struct ReviewScreen: View {
                         .frame(width: 208)
                         .contentShape(.rect)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(BareButton())
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(
                         ["Frame \(frame.frame)", frame.seconds.map { "rendered in \(Words.clock($0))" }]

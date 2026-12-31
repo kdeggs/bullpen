@@ -164,9 +164,8 @@ struct TimingView: View {
         }
         .focusable()
         .focused($isFocused)
-        .focusEffectDisabled()
         .overlay {
-            if isFocused { RoundedRectangle(cornerRadius: 3).stroke(palette.text, lineWidth: 2).padding(-4) }
+            if isFocused { RoundedRectangle(cornerRadius: 3).stroke(palette.focus, lineWidth: 2).padding(-4) }
         }
         .onMoveCommand { direction in
             switch direction {
