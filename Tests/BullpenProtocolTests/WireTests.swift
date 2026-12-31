@@ -22,7 +22,7 @@ struct WireTests {
     @Test("A question and its answer")
     func show() throws {
         let line = try Wire.line(asking: ShowAsk(job: JobID(12)), id: 7)
-        #expect(text(line) == #"{"ask":"show","id":7,"v":"1.0","with":{"job":12}}"#)
+        #expect(text(line) == #"{"ask":"show","id":7,"v":"1.1","with":{"job":12}}"#)
         #expect(try Wire.envelope(of: line).ask == ShowAsk.name)
         #expect(try Wire.ask(ShowAsk.self, from: line).job == JobID(12))
     }
@@ -61,7 +61,7 @@ struct WireTests {
     @Test("Status")
     func status() throws {
         let line = try Wire.line(asking: StatusAsk(), id: 1)
-        #expect(text(line) == #"{"ask":"status","id":1,"v":"1.0","with":{}}"#)
+        #expect(text(line) == #"{"ask":"status","id":1,"v":"1.1","with":{}}"#)
         func one(_ state: String, ended: String = "") -> String {
             #"{"added_at":"2027-01-15T08:00:00Z","command":["c"],\#(ended)"job":1,"name":"a","#
                 + #""state":"\#(state)","submitted_by":"b"}"#
@@ -72,7 +72,7 @@ struct WireTests {
         #expect(
             text(try Wire.line(answering: 1, with: answer))
                 == #"{"answer":{"ended":[\#(failed)],"line":[\#(one("held"))],"#
-                + #""rendering":[\#(one("rendering"))]},"id":1,"v":"1.0"}"#)
+                + #""rendering":[\#(one("rendering"))]},"id":1,"v":"1.1"}"#)
     }
 
     @Test("Add, with every field")
@@ -93,7 +93,7 @@ struct WireTests {
         add.allowPauses = false
         add.note = "hi"
         let expected =
-            #"{"ask":"add","id":2,"v":"1.0","with":{"allow_pauses":false,"command":["./render.sh"],"#
+            #"{"ask":"add","id":2,"v":"1.1","with":{"allow_pauses":false,"command":["./render.sh"],"#
             + #""directory":"/tmp","environment":{"PATH":"/bin"},"expected_seconds":60,"first_frames":"5","#
             + #""folder":"/out","frame_command":["one","{frame}"],"frames":"1-240","memory_bytes":1024,"#
             + #""name":"n","note":"hi","sender":{"name":"Codex","project":"/p","session":"s"},"#
@@ -110,13 +110,13 @@ struct WireTests {
             sender: Sender(name: "You", isPerson: true))
         #expect(
             text(try Wire.line(asking: ask, id: 3))
-                == #"{"ask":"plugins","id":3,"v":"1.0","with":{"add":"/a","only_looks":true,"remove":"b","#
+                == #"{"ask":"plugins","id":3,"v":"1.1","with":{"add":"/a","only_looks":true,"remove":"b","#
                 + #""replaces":true,"sender":{"is_person":true,"name":"You"}}}"#)
         let one = PluginReport(name: "Sample", version: "1.0", programs: ["sampler"], gpu: true, folder: "/p")
         let shown = #"{"folder":"/p","gpu":true,"name":"Sample","programs":["sampler"],"version":"1.0"}"#
         #expect(
             text(try Wire.line(answering: 3, with: PluginsAsk.Answer(plugins: [one], plugin: one)))
-                == #"{"answer":{"plugin":\#(shown),"plugins":[\#(shown)]},"id":3,"v":"1.0"}"#)
+                == #"{"answer":{"plugin":\#(shown),"plugins":[\#(shown)]},"id":3,"v":"1.1"}"#)
         #expect(one.takes(["/opt/bin/Sampler", "x"]) && !one.takes(["sampler2"]) && !one.takes([]))
     }
 
@@ -127,14 +127,14 @@ struct WireTests {
         let ask = ControlAsk(job: JobID(4), action: .stopAfterFrame, sender: Sender(name: "Codex"))
         #expect(
             text(try Wire.line(asking: ask, id: 3))
-                == #"{"ask":"control","id":3,"v":"1.0","with":{"action":"stop_after_frame","job":4,"#
+                == #"{"ask":"control","id":3,"v":"1.1","with":{"action":"stop_after_frame","job":4,"#
                 + #""sender":{"name":"Codex"}}}"#)
     }
 
     @Test("A refusal, with and without the question's number")
     func refusal() throws {
         let problem = Problem(.noSuchJob, "There is no job 12")
-        let rest = #","problem":{"code":"no_such_job","message":"There is no job 12"},"v":"1.0"}"#
+        let rest = #","problem":{"code":"no_such_job","message":"There is no job 12"},"v":"1.1"}"#
         #expect(text(try Wire.line(refusing: 7, because: problem)) == #"{"id":7"# + rest)
         let unread = try Wire.line(refusing: nil, because: problem)
         #expect(text(unread) == #"{"id":null"# + rest)

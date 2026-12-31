@@ -45,8 +45,27 @@ enum Wording {
         ].compactMap(\.self).joined(separator: ", ")
     }
 
+    /// The whole question about files that are in the way, without the command, because there is a button for it. A job
+    /// can also be paused for something else, such as power, while a frame waits.
+    static func filesInTheWay(_ job: JobReport) -> String? {
+        let command = ":  bullpen resume \(job.job) --replace"
+        guard job.state == .paused, let reason = job.reason, reason.hasSuffix(command) else { return nil }
+        return reason.dropLast(command.count) + "."
+    }
+    /// What the button for replacing them does, if somebody paused the job. While it waits for something else, the service
+    /// warns about the frames itself.
+    static func framesWaiting(_ job: JobReport) -> String? {
+        guard job.state == .paused, job.needsAnswer == true, let frames = job.framesInTheWay else {
+            return nil
+        }
+        let isOne = frames.count == 1
+        return
+            "\(isOne ? "Frame \(frames) is" : "Frames \(frames) are") rendered, but the output folder already has \(isOne ? "a file with the same name" : "files with the same names"). If you replace \(isOne ? "it, the previous version is" : "them, the previous versions are") kept."
+    }
+
     /// What a job is doing, as the line under its name.
     static func activity(_ job: JobReport) -> String {
+        if filesInTheWay(job) != nil { return "Paused, because files with the same names already exist" }
         guard job.state == .rendering else {
             let state = Reading.state(job)
             return job.reason ?? state.prefix(1).uppercased() + state.dropFirst()
@@ -135,7 +154,7 @@ enum Wording {
         switch request.kind.action {
         case .pause: "Pause job"
         case .resume: "Resume job"
-        case .resumeReplacing: "Resume and replace"
+        case .resumeReplacing: "Replace and resume"
         case .cancel: "Cancel the job"
         case .stopAfterFrame: "Stop after this frame"
         case .approve: "Approve and render the rest"

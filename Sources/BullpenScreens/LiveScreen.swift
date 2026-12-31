@@ -108,6 +108,9 @@ struct JobScreen: View {
         if let reset = job.details?.framesDuringReset {
             notes.append("The GPU was reset while these frames were rendering: \(reset)")
         }
+        if let question = Wording.filesInTheWay(job) ?? Wording.framesWaiting(job) {
+            notes.insert(question, at: 0)
+        }
         if let note = job.note { notes.append("Note: \(note)") }
         return notes
     }
@@ -161,15 +164,18 @@ struct JobScreen: View {
         }
     }
 
+    private static func replacing(_ job: JobReport) -> [(title: String, action: ControlAsk.Action)] {
+        job.framesInTheWay == nil ? [] : [("Replace and resume", .resumeReplacing)]
+    }
     /// What somebody can do with a job in each state. The menu of the job has more.
     static func actions(for job: JobReport) -> [(title: String, action: ControlAsk.Action)] {
         switch job.state {
         // The rest of the choices stand beside the test frames.
         case .needsApproval: [("Approve test frames", .approve)]
         // Only its own terminal can start a script again.
-        case .failed, .cancelled: Reading.isTurn(job) ? [] : [("Resume", .resume)]
+        case .failed, .cancelled: Reading.isTurn(job) ? [] : replacing(job) + [("Resume", .resume)]
         case .finished: []
-        case .paused, .held: [("Resume", .resume), ("Cancel job", .cancel)]
+        case .paused, .held: replacing(job) + [("Resume", .resume), ("Cancel job", .cancel)]
         // A command in one piece has no frame to stop after.
         case .rendering where job.framesTotal == nil: [("Cancel job", .cancel)]
         case .rendering where job.reason == nil:

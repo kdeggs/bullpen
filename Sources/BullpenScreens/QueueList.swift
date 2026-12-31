@@ -166,6 +166,7 @@ struct JobMenu: View {
                 button("Approve Test Frames") { await queue.control(job.job, .approve) }
             }
             if job.state == .paused || job.state == .held {
+                if job.framesInTheWay != nil { replace }
                 button("Resume") { await queue.control(job.job, .resume) }
             } else if job.state != .needsApproval {
                 button("Pause") { await queue.control(job.job, .pause) }
@@ -189,6 +190,7 @@ struct JobMenu: View {
             Divider()
             button("Cancel Job") { await queue.cancel(job) }
         } else if job.state != .finished, !Reading.isTurn(job) {
+            if job.framesInTheWay != nil { replace }
             button("Resume") { await queue.control(job.job, .resume) }
         }
         if let folder = job.folder {
@@ -199,6 +201,9 @@ struct JobMenu: View {
         }
     }
 
+    private var replace: some View {
+        button("Replace and Resume") { await queue.control(job.job, .resumeReplacing) }
+    }
     private func button(_ title: String, _ work: @escaping @MainActor () async -> Void) -> some View {
         Button(title) { Task { await work() } }
     }

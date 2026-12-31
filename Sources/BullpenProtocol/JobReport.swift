@@ -59,6 +59,9 @@ public struct JobReport: Codable, Hashable, Sendable {
     /// It goes on only when somebody does something: approves it, or resumes it. Anything else it waits for, such as
     /// power, a drive or its hours, ends by itself.
     public var needsAnswer: Bool?
+    /// Rendered frames that wait, because other files with their names are in the output folder. Resuming with
+    /// `resume_replacing` puts them into place and keeps the other files as previous versions.
+    public var framesInTheWay: FrameSet?
     /// A program of it runs right now, whatever its state says. After a restart of the service, one from before may still
     /// finish while the job waits. Ending the job ends that program.
     public var isAtWork: Bool?

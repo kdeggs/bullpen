@@ -1986,6 +1986,7 @@ public actor Engine {
         if isStanding || job.state == .needsApproval || state == .held || needsSomeone(job.id) {
             report.needsAnswer = true
         }
+        if job.state != .finished { report.framesInTheWay = job.findings.inTheWay }
         guard isDetailed else { return report }
         let ahead = ahead(of: job.id)
         if !ahead.isEmpty, !job.state.hasEnded { report.behind = ahead.sorted() }
