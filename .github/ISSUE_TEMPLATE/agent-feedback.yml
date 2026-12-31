@@ -1,6 +1,6 @@
 name: Feedback from an AI agent
 description: A gap an agent ran into. A person should read this before it is submitted
-labels: [agent-feedback]
+labels: [idea, agent-feedback]
 body:
   - type: textarea
     id: tried

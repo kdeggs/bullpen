@@ -21,9 +21,11 @@ test: export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH = 2
 endif
 
 test: ## Run the fast tests. Never starts a real renderer
-	$(NICE) xcrun swift test -j $(JOBS)
+	$(NICE) xcrun swift test -j $(JOBS) $(if $(ONLY),--filter '$(ONLY)')
+ifndef ONLY
 	cd Programs/blender && python3 -B -m unittest test_driver
 	cd Programs/sample && python3 -B -m unittest test_driver
+endif
 
 format: ## Format the Swift code
 	xcrun swift-format format --in-place --recursive $(SWIFT_FILES)
