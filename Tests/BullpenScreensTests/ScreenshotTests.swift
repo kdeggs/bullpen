@@ -31,14 +31,25 @@ struct ScreenshotTests {
         window.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
         window.contentView = view
         view.frame = CGRect(origin: .zero, size: size)
+        Self.startScreenReader()
         for _ in 0..<Int(seconds * 10) {
             view.layoutSubtreeIfNeeded()
+            _ = view.accessibilityChildren()
             try await Task.sleep(for: .milliseconds(100))
         }
+        let nameless = Self.nameless(Self.lines(of: view))
+        #expect(nameless.isEmpty, "\(name) has a control without a name")
         let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         view.cacheDisplay(in: view.bounds, to: bitmap)
         let data = try #require(bitmap.representation(using: .png, properties: [:]))
         try data.write(to: URL(filePath: try #require(folder)).appending(path: "\(name).png"))
+    }
+
+    /// SwiftUI only prepares what a screen reader says once somebody wants to hear it.
+    private static func startScreenReader() {
+        let set = Selector(("accessibilitySetValue:forAttribute:"))
+        _ = (NSApplication.shared as NSObject).perform(
+            set, with: true as NSNumber, with: "AXEnhancedUserInterface" as NSString)
     }
 
     @Test("Every screen", arguments: [true, false])
@@ -364,10 +375,7 @@ struct ScreenshotTests {
     func spoken() async throws {
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
-        // SwiftUI only prepares this once somebody wants to hear it.
-        let set = Selector(("accessibilitySetValue:forAttribute:"))
-        _ = (app as NSObject).perform(
-            set, with: true as NSNumber, with: "AXEnhancedUserInterface" as NSString)
+        Self.startScreenReader()
         let queue = Queue(try busyQueue())
         for screen in Queue.Screen.allCases {
             queue.screen = screen
@@ -386,9 +394,27 @@ struct ScreenshotTests {
             }
             let lines = Self.lines(of: view)
             #expect(lines.count > 20)
+            #expect(Self.nameless(lines).isEmpty, "\(screen)")
             try Data(lines.joined(separator: "\n").utf8).write(
                 to: URL(filePath: try #require(folder)).appending(path: "\(screen.rawValue)-spoken.txt"))
         }
+    }
+
+    /// Controls that a screen reader could only call "button" or "text field". The arrows of a scroll bar are none of ours.
+    private static func nameless(_ lines: [String]) -> [String] {
+        let isInScrollBar = lines.indices.map { index in
+            let depth = lines[index].prefix { $0 == " " }.count
+            let parent = lines[..<index].last { $0.prefix { $0 == " " }.count < depth }
+            return parent?.contains("AXScrollBar") == true
+        }
+        let controls = [
+            "AXButton", "AXMenuButton", "AXPopUpButton", "AXRadioButton", "AXTextField", "AXCheckBox",
+            "AXSlider", "AXUnknown",
+        ]
+        return zip(lines, isInScrollBar).filter { line, isArrow in
+            !isArrow && controls.contains { line.trimmingCharacters(in: .whitespaces).hasPrefix($0) }
+                && !line.contains("Label=") && !line.contains("Title=")
+        }.map(\.0)
     }
 
     private static func lines(of view: NSObject, depth: Int = 0) -> [String] {
@@ -396,8 +422,12 @@ struct ScreenshotTests {
             let question = Selector((name))
             return view.responds(to: question) ? view.perform(question)?.takeUnretainedValue() : nil
         }
-        let words = ["Role", "Label", "Value", "ValueDescription"].compactMap { ask("accessibility\($0)") }
-            .map { "\($0)" }
+        let words = ["Role", "Label", "Title", "Value", "ValueDescription", "PlaceholderValue", "Help"]
+            .compactMap { name -> String? in
+                guard let found = ask("accessibility\(name)") else { return nil }
+                let text = (found as? NSAttributedString)?.string ?? "\(found)"
+                return text.isEmpty || name == "Role" ? text : "\(name)=\(text)"
+            }
             .filter { !$0.isEmpty }
         let children = (ask("accessibilityChildren") as? [NSObject] ?? []).prefix(500)
         return [String(repeating: "  ", count: depth) + words.joined(separator: " | ")]

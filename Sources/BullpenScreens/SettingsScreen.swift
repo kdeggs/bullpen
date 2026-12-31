@@ -354,6 +354,18 @@ struct NumberSetting {
             write: { "\(Int($0))m" })
     }
 
+    /// The way VoiceOver says it, because "5m" sounds like five meters. `nil` for a value that is a word, such as "off".
+    func spoken(_ value: String) -> String? {
+        guard let number = read(value), number > 0 || unit.isEmpty else { return nil }
+        let words = number.formatted(.number.precision(.fractionLength(0...1)))
+        return switch unit {
+        case "min": "\(words) \(number == 1 ? "minute" : "minutes")"
+        case "days": "\(words) \(number == 1 ? "day" : "days")"
+        case "", "%": words + unit
+        default: "\(words) \(unit)"
+        }
+    }
+
     /// The next step from a value, on the grid even if somebody typed one in between. `nil` at the end.
     func next(after value: String, up: Bool) -> String? {
         guard let now = read(value) else { return nil }
@@ -479,7 +491,7 @@ private struct Stepping: View {
         .fixedSize()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
-        .accessibilityValue(setting.text)
+        .accessibilityValue(kind.spoken(setting.value) ?? setting.text)
         .accessibilityAdjustableAction { direction in
             if let next = kind.next(after: setting.value, up: direction == .increment) { change(next) }
         }
