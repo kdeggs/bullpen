@@ -90,6 +90,10 @@ struct ScreenshotTests {
         queue.pick(try #require(queue.approvals.first).job)
         await queue.look()
         try await draw("review-\(look)", queue, isDark: isDark)
+        service.state.withLock { $0.details[JobID(14)]?.scene?.changedAt = Date().addingTimeInterval(-600) }
+        await queue.look()
+        try await draw("review-changed-\(look)", queue, isDark: isDark)
+        service.state.withLock { $0.details[JobID(14)]?.scene?.changedAt = nil }
         queue.pick(try #require(queue.requests.first))
         await queue.look()
         try await draw("request-\(look)", queue, isDark: isDark)

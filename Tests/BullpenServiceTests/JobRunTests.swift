@@ -508,6 +508,25 @@ struct JobRunTests {
         #expect(await run(job, worker) == .needsApproval)
     }
 
+    @Test("New test frames come from the scene as it is now, and somebody is asked again")
+    func newTestFrames() async throws {
+        defer { remove() }
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let scene = output.appending(path: "shot.blend")
+        try Data("evening".utf8).write(to: scene)
+        let job = try add { $0.testFrames = FrameSet([2]) }
+        let worker = PretendWorker(files: [scene.path])
+        #expect(await run(job, worker) == .needsApproval)
+        try Data("morning".utf8).write(to: scene)
+        try store.change(job) {
+            $0.findings.again = .init(frames: FrameSet([2]))
+            ($0.findings.again!.new, $0.findings.again!.askedAt) = (FrameSet([2]), Date())
+        }
+        #expect(await run(job, worker) == .needsApproval)
+        #expect(await worker.rendered == [2, 2])
+        #expect(try store.frames(of: job).map(\.scene) == [SceneVersion.of(files: [scene]).id])
+    }
+
     @Test("What waits for its place survives another job in the same folder, for two weeks after a cancel")
     func keptForResume() async throws {
         defer { remove() }

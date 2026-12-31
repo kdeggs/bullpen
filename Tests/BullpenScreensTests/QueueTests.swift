@@ -834,6 +834,52 @@ struct TimingTests {
         #expect(timing.next(from: there[2], by: 1) == nil && timing.next(from: there[0], by: -1) == nil)
     }
 
+    @Test("If the scene has changed since the test frames, the review says so and offers new ones") @MainActor
+    func changedScene() async throws {
+        let service = try busyQueue()
+        let queue = Queue(service)
+        await queue.look()
+        queue.pick(JobID(14))
+        await queue.look()
+        let closing = try #require(queue.shown)
+        #expect(closing.job == JobID(14) && !queue.hasSceneChanged(closing))
+        // Nobody could see it before, such as in a linked file. The choice comes up beside the frames.
+        service.state.withLock { $0.isSceneChanged = true }
+        queue.pick(JobID(12))
+        await queue.control(JobID(14), .approve)
+        await queue.look()
+        #expect(queue.current == JobID(14) && queue.problem == nil && queue.hasSceneChanged(closing))
+        #expect(service.state.withLock { $0.changes }.isEmpty, "nothing is approved yet")
+        // New test frames can also come from the command.
+        var others = closing
+        others.details?.testResults = [.init(frame: 1, file: "1.png", seconds: 9, at: Date())]
+        #expect(!queue.hasSceneChanged(others))
+        await queue.renderNewTests(of: closing)
+        #expect(!queue.hasSceneChanged(closing))
+        // An agent asked for it, and the owner says yes.
+        service.state.withLock {
+            $0.status.requests = [
+                ChangeRequest(
+                    id: 9, state: .open, kind: .init(.approve), job: JobID(14), name: "Closing shot",
+                    requestedBy: "Codex", at: Date())
+            ]
+        }
+        await queue.look()
+        queue.pick(JobID(12))
+        await queue.answer(9, allows: true)
+        await queue.look()
+        #expect(queue.current == JobID(14) && queue.problem == nil && queue.hasSceneChanged(closing))
+        await queue.approve(JobID(14), evenIfChanged: true)
+        #expect(service.state.withLock { $0.changes }.last == "approve 14 changed")
+        // Saved again: that much is known without asking.
+        var saved = closing
+        saved.details?.scene?.changedAt = Date()
+        #expect(queue.hasSceneChanged(saved))
+        #expect(
+            ReviewScreen.changed(saved).hasPrefix("The scene was saved today at")
+                && ReviewScreen.changed(closing).hasPrefix("The scene or a file it uses has changed since"))
+    }
+
     @Test("Nine innings cover every frame once, and a job with fewer frames has none")
     func innings() {
         let timing = Timing(

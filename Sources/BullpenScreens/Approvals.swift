@@ -215,6 +215,7 @@ struct ReviewScreen: View {
                 if let problem = queue.problem { Notice(text: problem) { queue.problem = nil } }
                 if let note = job.note { Notice(text: "Note: \(note)") }
                 if let failed = Self.failed(job) { Notice(text: failed) }
+                if isChanged { Notice(text: Self.changed(job)) }
                 FrameView(job: job, chosen: shown, overlay: overlay, hasGrid: false)
                 if frames.count > 1 { strip }
                 if let done = job.framesDone, done > frames.count, !frames.isEmpty {
@@ -229,6 +230,15 @@ struct ReviewScreen: View {
             .padding(.horizontal, 16).padding(.vertical, 12)
         }
         .background(palette.stage)
+    }
+
+    private var isChanged: Bool { queue.hasSceneChanged(job) }
+    static func changed(_ job: JobReport, now: Date = Date()) -> String {
+        let what =
+            job.details?.scene?.changedAt.map {
+                "The scene was saved \(Reading.day($0, now: now)), after these test frames"
+            } ?? "The scene or a file it uses has changed since these test frames"
+        return "\(what). The rest would render from the scene as it is now."
     }
 
     static func count(_ job: JobReport) -> String {
@@ -282,7 +292,7 @@ struct ReviewScreen: View {
         let details = job.details
         let isUnchecked = details?.framesUnchecked?.contains(frame.frame) == true
         let wasReset = details?.framesDuringReset?.contains(frame.frame) == true
-        let isOlder = details?.scene?.olderFrames?.contains(frame.frame) == true
+        let isOlder = isChanged || details?.scene?.olderFrames?.contains(frame.frame) == true
         return VStack(alignment: .leading, spacing: 6) {
             Text("Frame \(frame.frame) checks").font(.strong).accessibilityAddTraits(.isHeader)
             HStack(alignment: .top, spacing: 26) {
@@ -384,8 +394,17 @@ struct ReviewPanel: View {
             ChangesForm(job: job, queue: queue)
         } else {
             VStack(alignment: .leading, spacing: 8) {
-                Button("Approve and render the rest") { Task { await queue.control(job.job, .approve) } }
-                    .buttonStyle(PlainButton(isOn: true))
+                if queue.hasSceneChanged(job) {
+                    Button("Render new test frames") { Task { await queue.renderNewTests(of: job) } }
+                        .buttonStyle(PlainButton(isOn: true))
+                    Button("Approve the changed scene") {
+                        Task { await queue.approve(job.job, evenIfChanged: true) }
+                    }
+                    .buttonStyle(PlainButton())
+                } else {
+                    Button("Approve and render the rest") { Task { await queue.approve(job.job) } }
+                        .buttonStyle(PlainButton(isOn: true))
+                }
                 // Somebody who has started it themself has nobody to ask.
                 if Reading.isFromAgent(job) {
                     Button("Request changes…") { queue.writingAbout = job.job }.buttonStyle(PlainButton())

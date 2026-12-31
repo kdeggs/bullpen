@@ -24,6 +24,8 @@ public struct Problem: Error, Codable, Hashable, Sendable {
         public static let noSuchJob = Code(rawValue: "no_such_job")
         public static let notPossibleNow = Code(rawValue: "not_possible_now")
         public static let needsApproval = Code(rawValue: "needs_approval")
+        /// Somebody has approved test frames, and the scene isn't the one any more that they show.
+        public static let sceneChanged = Code(rawValue: "scene_changed")
         public static let internalError = Code(rawValue: "internal_error")
     }
 

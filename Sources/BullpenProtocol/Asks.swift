@@ -139,12 +139,15 @@ public struct ControlAsk: Ask {
     public var sender: Sender
     /// For the owner, if they have to decide.
     public var why: String?
+    /// With `approve`: whether the rest may render from another version of the scene than the test frames.
+    public var evenIfChanged: Bool?
 
-    public init(job: JobID, action: Action, sender: Sender, why: String? = nil) {
+    public init(job: JobID, action: Action, sender: Sender, why: String? = nil, evenIfChanged: Bool? = nil) {
         self.job = job
         self.action = action
         self.sender = sender
         self.why = why
+        self.evenIfChanged = evenIfChanged
     }
 }
 
