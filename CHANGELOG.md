@@ -4,9 +4,12 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-31
+
 ### Changed
 
-- The text in the app, the command and the docs is easier to read.
+- The text in the app, the command, the guide for AI agents and the docs is easier to read.
+- For programs that talk to the service: jobs report `frames_in_the_way` while finished frames wait for an answer. The protocol is 1.1.
 
 ### Fixed
 
