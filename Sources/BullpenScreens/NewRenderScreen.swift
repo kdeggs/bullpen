@@ -112,9 +112,9 @@ struct NewRenderScreen: View {
                     hint: "./render.sh --frame {frame} --out {into}")
                 Text(
                     draft.plugin.map {
-                        "The plug-in \($0.name) renders this frame by frame. It can resume, retry and let quick jobs in between."
+                        "The plug-in \($0.name) renders this frame by frame, so the job can resume, retry failed frames and let quick jobs run in between."
                     }
-                        ?? "With {frame} and {into} in it, it runs once for each frame. Then it can resume, retry and let quick jobs in between."
+                        ?? "If you use {frame} and {into}, the command runs once for each frame. That way the job can resume, retry failed frames and let quick jobs run in between."
                 )
                 .font(.small).foregroundStyle(palette.quiet).fixedSize(horizontal: false, vertical: true)
                 HStack(alignment: .top, spacing: 16) {
@@ -171,9 +171,9 @@ struct NewRenderScreen: View {
         FormSection(title: "When the job ends") {
             Field(
                 title: "Run this command", text: $queue.draft.then,
-                hint: "None, or such as ./done.sh {state} {folder}")
+                hint: "For example ./done.sh {state} {folder}")
             Text(
-                "Runs once after a job that has started ends. {state} is finished, failed or cancelled. {folder}, {name}, {job} and {reason} are filled in too."
+                "Runs once when the job ends, as long as it had started. Bullpen fills in {state} with finished, failed or cancelled, and you can also use {folder}, {name}, {job} and {reason}."
             )
             .font(.small).foregroundStyle(palette.quiet).fixedSize(horizontal: false, vertical: true)
         }
@@ -242,7 +242,7 @@ struct NewRenderScreen: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Allow quick jobs between frames").font(.strong)
-                        Text("The render pauses for them and resumes at the next frame")
+                        Text("The render pauses for them and then continues with the next frame")
                             .font(.small).foregroundStyle(palette.quiet)
                     }
                     .accessibilityHidden(true)
@@ -378,9 +378,9 @@ struct NewRenderScreen: View {
             words.append(reason)
         }
         // Whoever sends an export behind a render has to know that it doesn't check how that went.
-        if draft.waitsFor != nil { words.append("It also starts if that job fails or is cancelled") }
+        if draft.waitsFor != nil { words.append("This job starts even if that one fails or is cancelled") }
         if draft.hasFrames, !draft.testFrames.isEmpty {
-            words.append("Test frames render first. The rest waits for approval")
+            words.append("The test frames render first, and the rest waits for your approval")
         }
         if draft.restInBackground, draft.hasFrames, draft.hasEarlyFrames {
             words.append("The rest runs in the background")
@@ -438,7 +438,7 @@ private struct PresetMenu: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(
-                "It keeps the frames, their order and the priority. The scene and the folders stay with each job."
+                "A preset saves which frames to render, their order and the priority. It doesn't include the scene or the folders."
             )
         }
     }
@@ -462,7 +462,8 @@ private struct PresetMenu: View {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
         panel.nameFieldStringValue = "render.json"
-        panel.message = "Keep it with the project. The command for it is: bullpen add --file render.json"
+        panel.message =
+            "Keep this file with your project. To use it later, run: bullpen add --file render.json"
         guard panel.runModal() == .OK, let file = panel.url else { return }
         do {
             let folder = NewRender.whole(file.deletingLastPathComponent().path(percentEncoded: false))

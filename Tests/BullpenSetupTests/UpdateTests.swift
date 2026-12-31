@@ -448,7 +448,7 @@ struct UpdateTests {
         try leave(.waiting, app: "1.0.0", beside: "1.1.0")
         #expect(settled(by: "1.0.0") == ["1.0.0", "failed", "Bullpen.app"])
         #expect(
-            folder.progress?.reason == "The update was cut short"
+            folder.progress?.reason == "The update was interrupted"
                 && leftInFolder == ["decision", "lock", "progress.json"])
         #expect(folder.isCalledOff, "a program that is slow to start doesn't install it after all")
         // As long as the app is locked, the one that fits stays beside it. Then they change places.
@@ -526,7 +526,7 @@ struct UpdateTests {
         #expect(try await updater(feed).update(to: #require(ReleaseVersion("1.1.0"))).state == .failed)
         let early = InstalledRelease(
             app: URL(filePath: "/private/var/folders/x/AppTranslocation/y/d/Bullpen.app"))
-        #expect(early.obstacle?.contains("temporary place") == true)
+        #expect(early.obstacle?.contains("temporary location") == true)
     }
 
     @Test("A Mac that is older than a release needs is found, whatever way that is written")

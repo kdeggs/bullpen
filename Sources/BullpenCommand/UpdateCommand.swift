@@ -8,16 +8,16 @@ struct UpdateCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "update", abstract: "Check for updates. Use --install to install one.",
         discussion: """
-            Asks GitHub for the newest version and shows what changed. With --install it is downloaded, checked and
-            installed: the app, this command and the service together.
+            Checks GitHub for the newest version and shows what changed. With --install, Bullpen downloads and checks \
+            it, and then updates the app, this command and the service together.
 
-            Renders pause after the current frame and resume after the update. If the new version doesn't start, Bullpen
-            restores the previous one with the same queue. Only the owner of this Mac installs an update. Anybody else
-            can ask for one.
+            Renders pause after the current frame and resume after the update. If the new version doesn't start, Bullpen \
+            goes back to the previous one with the same queue. Only the owner of this Mac can install an update, but \
+            anyone can ask for one.
             """)
     @Flag(name: .long, help: "Install the newest version.") var install = false
-    @Flag(name: .long, help: "Stop an update that is still waiting.") var cancel = false
-    @Option(name: .long, help: "Why it should be installed. The owner of this Mac reads it and decides.")
+    @Flag(name: .long, help: "Cancel an update that's still waiting.") var cancel = false
+    @Option(name: .long, help: "Reason for the update, shown to the owner of this Mac.")
     var why: String?
     /// The service runs this, so that an update goes on while the service is replaced.
     @Option(name: .long, help: .hidden) var perform: String?
@@ -96,10 +96,10 @@ struct UpdateCommand: AsyncParsableCommand {
                 Out.aside(
                     words
                         + (progress.state == .installing
-                            ? "" : " " + style.dim("Ctrl-C calls the update off.")))
+                            ? "" : " " + style.dim("Press Ctrl-C to cancel the update.")))
                 said = words
             } else if isAsked.withLock({ $0 }), progress.state == .installing {
-                Out.aside("The new version is being installed, so it is too late to stop.")
+                Out.aside("The new version is already being installed, so it's too late to cancel.")
                 isAsked.withLock { $0 = false }
             }
             // The program that installs may have been ended by force. The service notices within half a minute.
@@ -107,7 +107,8 @@ struct UpdateCommand: AsyncParsableCommand {
             if quiet > 400 {
                 throw Problem(
                     .notPossibleNow,
-                    "The update stopped, and the service doesn't say why. To look:  bullpen service log")
+                    "The update stopped, and the service didn't say why. The log may say more:  bullpen service log"
+                )
             }
             try await Task.sleep(for: .milliseconds(200))
         }
@@ -133,10 +134,10 @@ struct UpdateCommand: AsyncParsableCommand {
             return style.good("Updated to version \(progress.version).") + paused
         case .undone:
             return style.warn(
-                "Version \(progress.version) didn't start, so version \(progress.from) runs again, with the same queue."
+                "Version \(progress.version) didn't start, so Bullpen went back to version \(progress.from) with the same queue."
             )
                 + "\n  \(style.dim("Log".padded(14)))bullpen service log"
-        case .calledOff: return "The update is cancelled. Nothing was changed."
+        case .calledOff: return "The update is cancelled, and nothing was changed."
         default:
             return style.warn("Version \(progress.version) wasn't installed.")
                 + (progress.reason.map { " " + Reading.sentence($0) } ?? "")
@@ -146,7 +147,7 @@ struct UpdateCommand: AsyncParsableCommand {
     static func text(_ report: UpdateReport, _ style: Style) -> String {
         if let from = report.movedFrom {
             return style.warn("The Bullpen app isn't at \(from) any more.")
-                + " Open it from its new place. Settings then shows how to connect the service again."
+                + " Open it from its new location, and connect the service again in Settings."
         }
         if let app = report.appVersion, report.hasOlderApp {
             return style.warn("The app is version \(app), and the service is newer.")

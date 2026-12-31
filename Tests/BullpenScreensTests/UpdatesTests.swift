@@ -51,7 +51,7 @@ struct UpdatesTests {
             "blocked",
             report(
                 blocked:
-                    "Bullpen is in a folder this account can't change. Move it to the Applications folder of your home folder, or ask whoever manages this Mac."
+                    "Bullpen is in a folder this account can't change. Move it to the Applications folder in your home folder, or ask whoever manages this Mac."
             )
         ), ("source", report(source: true)),
         (
@@ -80,7 +80,7 @@ struct UpdatesTests {
         #expect(words("downloading").actions == [.cancel])
         #expect(
             words("waiting").detail
-                == "Waiting for Opening shot to finish its frame and Export to end. No new job starts until then. Scripts keep running."
+                == "Waiting for Opening shot to finish its frame and Export to end. No new jobs start until the update is done, but your scripts keep running."
         )
         #expect(words("installing").actions.isEmpty, "from here on it goes to its end")
         let done = words("updated")
@@ -244,7 +244,7 @@ struct UpdatesTests {
         #expect(UpdateWords(undone, now: Self.now).title == "Version 1.2.0 is available")
         // This window is still the old one, and only opening the right copy helps.
         let old = UpdateWords(done, canReopen: true, now: Self.now)
-        #expect(old.actions == [.reopen] && old.detail == "Open Bullpen again to use the new version here.")
+        #expect(old.actions == [.reopen] && old.detail == "Reopen Bullpen to use the new version.")
         #expect(UpdateWords(done, canReopen: true, isExporting: true, now: Self.now).actions.isEmpty)
         #expect(!UpdateWords(done, now: Self.now).actions.contains(.reopen))
         let resumed = Self.report("1.1.0", newest: nil, at: Self.progress(.updated, paused: ["Opening shot"]))
@@ -272,7 +272,7 @@ struct UpdatesTests {
             report, setup: .waiting(["Opening shot to finish its frame"]), own: "1.0.0", now: Self.now)
         #expect(
             waiting.detail
-                == "Waiting for Opening shot to finish its frame. No new job starts until then."
+                == "Waiting for Opening shot to finish its frame. No new jobs start until then."
                 && waiting.actions == [.stopConnecting])
         let failed = UpdateWords(report, setup: .failed("The drive is full"), own: "1.0.0", now: Self.now)
         #expect(failed.note == "The drive is full." && failed.actions == [.connect])
@@ -310,10 +310,10 @@ struct UpdatesTests {
         #expect(
             note(whole, Self.render, other)
                 == "Opening shot and Closing shot pause after the current frame and resume after the update.")
-        #expect(detail(whole) == "Installs once nothing would be cut off")
+        #expect(detail(whole) == "Installs as soon as nothing would be interrupted")
         #expect(detail() == "Ready to install")
         #expect(detail(Self.render) == "Installs after the current frame")
-        #expect(detail(Self.render, whole) == "Installs once nothing would be cut off")
+        #expect(detail(Self.render, whole) == "Installs as soon as nothing would be interrupted")
         #expect(Reading.sentence("server..") == "server." && Reading.sentence("a") == "a.")
     }
 

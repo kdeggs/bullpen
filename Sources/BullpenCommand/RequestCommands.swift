@@ -7,7 +7,7 @@ import Foundation
 struct WhyOption: ParsableArguments {
     @Option(
         name: .customLong("why"),
-        help: "Why, if the job belongs to somebody else. The owner of this Mac reads it and decides.")
+        help: "Reason for the request, shown to the owner of this Mac.")
     var text: String?
 
     /// Says how to find out what became of a request, or prints it for a script.
@@ -30,9 +30,10 @@ struct WhyOption: ParsableArguments {
 struct RequestsCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "requests",
-        abstract: "Show requests, and what the owner of this Mac decided.",
+        abstract: "Show requests and what the owner of this Mac decided.",
         discussion: """
-            Changing somebody else's job, or going ahead of it, takes the owner's approval. They answer in the Bullpen app.
+            If you want to change someone else's job or go ahead of it, the owner of this Mac has to approve that in the \
+            Bullpen app.
             """)
     @OptionGroup var common: Common
 
@@ -65,8 +66,8 @@ struct RequestsCommand: AsyncParsableCommand {
                 case .expired:
                     style.dim(
                         request.kind == .update
-                            ? "Over, because that version is installed or isn't offered any more. "
-                            : "Over, because a job has started, continued or ended. ")
+                            ? "Closed, because that version is already installed or no longer available. "
+                            : "Closed, because a job it was about has started, resumed or ended. ")
                 default: request.state.rawValue + ". "
                 }
             let who = "\(request.requestedBy), \(Reading.day(request.answeredAt ?? request.at, now: now))"

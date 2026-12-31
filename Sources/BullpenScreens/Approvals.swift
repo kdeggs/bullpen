@@ -140,7 +140,7 @@ struct Consequences {
             let title =
                 one?.state == .rendering || one?.isAtWork == true
                 ? "\(isPause ? "pauses" : "ends") after its frame"
-                : isPause ? "stays paused until somebody resumes it" : "ends right away"
+                : isPause ? "stays paused until someone resumes it" : "ends right away"
             steps = [.init(title: "\(request.name) \(title)", detail: kept(one))]
         case .resume, .resumeReplacing, .approve, nil: break
         }
@@ -154,11 +154,13 @@ struct Consequences {
                 .init(
                     title: "Bullpen starts version \(version)",
                     detail:
-                        "If it fails to start, Bullpen restores version \(Bullpen.version) with the same queue."
+                        "If it doesn't start, Bullpen goes back to version \(Bullpen.version) with the same queue."
                 )
             )
             steps += pausing.map {
-                .init(title: "\($0.name) resumes", detail: "The scene reloads before rendering resumes.")
+                .init(
+                    title: "\($0.name) resumes",
+                    detail: "It has to load the scene again before it can continue.")
             }
         }
         guard let effect = request.effect else { return }
@@ -218,7 +220,7 @@ struct ReviewScreen: View {
                 if frames.count > 1 { strip }
                 if let done = job.framesDone, done > frames.count, !frames.isEmpty {
                     Text(
-                        "The first \(frames.count) of \(done) test frames. The others are in the output folder."
+                        "These are the first \(frames.count) of \(done) test frames. You'll find the others in the output folder."
                     )
                     .foregroundStyle(palette.quietOnStage)
                 }
@@ -239,9 +241,9 @@ struct ReviewScreen: View {
     static func changed(_ job: JobReport, now: Date = Date()) -> String {
         let what =
             job.details?.scene?.changedAt.map {
-                "The scene was saved \(Reading.day($0, now: now)), after these test frames"
-            } ?? "The scene or a file it uses has changed since these test frames"
-        return "\(what). The rest would render from the scene as it is now."
+                "The scene was saved again \(Reading.day($0, now: now)), after these test frames were rendered"
+            } ?? "The scene, or a file it uses, has changed since these test frames were rendered"
+        return "\(what). If you approve them, the rest will render from the new version."
     }
 
     static func count(_ job: JobReport) -> String {
@@ -252,7 +254,7 @@ struct ReviewScreen: View {
     /// Nobody may think that they have seen all of them.
     static func failed(_ job: JobReport) -> String? {
         Reading.failedTests(job).map {
-            "Test \($0.count == 1 ? "frame" : "frames") \($0) failed. Approving the job doesn't try \($0.count == 1 ? "it" : "them") again. The log says why."
+            "Test \($0.count == 1 ? "frame" : "frames") \($0) failed, and approving the job won't render \($0.count == 1 ? "it" : "them") again. You can find the reason in the log."
         }
     }
 
@@ -462,10 +464,10 @@ struct ChangesForm: View {
     static func words(_ job: JobReport) -> String {
         if job.hasEnded {
             return
-                "The job has ended meanwhile, so nothing is left to cancel. Copy your text if you want to use it somewhere else."
+                "The job has ended in the meantime, so there's nothing left to cancel. If you still need your text, copy it before you close this."
         }
         return
-            "The job ends now, and all finished frames are kept. \(job.submittedBy) reads this when it looks at the job, and can then add a new one."
+            "This ends the job now, but all finished frames are kept. \(job.submittedBy) will see your note the next time it looks at the job, and can then add a new one."
     }
 }
 

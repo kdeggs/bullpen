@@ -99,12 +99,13 @@ enum Wording {
         // Also one that stands still at a checkpoint.
         if Reading.isTurn(job) {
             return job.startedAt == nil
-                ? nil : "Its script ends now. You can only start it again in its own terminal."
+                ? nil
+                : "This stops its script. To run it again, start it yourself."
         }
         guard job.state == .rendering || job.isAtWork == true else { return nil }
         return job.framesTotal == nil
-            ? "Its program ends now, and unsaved work is lost."
-            : "The frame that is rendering is lost. All finished frames stay, and you can resume the job later."
+            ? "This stops its program right away, and anything it hasn't saved is lost."
+            : "You'll lose the frame that's rendering right now. All finished frames are kept, and you can resume the job later."
     }
 
     static func rerenders(_ job: JobReport) -> String? {

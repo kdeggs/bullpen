@@ -7,7 +7,7 @@ struct StatusCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "status", abstract: "Show the queue, or one job.")
 
-    @Argument(help: "The number of a job. Without one, the whole queue is shown.") var job: Int?
+    @Argument(help: "The number of a job. Without it, the whole queue is shown.") var job: Int?
     @OptionGroup var common: Common
 
     func run() async throws {
@@ -240,14 +240,14 @@ struct LogCommand: AsyncParsableCommand {
         commandName: "log", abstract: "Read or follow what happened to a job.")
 
     @OptionGroup var job: JobArgument
-    @Flag(name: [.long, .short], help: "Stay, and show new lines as they come.") var follow = false
-    @Flag(name: .long, help: "Show what the render program itself printed.") var output = false
+    @Flag(name: [.long, .short], help: "Keep running and show new lines as they come in.") var follow = false
+    @Flag(name: .long, help: "Show what the render program printed.") var output = false
     @OptionGroup var common: Common
 
     func run() async throws {
         if output {
             guard !common.json else {
-                throw ValidationError("--output prints what the program printed, and that isn't JSON")
+                throw ValidationError("--output shows what the program printed, which can't be shown as JSON")
             }
             return try await printOutput()
         }
@@ -289,14 +289,14 @@ struct WaitCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "wait", abstract: "Wait until a job ends or needs attention.",
         discussion: """
-            Exit codes: 0 completed, 1 failed, 4 test frames need approval, 5 the wait timed out,
+            Exit codes: 0 completed, 1 failed, 4 test frames need approval, 5 the wait timed out, \
             6 cancelled, 7 needs attention.
 
               bullpen wait 12 --timeout 9m
             """)
 
     @OptionGroup var job: JobArgument
-    @Option(name: .long, help: "Stop waiting after this interval, such as 9m. The job is unaffected.")
+    @Option(name: .long, help: "Stop waiting after this time, such as 9m. The job isn't affected.")
     var timeout: String?
     @OptionGroup var common: Common
 
@@ -400,7 +400,7 @@ struct ResumeCommand: AsyncParsableCommand {
             "Resume a paused, held, failed or cancelled job. Commands without individual frames restart from the beginning."
     )
     @OptionGroup var job: JobArgument
-    @Flag(name: .long, help: "Allow this job to replace conflicting files. Previous versions are kept.")
+    @Flag(name: .long, help: "Replace files that are in the way. The previous versions are kept.")
     var replace = false
     @OptionGroup var who: AsOption
     @OptionGroup var why: WhyOption
@@ -410,7 +410,7 @@ struct ResumeCommand: AsyncParsableCommand {
 
 struct StopCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "stop", abstract: "End a job after the current frame. It counts as cancelled.")
+        commandName: "stop", abstract: "End a job after the current frame. It ends as cancelled.")
     @OptionGroup var job: JobArgument
     @OptionGroup var who: AsOption
     @OptionGroup var why: WhyOption
@@ -421,7 +421,7 @@ struct StopCommand: AsyncParsableCommand {
 struct CancelCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "cancel",
-        abstract: "End a job right away. The current frame is lost, finished frames are kept.")
+        abstract: "End a job right away. The current frame is lost, but finished frames are kept.")
     @OptionGroup var job: JobArgument
     @OptionGroup var who: AsOption
     @OptionGroup var why: WhyOption
@@ -433,7 +433,8 @@ struct ApproveCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "approve", abstract: "Accept the test frames of a job and render the rest.")
     @OptionGroup var job: JobArgument
-    @Flag(name: .long, help: "Also if the scene has changed since the test frames.") var changedScene = false
+    @Flag(name: .long, help: "Approve even if the scene has changed since the test frames.")
+    var changedScene = false
     @OptionGroup var who: AsOption
     @OptionGroup var why: WhyOption
     @OptionGroup var common: Common
@@ -444,14 +445,16 @@ struct ApproveCommand: AsyncParsableCommand {
 
 struct PriorityCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "priority", abstract: "Give a job another place in line.",
+        commandName: "priority", abstract: "Move a job to another place in the queue.",
         discussion: """
             first         another render may pause for it after its current frame
             next          the front of the queue, without pausing what is running
-            after:12      right behind job 12 in the queue. To wait for its end, add the job with --after 12
+            after:12      right behind job 12 in the queue
             background    only when nothing else can use the Mac
-            hold          until somebody resumes it
+            hold          until someone resumes it
             automatic     Bullpen chooses the place
+
+            To wait for a job to end, add yours with --after 12.
             """)
     @OptionGroup var job: JobArgument
     @Argument(help: "first, next, after:<job>, background, hold or automatic.") var place: String
@@ -476,13 +479,13 @@ struct NoteCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "note", abstract: "Leave a note on a job for whoever picks it up next.")
     @OptionGroup var job: JobArgument
-    @Argument(help: "The note. An empty one takes the old one away.") var note: String
+    @Argument(help: "The note. Leave it empty to remove the current one.") var note: String
     @OptionGroup var who: AsOption
     @OptionGroup var common: Common
 
     func run() async throws {
         let report = try await Service.ask(NoteAsk(job: job.id, note: note, sender: who.sender))
         if common.json { return try printJSON(report) }
-        Out.line(note.isEmpty ? "The note on \(report.name) is gone." : "Noted on \(report.name).")
+        Out.line(note.isEmpty ? "Removed the note on \(report.name)." : "Noted on \(report.name).")
     }
 }

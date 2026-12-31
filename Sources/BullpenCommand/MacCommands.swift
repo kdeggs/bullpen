@@ -120,15 +120,16 @@ struct ServiceCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
             abstract: "Install the service, or update it to this version.",
             discussion: """
-                It runs in your own account, starts when you log in, and needs no administrator.
+                The service runs in your own account and starts when you log in. You don't need to be an administrator \
+                to install it.
 
-                An update waits for current frames, and for commands that can't pause between frames. If the new version
-                doesn't start, Bullpen restores the previous one with the same queue.
+                An update waits until current frames are finished, and also for commands that can't pause between \
+                frames. If the new version doesn't start, Bullpen goes back to the previous one with the same queue.
                 """)
-        @Option(name: .long, help: "Where bullpend is, if it isn't beside this command.") var program: String?
+        @Option(name: .long, help: "Path to bullpend, if it isn't next to this command.") var program: String?
         @Flag(
             name: .long,
-            help: "Don't wait. This can interrupt a frame or a command that is running.")
+            help: "Don't wait. This can interrupt a frame or a command that's running.")
         var now = false
 
         func run() async throws {
@@ -139,7 +140,7 @@ struct ServiceCommand: AsyncParsableCommand {
                     ?? ServiceCommand.besideThis()
             else {
                 throw ServiceAgent.Failure(
-                    description: "bullpend isn't beside this command. Say where it is with --program")
+                    description: "bullpend isn't next to this command. Use --program to say where it is")
             }
             let agent = ServiceAgent(home: Service.home)
             let claim = try agent.claimToInstall()
@@ -159,18 +160,18 @@ struct ServiceCommand: AsyncParsableCommand {
                 guard !jobs.isEmpty else { return }
                 Out.aside(
                     "Waiting for \(Reading.list(jobs.map(Reading.waits))). "
-                        + style.dim("Ctrl-C calls the update off."))
+                        + style.dim("Press Ctrl-C to cancel the update."))
             }
         } catch let failure as ServiceAgent.Failure {
             throw ServiceAgent.Failure(
                 description: failure.description
-                    + ". To install it anyway, which may cut off a frame:  bullpen service install --now")
+                    + ". To install it anyway, which may interrupt a frame:  bullpen service install --now")
         }
     }
 
     struct Restart: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
-            abstract: "Restart the service. Renders finish their frame first, and resume afterwards.")
+            abstract: "Restart the service. Renders finish their current frame first and resume afterwards.")
         func run() async throws {
             let agent = ServiceAgent(home: Service.home)
             let claim = try agent.claimToInstall()
@@ -182,7 +183,7 @@ struct ServiceCommand: AsyncParsableCommand {
 
     struct Remove: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
-            abstract: "Remove the service. The queue, its history and all frames stay.")
+            abstract: "Remove the service. The queue, its history and all frames are kept.")
         func run() async throws {
             let agent = ServiceAgent(home: Service.home)
             guard agent.isInstalled || agent.isLoaded else {
@@ -192,7 +193,7 @@ struct ServiceCommand: AsyncParsableCommand {
             defer { withExtendedLifetime(claim) {} }
             try await agent.remove()
             Out.line(
-                "The Bullpen service is gone. The queue and its history are kept in \(Service.home.path.tilde)"
+                "The Bullpen service is removed. The queue and its history are kept in \(Service.home.path.tilde)"
             )
         }
     }
@@ -224,7 +225,7 @@ struct ServiceCommand: AsyncParsableCommand {
         func run() async throws {
             guard let text = try? String(contentsOfFile: Service.home.serviceLog, encoding: .utf8),
                 !text.isEmpty
-            else { return Out.line("The service has written no messages yet.") }
+            else { return Out.line("The service hasn't written any messages yet.") }
             Out.line(text.split(separator: "\n").suffix(max(1, lines)).joined(separator: "\n"))
         }
     }

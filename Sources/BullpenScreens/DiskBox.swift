@@ -52,7 +52,7 @@ struct OldFrames: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Old frames").font(.title).accessibilityAddTraits(.isHeader)
             Text(
-                "Frames and previous versions go to the Trash, where you can still get them back. Jobs stay in the history."
+                "Frames and previous versions go to the Trash, where you can still get them back. The jobs stay in the history."
             )
             .foregroundStyle(palette.quiet)
             if let problem = queue.problem { Notice(text: problem) { queue.problem = nil } }
@@ -96,7 +96,7 @@ struct OldFrames: View {
             Text(
                 "\(Words.count(one.frames, "frame")), \(Words.disk(one.bytes))"
                     + (one.replacedBytes.map { ", plus \(Words.disk($0)) of previous versions" } ?? "")
-                    + ". Files that have changed since they were rendered stay.")
+                    + ". Any files that were changed after rendering are left where they are.")
         }
     }
 

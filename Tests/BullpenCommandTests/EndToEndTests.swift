@@ -336,7 +336,7 @@ final class EndToEndTests: Sendable {
         #expect(try await bullpen("cancel", "1").code == 0)
         #expect(
             try await bullpen("requests").output.contains(
-                "Over, because a job has started, continued or ended"))
+                "Closed, because a job it was about has started, resumed or ended"))
     }
 
     @Test("A script that waits for a job behind its own is told so, and doesn't wait forever")
@@ -482,7 +482,7 @@ final class EndToEndTests: Sendable {
         }
         let old = try await bullpen("watch", "shot", "--frames", "1-2")
         #expect(
-            old.code == 1 && old.output.contains("were there before") && !old.output.contains("Completed"))
+            old.code == 1 && old.output.contains("were already there") && !old.output.contains("Completed"))
         #expect(old.output.contains("bullpen watch shot --frames 1-2 --since 2h"))
         // The render has replaced its first frame already, and the other one is from long ago.
         try FileManager.default.setAttributes(
@@ -591,7 +591,7 @@ final class EndToEndTests: Sendable {
         try FileManager.default.removeItem(at: shot.appending(path: "a_0005.png"))
         let text = try await bullpen("check", "shot", variables: nowhere)
         #expect(text.code == 1 && text.output.contains("5 frames") && text.output.contains("3 without flags"))
-        #expect(text.output.contains("Damaged file") && text.output.contains("Cut short"), "\(text.output)")
+        #expect(text.output.contains("Damaged file") && text.output.contains("Incomplete"), "\(text.output)")
         #expect(text.output.contains("Not there"))
         for frame in [2, 4] {
             try FileManager.default.removeItem(at: shot.appending(path: "a_000\(frame).png"))
@@ -667,7 +667,7 @@ final class EndToEndTests: Sendable {
         #expect(try await bullpen("rerender", out.path + "/", "5").code == 0)
         #expect(try await bullpen("wait", "1", "--timeout", "30s").code == 1, "the new version doesn't work")
         #expect(try made() == after)
-        #expect(try await bullpen("log", "1").output.contains("The earlier version of frame 5 stays"))
+        #expect(try await bullpen("log", "1").output.contains("The previous version of frame 5 is kept"))
         #expect(try await bullpen("show", "1").output.contains("5 of 5"))
 
         #expect(try await bullpen("rerender", "1", "9").aside.contains("has no finished frame 9"))
@@ -749,7 +749,8 @@ final class EndToEndTests: Sendable {
             try await bullpen("settings", "look-for-updates", "on").code == 4, "only the owner decides that")
         #expect(try await bullpen("settings", "look-for-updates", "off").code == 0)
         #expect(try await bullpen("settings", "look-for-updates", "maybe").code == 4)
-        #expect(try await bullpen("service", "log").output == "The service has written no messages yet.\n")
+        #expect(
+            try await bullpen("service", "log").output == "The service hasn't written any messages yet.\n")
     }
 
     private func until(_ what: String, _ condition: () async throws -> Bool) async throws {
@@ -810,7 +811,7 @@ final class EndToEndTests: Sendable {
         #expect(
             done.output.contains("H.264, 160 × 90, 6 frames, 0.2 s") && done.output.contains("1280 × 720"))
         #expect(FileManager.default.fileExists(atPath: folder.appending(path: "shot-prores-720p.mov").path))
-        #expect(try await export("--fps", "24", "--frames", "1-3").aside.contains("exists already"))
+        #expect(try await export("--fps", "24", "--frames", "1-3").aside.contains("already exists"))
         let made = try await export(
             "--fps", "24", "--frames", "1-3", "--to", "videos", "--name", "x", "--json")
         #expect(
@@ -819,7 +820,7 @@ final class EndToEndTests: Sendable {
         try whole.prefix(whole.count / 2).write(to: shot.appending(path: "a_0003.png"))
         #expect(
             try await export("--fps", "24", "--missing", "repeat", "--name", "y").aside.contains(
-                "a_0003.png is cut short"))
+                "a_0003.png is incomplete"))
         try Data("x".utf8).write(to: shot.appending(path: "b_0001.png"))
         #expect(try await export("--fps", "24").aside.contains("--sequence"))
     }
@@ -892,7 +893,7 @@ final class EndToEndTests: Sendable {
     func plugin() async throws {
         try saveScene(last: 5, seconds: 0.8)
         let whole = try await bullpen("add", "--cpu", "--frames", "1-3", "--", "sampler", "scene.json")
-        #expect(whole.code == 2 && whole.aside.contains("runs as a whole command"), "\(whole.aside)")
+        #expect(whole.code == 2 && whole.aside.contains("runs as one command"), "\(whole.aside)")
 
         #expect(try await bullpen("plugins").output.hasPrefix("No plug-ins yet."))
         let agent = try await bullpen("plugins", "add", Self.sample.path, "--as", "Codex")
@@ -1054,7 +1055,7 @@ final class EndToEndTests: Sendable {
         #expect(other.code == 4 && other.aside.contains("belongs to Script"), "\(other.aside)")
         let done = try await bullpen("uninstall", "--cancel-jobs", variables: mine)
         #expect(
-            done.output.contains("You added or changed the guide for agents yourself, so it stays:"),
+            done.output.contains("You added or changed the guide for agents yourself, so it was kept:"),
             "\(done.output)")
         #expect(
             try FileManager.default.subpathsOfDirectory(atPath: user.path).sorted() == [

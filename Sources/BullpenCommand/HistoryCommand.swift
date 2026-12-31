@@ -11,19 +11,21 @@ struct HistoryCommand: AsyncParsableCommand {
               bullpen history opening --failed
               bullpen history --by Codex --limit 100
 
-            Jobs that you remove disappear from the queue, the history and the search. Their frames stay where they are,
-            and Bullpen still uses their render times for estimates.
+            Jobs that you remove disappear from the queue, the history and search. Their frames aren't deleted, and \
+            Bullpen still uses their render times for estimates.
 
               bullpen history --remove 12
               bullpen history --remove-before 2026-06-30
             """)
-    @Argument(help: "Words that the job has to have, or its number.") var words: [String] = []
+    @Argument(help: "Words to look for, or the number of a job.") var words: [String] = []
     enum Result: String, EnumerableFlag {
         case completed, failed, cancelled
         var state: JobReport.State { self == .completed ? .finished : .init(rawValue: rawValue) }
     }
     @Flag(help: "Only jobs that ended this way.") var result: Result?
-    @Option(name: .long, help: ArgumentHelp("Only jobs of one sender, such as Codex.", valueName: "sender"))
+    @Option(
+        name: .long,
+        help: ArgumentHelp("Only jobs submitted by this name, such as Codex.", valueName: "sender"))
     var by: String?
     @Option(name: .long, help: "How many to show, up to 1,000.") var limit = 20
     @Option(name: .long, help: ArgumentHelp("Remove one job from the history.", valueName: "job"))
@@ -42,7 +44,7 @@ struct HistoryCommand: AsyncParsableCommand {
         }
         guard remove == nil && removeBefore == nil || words.isEmpty && result == nil && by == nil else {
             throw ValidationError(
-                "What is removed doesn't depend on words, results or senders. Leave them out.")
+                "--remove and --remove-before can't be combined with filters.")
         }
         if let removeBefore, Self.day(removeBefore) == nil {
             throw ValidationError("Write the day like 2026-06-30.")
@@ -76,7 +78,7 @@ struct HistoryCommand: AsyncParsableCommand {
                 guard isatty(STDIN_FILENO) == 1 else {
                     throw Problem(
                         .badRequest,
-                        "Nobody is here to confirm it. To remove \(Words.count(count, "job")) without asking, use --yes"
+                        "This needs your confirmation. To remove \(Words.count(count, "job")) without asking, use --yes"
                     )
                 }
                 Out.write(
@@ -103,14 +105,14 @@ struct HistoryCommand: AsyncParsableCommand {
     static func text(_ answer: RemoveAsk.Answer) -> String {
         answer.jobs == 0
             ? "There was nothing to remove."
-            : "\(Words.count(answer.jobs, "job")) removed from the history. Their frames stay."
+            : "\(Words.count(answer.jobs, "job")) removed from the history. Their frames weren't deleted."
     }
 
     static func text(
         _ answer: HistoryAsk.Answer, _ style: Style, isFiltered: Bool, now: Date = Date()
     ) -> String {
         let jobs = answer.jobs ?? []
-        guard !jobs.isEmpty else { return isFiltered ? "No job matches." : "No job has ended yet." }
+        guard !jobs.isEmpty else { return isFiltered ? "No job matches." : "No jobs have ended yet." }
         var lines: [String] = []
         var day = ""
         for job in jobs {

@@ -73,7 +73,7 @@ struct Space: Sendable {
         _ job: JobRecord, onlyReplaced: Bool, before date: Date = .distantFuture
     ) async throws -> TrashAsk.Answer {
         guard job.state.hasEnded else {
-            throw Problem(.notPossibleNow, "\(job.request.name) hasn't ended, so its frames stay")
+            throw Problem(.notPossibleNow, "\(job.request.name) hasn't ended, so its frames can't be moved")
         }
         guard let folder = Self.folder(of: job) else {
             throw Problem(.notPossibleNow, "\(job.request.name) has no frames")
@@ -81,7 +81,8 @@ struct Space: Sendable {
         if !onlyReplaced, case let left = try store.copiesLeft(of: job.id), left > 0 {
             throw Problem(
                 .notPossibleNow,
-                "\(Words.count(left, "frame")) of \(job.request.name) aren't copied yet, so they stay")
+                "\(Words.count(left, "frame")) of \(job.request.name) haven't been copied yet, so they can't be moved"
+            )
         }
         var versions = try store.replaced().filter { $0.job == job.id && $0.at < date }
         let place = URL(filePath: folder, directoryHint: .isDirectory)
@@ -100,7 +101,8 @@ struct Space: Sendable {
         @Sendable func checkFolder() throws {
             guard (try? Home(place)) == home else {
                 throw Problem(
-                    .notPossibleNow, "\(place.lastPathComponent) isn't there any more. Nothing else was moved"
+                    .notPossibleNow,
+                    "\(place.lastPathComponent) isn't there any more, so nothing else was moved"
                 )
             }
         }

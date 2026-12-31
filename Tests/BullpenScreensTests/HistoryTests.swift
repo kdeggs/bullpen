@@ -75,7 +75,7 @@ struct HistoryTests {
         #expect(HistoryScreen.count(try #require(queue.history)) == "230 jobs")
         let many = HistoryAsk.Answer(
             version: "1", jobs: Array(repeating: queue.pastJobs[0], count: 1000), count: 1200, submitters: [])
-        #expect(HistoryScreen.count(many).hasSuffix("Filter them to see older ones."))
+        #expect(HistoryScreen.count(many).hasSuffix("Use the filters to find older ones."))
     }
 
     @Test("Jobs stand under the day they ended, the newest day first")
@@ -115,7 +115,7 @@ struct HistoryTests {
         let job = queue.pastJobs[1]
         await queue.remove(job)
         #expect(questions.last?.title == "Remove Old 2 from the history?")
-        #expect(questions.last?.detail.contains("Rendered frames stay where they are") == true)
+        #expect(questions.last?.detail.contains("Your rendered frames aren't deleted") == true)
         #expect(queue.history?.count == 5)
         isSure = true
         queue.pick(job.job)
@@ -124,7 +124,7 @@ struct HistoryTests {
         // Of the four that are left, three ended at least three days ago.
         await queue.remove(olderThan: 3)
         #expect(questions.last?.title == "Remove 3 jobs from the history?" && queue.history?.count == 1)
-        #expect(questions.last?.detail.contains("whatever the filters show") == true)
+        #expect(questions.last?.detail.contains("no matter which filters are on") == true)
         let asked = questions.count
         await queue.remove(olderThan: 30)
         #expect(questions.count == asked && queue.problem?.contains("more than 30 days ago") == true)

@@ -174,7 +174,7 @@ extension Reading {
             case .background?: "Run \(name) only when nothing else can"
             case .byHand(.next)?: "Move \(name) to the top of the queue"
             case .byHand(.after)?: "Move \(name) right behind \(request.behindName ?? "another job")"
-            case .byHand(.hold)?: "Hold \(name) until somebody starts it"
+            case .byHand(.hold)?: "Hold \(name) until someone starts it"
             case nil: "Move \(name)"
             }
         return place + (request.aheadName.map { ", ahead of \($0)?" } ?? "?")

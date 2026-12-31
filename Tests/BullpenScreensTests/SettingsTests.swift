@@ -24,9 +24,9 @@ struct SettingsTests {
         #expect(queue.settings["gpu-jobs"]?.value == "2")
         var mac = MacReport(system: "", memoryTotalBytes: 1, memoryAvailableBytes: 1)
         #expect(
-            SettingsScreen.gpuWords(mac, most: 2) == "Up to 2 can share the GPU, and each gets slower")
+            SettingsScreen.gpuWords(mac, most: 2) == "Up to 2 can share the GPU, but each one gets slower")
         mac.gpuResetAt = Date()
-        #expect(SettingsScreen.gpuWords(mac, most: 2).contains(". The GPU was reset last "))
+        #expect(SettingsScreen.gpuWords(mac, most: 2).contains(". The last GPU reset was "))
         #expect(SettingsScreen.priceOfMore(resetWait: "2m").contains("waits 2 min and goes back to one"))
         #expect(SettingsScreen.priceOfMore(resetWait: "off").contains("then goes back to one"))
         #expect(queue.problem == "gpu-jobs takes 1 or 2")
@@ -73,7 +73,7 @@ struct SettingsTests {
             try #require(found.plugin), from: "/tmp/sample", replacing: found.replaced)
         #expect(ask.title == "Replace Sample 1.0 with 1.1?" && ask.action == "Replace plug-in")
         #expect(
-            ask.detail.contains("a program that will run on this Mac") && ask.detail.contains("/tmp/sample"))
+            ask.detail.contains("a program that runs on this Mac") && ask.detail.contains("/tmp/sample"))
         await queue.add(
             plugin: "/tmp/sample", replaces: found.replaced != nil, expects: try #require(found.plugin))
         #expect(queue.plugins.map(\.version) == ["1.1"])

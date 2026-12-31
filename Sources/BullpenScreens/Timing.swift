@@ -215,7 +215,8 @@ struct TimingView: View {
                 }.joined(separator: "; ")
         )
         .help(
-            "A part that is slower than the others shows where the scene gets heavy. The red one renders now")
+            "If one part is slower than the others, that's where the scene gets heavy. The red one is rendering now"
+        )
     }
     private static func frames(_ range: ClosedRange<Int>) -> String {
         range.count == 1 ? "\(range.lowerBound)" : "\(range.lowerBound)-\(range.upperBound)"

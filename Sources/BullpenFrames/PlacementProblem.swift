@@ -20,8 +20,8 @@ public enum PlacementProblem: Error, Hashable, Sendable, CustomStringConvertible
     public var there: String {
         guard case .exists(let files) = self else { return "" }
         return files.count == 1
-            ? "\(files[0]) exists already"
-            : "\(files.count) files with the same names exist already, starting with \(files[0])"
+            ? "\(files[0]) already exists"
+            : "\(files.count) files with the same names already exist, starting with \(files[0])"
     }
 
     public var description: String {

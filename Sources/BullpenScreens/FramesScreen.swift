@@ -68,9 +68,10 @@ struct FramesScreen: View {
             }
         } else {
             VStack(spacing: 10) {
-                Text(queue.shown == nil ? "No render yet" : "No individual frames to display").font(.title)
-                Text("Finished frames from image sequences appear here.").foregroundStyle(
-                    palette.quiet)
+                Text(queue.shown == nil ? "No render yet" : "This job has no individual frames").font(.title)
+                Text("Once a job renders an image sequence, its finished frames show up here.")
+                    .foregroundStyle(
+                        palette.quiet)
                 WhichJob(queue: queue)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -306,10 +307,10 @@ struct FramesScreen: View {
             }
             Button("100%") { isFull.toggle() }.buttonStyle(PlainButton(isOn: isFull))
                 .help(
-                    "One pixel of the file is one pixel of the screen. Drag to move, or press Shift and an arrow"
+                    "One pixel in the file is one pixel on your screen. Drag to move around, or hold Shift and use the arrow keys"
                 )
             Button("Play") { play(job) }.buttonStyle(PlainButton()).disabled(list.all.count < 2)
-                .help("Plays the whole sequence, whatever the filter shows. Press Space to play or pause")
+                .help("Plays the whole sequence, no matter which filter is on. Press Space to play or pause")
             Button("Export video") {
                 queue.playback.close()
                 exporting = queue.export(of: job)

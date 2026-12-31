@@ -109,7 +109,7 @@ public struct ServiceAgent: Sendable {
             try await start(.seconds(60))
             var failure = Failure(
                 description:
-                    "The new version didn't start, so the version before runs again, with the same queue. "
+                    "The new version didn't start, so Bullpen went back to the previous one with the same queue. "
                     + "\(error)")
             failure.isUndone = true
             throw failure
@@ -201,7 +201,7 @@ public struct ServiceAgent: Sendable {
         try FileManager.default.createDirectory(at: agents, withIntermediateDirectories: true)
         try checkAccess()
         guard let claim = claim() else {
-            throw Failure(description: "Bullpen is being installed or uninstalled already")
+            throw Failure(description: "Bullpen is already being installed or uninstalled")
         }
         return claim
     }

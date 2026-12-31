@@ -72,7 +72,7 @@ struct UpdateWords: Equatable {
         // Before the end of the last try, because nothing can be installed until the two belong together.
         if let from = report.movedFrom {
             title = "The Bullpen app was moved"
-            detail = "The service was installed from \(from), and the app isn't there any more. "
+            detail = "The service was installed from \(from), but the app isn't there any more. "
             isGood = false
             if let app = ReleaseVersion(own), let mine = ReleaseVersion(report.version), app < mine {
                 // An older one can't read the queue.
@@ -80,7 +80,9 @@ struct UpdateWords: Equatable {
                 actions = [.notes(Self.page(report.version))]
                 return
             }
-            detail += setup == nil ? "Move it back there." : "Connect it to this copy. The queue is kept."
+            detail +=
+                setup == nil
+                ? "Move it back there." : "Connect it to this copy to keep using it. The queue is kept."
             if let setup { connect(setup) }
             return
         }
@@ -94,7 +96,8 @@ struct UpdateWords: Equatable {
                 return
             }
             if let setup {
-                detail = "Bring the service to the same version. Renders finish their frame first."
+                detail =
+                    "Update the service to the same version. Renders finish their current frame first, and other commands run to the end."
                 connect(setup)
                 return
             }
@@ -113,8 +116,8 @@ struct UpdateWords: Equatable {
                     title = "Updated to version \(progress.version)"
                     detail =
                         isExporting
-                        ? "Open Bullpen again once your video is exported, to use the new version here."
-                        : "Open Bullpen again to use the new version here."
+                        ? "Once your video is exported, reopen Bullpen to use the new version."
+                        : "Reopen Bullpen to use the new version."
                     actions = isExporting ? [] : [.reopen]
                     note = report.problem.map(Reading.sentence)
                     return
@@ -137,7 +140,7 @@ struct UpdateWords: Equatable {
             case .undone where newest != nil:
                 (title, detail) = (
                     "Version \(progress.version) didn't start",
-                    "Version \(progress.from) is running again, with the same queue. All finished frames are kept."
+                    "Bullpen went back to version \(progress.from) with the same queue, and all finished frames are kept."
                 )
                 (isGood, actions, hasSwitch) = (
                     false, [.tryAgain(progress.version), .look, .log, .report], true
@@ -211,7 +214,7 @@ struct UpdateWords: Equatable {
             (title, detail) = ("Connecting the service", "The queue and all finished frames are kept.")
         case .waiting(let names):
             (title, actions) = ("Connecting the service", [.stopConnecting])
-            detail = "Waiting for \(Reading.list(names)). No new job starts until then."
+            detail = "Waiting for \(Reading.list(names)). No new jobs start until then."
         }
     }
 
@@ -239,7 +242,7 @@ struct UpdateWords: Equatable {
                 rendering.isEmpty
                 ? "Ready to install"
                 : rendering.allSatisfy { $0.framesTotal != nil }
-                    ? "Installs after the current frame" : "Installs once nothing would be cut off"
+                    ? "Installs after the current frame" : "Installs as soon as nothing would be interrupted"
         }
         if report.movedFrom != nil || report.appVersion != nil {
             actions = actions.filter { [.connect, .stopConnecting].contains($0) }
@@ -255,7 +258,7 @@ struct UpdateWords: Equatable {
         case .waiting where !progress.waitsFor.isEmpty:
             title = "Version \(progress.version) is waiting to install"
             detail =
-                "Waiting for \(Reading.list(progress.waitsFor)). No new job starts until then. Scripts keep running."
+                "Waiting for \(Reading.list(progress.waitsFor)). No new jobs start until the update is done, but your scripts keep running."
             actions = [.cancel]
         case .installing:
             title = "Installing version \(progress.version)"
@@ -292,7 +295,7 @@ struct UpdatesBox: View {
                 if words.hasSwitch {
                     SettingsLine(
                         title: "Check for updates daily",
-                        detail: "Asks GitHub. You choose when to install."
+                        detail: "Checks GitHub, but nothing is installed until you say so"
                     ) {
                         Switch(title: "Check for updates daily", isOn: report.looksDaily) { isOn in
                             Task { await queue.looksForUpdates(isOn) }

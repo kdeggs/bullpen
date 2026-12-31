@@ -122,7 +122,7 @@ struct NotConnected: View {
         if isInstalled { return "The queue and all finished frames are kept." }
         if let obstacle = setup.parts.obstacle { return obstacle }
         let about =
-            "A background service runs your jobs, also while this window is closed. It starts when you log in, for your account only."
+            "Bullpen uses a background service to run your jobs, so they keep going even when this window is closed. It starts automatically when you log in, and it's only installed for your account."
         return setup.parts.hasPrograms ? about : "\(about) To install it, run this in Terminal:"
     }
     private var label: String {
@@ -178,7 +178,7 @@ struct CommandLineBox: View {
 
     static func words(_ state: CommandLink.State) -> String {
         switch state {
-        case .off: "For scripts, AI agents and you"
+        case .off: "Use Bullpen from Terminal, scripts and AI agents"
         case .on: "In ~/.local/bin"
         case .otherCopy: "Belongs to another copy of Bullpen"
         case .fromSource: "In ~/.local/bin, from a copy that was built from source"
@@ -202,7 +202,7 @@ private struct MissingPath: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Terminal doesn't look in ~/.local/bin yet. Run this once, then open a new window:")
+            Text("Terminal can't find the command yet. Run this once, and then open a new Terminal window:")
                 .font(.small).foregroundStyle(palette.quiet).fixedSize(horizontal: false, vertical: true)
             CommandBox(command: command)
         }
@@ -236,7 +236,8 @@ struct OptionalSetup: View {
                 Text("Optional setup").font(.text(15, .semibold)).accessibilityAddTraits(.isHeader)
                 if let link {
                     question(
-                        "bullpen command", "Adds it to ~/.local/bin, for Terminal, scripts and AI agents."
+                        "bullpen command",
+                        "Lets you use Bullpen from Terminal, in scripts and with AI agents."
                     ) {
                         if hasCommand {
                             Button("Done") { missing = nil }.buttonStyle(PlainButton(isOn: true))
@@ -256,7 +257,7 @@ struct OptionalSetup: View {
                     }
                 }
                 if asksUpdates {
-                    question("Updates", "Asks GitHub once a day. You choose when to install.") {
+                    question("Updates", "Checks GitHub once a day. Nothing is installed until you say so.") {
                         Button("Skip") { skipsUpdates = true }.buttonStyle(PlainButton())
                             .accessibilityHint("You can turn it on in Settings")
                         Button("Turn on") { Task { await queue.looksForUpdates(true) } }

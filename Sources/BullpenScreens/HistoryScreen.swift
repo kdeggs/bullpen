@@ -109,8 +109,8 @@ struct HistoryScreen: View {
             }
         } else {
             VStack(spacing: 10) {
-                Text("No job has ended yet").font(.title)
-                Text("Every job appears here when it ends.").foregroundStyle(palette.quiet)
+                Text("No jobs have ended yet").font(.title)
+                Text("Every job shows up here once it ends.").foregroundStyle(palette.quiet)
             }
         }
     }
@@ -138,7 +138,7 @@ struct HistoryScreen: View {
         let (all, shown) = (Words.count(history.count, "job"), history.jobs?.count ?? 0)
         guard shown < history.count else { return all }
         return "The newest \(shown.formatted()) of \(all)"
-            + (shown >= Queue.HistoryFilter.most ? ". Filter them to see older ones." : "")
+            + (shown >= Queue.HistoryFilter.most ? ". Use the filters to find older ones." : "")
     }
 
     /// They stay in place above the list. Each row says all of it to a screen reader.

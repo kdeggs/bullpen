@@ -20,7 +20,7 @@ public struct FramesThere: Hashable, Sendable, Codable {
 
     public var sentence: String {
         count == 1
-            ? "\(example) is in the output folder already. It stays, and Bullpen asks before it replaces it"
-            : "The output folder has \(Words.count(count, "file")) with frame numbers of this job already, such as \(example). They stay, and Bullpen asks before it replaces any of them"
+            ? "\(example) is already in the output folder. Bullpen will ask you before replacing it"
+            : "The output folder already has \(Words.count(count, "file")) with frame numbers from this job, such as \(example). Bullpen will ask you before replacing any of them"
     }
 }

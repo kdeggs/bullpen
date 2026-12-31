@@ -395,7 +395,7 @@ struct RerenderTests {
         next.withLock { $0 = bad }
         try await engine.rerender(job, FrameSet([3]))
         let after = try await ended(job, .failed)
-        #expect(after.reason == "Frame 3 failed. The earlier version stays")
+        #expect(after.reason == "Frame 3 failed. The previous version is kept")
         #expect(text(3) == "version 1 of 3")
         #expect(try store.finished(FrameSet([3]), of: job, limit: 1) == before)
         // Resume tries it again, and only this one.
@@ -450,7 +450,7 @@ struct RerenderTests {
         await bad.always(3, .crash)
         let run = JobRun(job, store: store, worker: bad, rules: fast)
         #expect(
-            await run.run { false } == .failed("Frame 3 failed. The earlier version stays"))
+            await run.run { false } == .failed("Frame 3 failed. The previous version is kept"))
         #expect(Set(await bad.rendered) == [3], "frame 2 is there")
         #expect(text(2) == nil && text(3) == "version 1 of 3")
         #expect(try done(job) == [1, 2, 3, 4, 5, 6])

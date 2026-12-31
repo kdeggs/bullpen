@@ -47,17 +47,17 @@ public struct SceneFacts: Hashable, Sendable, Codable {
         var warnings: [String] = []
         if let otherFolders, !otherFolders.isEmpty {
             warnings.append(
-                "File Output nodes of this scene also save to \(list(otherFolders)). Bullpen doesn't check those files, and they replace older ones with the same names"
+                "This scene also has File Output nodes that save to \(list(otherFolders)). Bullpen doesn't check those files, and they'll replace any older ones with the same names"
             )
         }
         if let unbaked, !unbaked.isEmpty {
             warnings.append(
-                "This scene has a simulation that isn't baked: \(list(unbaked)). Frames can look different if the ones before them weren't rendered, such as test frames. Bake it in Blender first"
+                "This scene has a simulation that isn't baked: \(list(unbaked)). It can look different when Bullpen renders frames on their own, such as test frames, so it's best to bake it in Blender first"
             )
         }
         if lacksGPU == true {
             warnings.append(
-                "This scene asks for the GPU, and Blender isn't set up for it, so the frames render on the CPU. In Blender, choose Metal in Settings > System"
+                "This scene is set to use the GPU, but Blender isn't set up for it, so it renders on the CPU instead. To change that, choose Metal in Blender under Settings > System"
             )
         }
         return warnings

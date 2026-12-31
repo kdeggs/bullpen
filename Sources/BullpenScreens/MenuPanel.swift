@@ -291,7 +291,7 @@ struct MenuContent: View {
             Button("Open Bullpen", action: open).buttonStyle(PlainButton())
             Spacer()
             Button("Quit") { NSApplication.shared.terminate(nil) }.buttonStyle(PlainButton())
-                .help("Jobs in the queue keep running, because the service runs them")
+                .help("Jobs in the queue keep running after you quit")
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
     }

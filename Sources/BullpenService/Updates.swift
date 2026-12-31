@@ -126,7 +126,7 @@ public actor Updates {
         if let movedFrom {
             throw Problem(
                 .notPossibleNow,
-                "The Bullpen app isn't at \(movedFrom) any more. Open it from its new place to connect it again"
+                "The Bullpen app isn't at \(movedFrom) any more. Open it from its new location to connect it again"
             )
         }
         if let appVersion {
@@ -144,12 +144,12 @@ public actor Updates {
             )
         }
         if folder.isClaimed || folder.progress?.state.isUnderWay == true {
-            throw Problem(.notPossibleNow, "An update is on its way already")
+            throw Problem(.notPossibleNow, "An update is already in progress")
         }
         guard !folder.isHalf(release, running: running) else {
             throw Problem(
                 .notPossibleNow,
-                "The last update was cut short, and the app can't be put back yet. Make sure that it isn't locked"
+                "The last update was interrupted, and the app can't be restored yet. Make sure that it isn't locked"
             )
         }
         guard let newest = report(looksDaily: false).newest else {

@@ -538,7 +538,7 @@ public final class Queue {
             if done.framesKept > 0 || done.reason != nil {
                 let kept =
                     done.framesKept > 0
-                    ? "\(Words.count(done.framesKept, "frame")) stayed, because the files have changed or couldn't be moved"
+                    ? "\(Words.count(done.framesKept, "frame")) couldn't be moved, or the files were changed after rendering"
                     : "Not everything could be moved"
                 throw Problem(
                     .notPossibleNow, ([kept] + [done.reason].compactMap(\.self)).joined(separator: ". "))
@@ -875,7 +875,7 @@ public final class Queue {
         } catch let refusal as Problem {
             problem = refusal.message
         } catch {
-            problem = "The Bullpen service can't be reached. Look at the queue before you try again."
+            problem = "The Bullpen service can't be reached. Check the queue before you try that again."
         }
         lookNow()
     }

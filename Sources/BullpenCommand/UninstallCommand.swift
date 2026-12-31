@@ -9,12 +9,12 @@ struct UninstallCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "uninstall", abstract: "Remove Bullpen from this Mac.",
         discussion: """
-            Removes the service, this command, the app, the queue with its history and logs, the settings and feedback
-            drafts.
-            It can't be undone. Rendered frames stay, and so do frames that were replaced.
+            This removes the app, this command, the background service, the queue with its history and logs, and your \
+            settings, plug-ins and feedback drafts. It can't be undone. Your rendered frames aren't deleted, and neither are \
+            previous versions of them.
             """)
 
-    @Flag(name: .long, help: "Also cancel jobs that haven't ended. Their finished frames stay.")
+    @Flag(name: .long, help: "Also cancel jobs that haven't ended. Their finished frames are kept.")
     var cancelJobs = false
     @OptionGroup var sender: AsOption
 
@@ -32,7 +32,7 @@ struct UninstallCommand: AsyncParsableCommand {
                 || FileManager.default.fileExists(atPath: home.path)
         else { return Out.line("Bullpen isn't installed.") }
         guard let claim = agent.claim() else {
-            throw Self.failure("Bullpen is being installed or uninstalled already")
+            throw Self.failure("Bullpen is already being installed or uninstalled")
         }
         defer { withExtendedLifetime(claim) {} }
         // An install that never worked is undone now, and then nothing tells any more that this folder is Bullpen's.
@@ -46,7 +46,7 @@ struct UninstallCommand: AsyncParsableCommand {
                 where: FileManager.default.isExecutableFile)
         else {
             throw Self.failure(
-                "The service program is missing, so nothing was removed. Install Bullpen again, then uninstall it"
+                "The service program is missing, so nothing was removed. Install Bullpen again and then uninstall it"
             )
         }
 
@@ -58,7 +58,7 @@ struct UninstallCommand: AsyncParsableCommand {
         }
         if !isInstalled, (try? Service.connect()) != nil {
             throw Self.failure(
-                "A Bullpen service that wasn't installed is running, so nothing was removed. End it first")
+                "A Bullpen service that wasn't installed is running, so nothing was removed. Stop it first")
         }
         var ask = RemovalAsk(
             sender: sender.sender, givesUpJobs: cancelJobs, expectsQueue: isInstalled, onlyLooks: true)
@@ -96,7 +96,7 @@ struct UninstallCommand: AsyncParsableCommand {
         }
         for line in Self.words(for: report, home: home) { Out.line(line) }
         if !guidesKept.isEmpty {
-            Out.line("\nYou added or changed the guide for agents yourself, so it stays:")
+            Out.line("\nYou added or changed the guide for agents yourself, so it was kept:")
             for file in guidesKept { Out.line("  \(file.tilde)") }
         }
         // Another folder is a second Bullpen that shares the programs with the usual one.
@@ -205,13 +205,13 @@ struct UninstallCommand: AsyncParsableCommand {
     }
 
     static func words(for report: RemovalReport, home: BullpenHome) -> [String] {
-        var lines = ["Bullpen is uninstalled. Rendered frames are where they were."]
+        var lines = ["Bullpen is uninstalled. Your rendered frames weren't touched."]
         func list(_ title: String, _ items: [String]) {
             guard !items.isEmpty else { return }
             // All of them, because the queue that knew them is gone.
             lines += ["", title] + items.map { "  \($0.tilde)" }
         }
-        list("Still running, and yours to end:", report.scripts.filter(\.isRunning).map(\.name))
+        list("Still running, so stop them yourself:", report.scripts.filter(\.isRunning).map(\.name))
         list(
             "Replaced frames, or frames that never got into place, are still in the hidden .bullpen folder of:",
             report.foldersWithFrames)

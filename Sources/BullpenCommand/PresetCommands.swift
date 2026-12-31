@@ -4,9 +4,9 @@ import Foundation
 
 struct PresetsCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "presets", abstract: "Save options for jobs under a name, and use them again.",
+        commandName: "presets", abstract: "Save options for jobs under a name to use them again.",
         discussion: """
-            What you type beside a preset counts first.
+            Options you type override the ones in the preset.
 
               bullpen presets save final --test-frames 1,120 --rest-in-background
               bullpen add --preset final -- blender -b opening.blend -a
@@ -25,8 +25,8 @@ struct PresetsCommand: AsyncParsableCommand {
 
     struct Save: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
-            abstract: "Save options under a name. One of the same name is replaced.")
-        @Argument(help: "What to call it.") var name: String
+            abstract: "Save options under a name. This replaces a preset with the same name.")
+        @Argument(help: "Name of the preset.") var name: String
         @OptionGroup var render: RenderOptions
         @OptionGroup var common: Common
         func run() async throws {
@@ -40,7 +40,7 @@ struct PresetsCommand: AsyncParsableCommand {
 
     struct Delete: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
-            abstract: "Delete a preset. Jobs that used it stay as they are.")
+            abstract: "Delete a preset. Jobs that used it aren't affected.")
         @Argument(help: "The name of the preset.") var name: String
         @OptionGroup var common: Common
         func run() async throws {

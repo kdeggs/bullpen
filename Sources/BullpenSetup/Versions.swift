@@ -104,7 +104,7 @@ public struct Versions: Sendable {
         guard Self.exists(program) else { return try move(other, to: program) }
         try beforeChange()
         guard renamex_np(Self.path(other), Self.path(program), UInt32(RENAME_SWAP)) == 0 else {
-            throw Self.failure("The new version can't take the place of the one before")
+            throw Self.failure("The new version can't replace the previous one")
         }
     }
 

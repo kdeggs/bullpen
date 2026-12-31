@@ -17,14 +17,14 @@ struct RerenderCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "rerender", abstract: "Re-render selected frames.",
         discussion: """
-            Each of these frames stays in place until its new version is complete, and the previous version is kept in the
-            hidden .bullpen folder beside the frames.
+            Each frame stays in place until its new version is complete. The previous version is kept in the hidden \
+            .bullpen folder next to the frames.
 
               bullpen rerender ~/Renders/opening 95,143
               bullpen rerender 12 --marked
             """)
     @OptionGroup var target: JobOrFolder
-    @Argument(help: "The frames, such as 95 or 95,140-145.") var frames: String?
+    @Argument(help: "Frame numbers, such as 95 or 95,140-145.") var frames: String?
     @Flag(name: .long, help: "The frames that are marked.") var marked = false
     @OptionGroup var who: AsOption
     @OptionGroup var why: WhyOption
@@ -57,7 +57,7 @@ struct MarkCommand: AsyncParsableCommand {
               bullpen mark 12              shows the marked frames
             """)
     @OptionGroup var target: JobOrFolder
-    @Argument(help: "The frames, such as 95 or 95,140-145.") var frames: String?
+    @Argument(help: "Frame numbers, such as 95 or 95,140-145.") var frames: String?
     @Flag(name: .long, help: "Unmark the specified frames, or all marked frames if none are specified.")
     var off = false
     @OptionGroup var who: AsOption

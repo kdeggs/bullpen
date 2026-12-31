@@ -4,10 +4,10 @@ import Foundation
 
 struct PluginsCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "plugins", abstract: "Teach Bullpen to render with more programs, frame by frame.",
+        commandName: "plugins", abstract: "Let Bullpen render frame by frame with more programs.",
         discussion: """
-            A plug-in is a folder with a plugin.json and a driver. The driver is a program that runs on this Mac under your
-            account, so add only what you trust. Only the owner of this Mac adds or removes one.
+            A plug-in is a folder with a plugin.json and a driver. The driver is a program that runs on this Mac under \
+            your account, so only add plug-ins you trust. Only the owner of this Mac can add or remove them.
 
               bullpen plugins add ~/Downloads/sample
               bullpen plugins remove Sample
@@ -27,9 +27,9 @@ struct PluginsCommand: AsyncParsableCommand {
 
     struct Add: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
-            abstract: "Add a plug-in. Bullpen copies the folder, so you can move or delete yours.")
-        @Argument(help: "The folder that plugin.json is in.") var folder: String
-        @Flag(name: .long, help: "Replace a plug-in with the same name. The old one isn't kept.")
+            abstract: "Add a plug-in. Bullpen copies the folder, so you can move or delete the original.")
+        @Argument(help: "The folder that contains plugin.json.") var folder: String
+        @Flag(name: .long, help: "Replace a plug-in with the same name. The old one won't be kept.")
         var replace =
             false
         @OptionGroup var who: AsOption
@@ -46,7 +46,7 @@ struct PluginsCommand: AsyncParsableCommand {
 
     struct Remove: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
-            abstract: "Remove a plug-in. One that unfinished jobs need stays.")
+            abstract: "Remove a plug-in, unless unfinished jobs still need it.")
         @Argument(help: "The name of the plug-in.") var name: String
         @OptionGroup var who: AsOption
         @OptionGroup var common: Common

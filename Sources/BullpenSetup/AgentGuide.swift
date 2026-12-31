@@ -73,7 +73,7 @@ public struct AgentGuide: Sendable {
         if state == .edited || state == .foreign, !replacing {
             throw ServiceAgent.Failure(
                 description: state == .edited
-                    ? "You have changed this guide, so it stays as it is: \(file.path(percentEncoded: false))"
+                    ? "You've changed this guide, so Bullpen left it as it is: \(file.path(percentEncoded: false))"
                     : "There is a guide already that Bullpen didn't add: \(file.path(percentEncoded: false))")
         }
         var missing: [URL] = []
@@ -114,10 +114,13 @@ public struct AgentGuide: Sendable {
         case .edited where removingEdited: break
         case .edited:
             throw ServiceAgent.Failure(
-                description: "You have changed this guide, so it stays: \(file.path(percentEncoded: false))")
+                description:
+                    "You've changed this guide, so Bullpen didn't remove it: \(file.path(percentEncoded: false))"
+            )
         case .foreign, .byHand:
             throw ServiceAgent.Failure(
-                description: "Bullpen didn't add this guide, so it stays: \(file.path(percentEncoded: false))"
+                description:
+                    "Bullpen didn't add this guide, so it wasn't removed: \(file.path(percentEncoded: false))"
             )
         }
         if Self.exists(file) { try FileManager.default.removeItem(at: file) }

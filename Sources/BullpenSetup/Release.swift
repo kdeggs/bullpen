@@ -150,7 +150,7 @@ public struct ReleaseFeed: Sendable {
         } catch {
             if Task.isCancelled { throw CancellationError() }
             throw Failure(
-                description: "The download broke off: \(error.localizedDescription)", wasOffline: true)
+                description: "The download was interrupted: \(error.localizedDescription)", wasOffline: true)
         }
         defer { try? FileManager.default.removeItem(at: new) }
         guard (response as? HTTPURLResponse)?.statusCode ?? 200 == 200 else {

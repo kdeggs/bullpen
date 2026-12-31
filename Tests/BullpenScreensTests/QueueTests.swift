@@ -91,7 +91,9 @@ struct QueueTests {
         let atWork = try #require(queue.rendering.first)
         await queue.cancel(atWork)
         #expect(asked.count == 1 && cancelled() == 0, "kept")
-        #expect(asked.first?.hasPrefix("Cancel Opening shot? The frame that is rendering is lost.") == true)
+        #expect(
+            asked.first?.hasPrefix("Cancel Opening shot? You'll lose the frame that's rendering right now.")
+                == true)
         // What the button still shows doesn't count.
         var old = atWork
         old.state = .waiting
@@ -119,14 +121,16 @@ struct QueueTests {
         for state in [JobReport.State.paused, .waiting, .held, .needsApproval, .pausedForJob, .cancelled] {
             #expect(loss(state) == nil)
         }
-        #expect(loss(.rendering)?.contains("All finished frames stay") == true)
-        #expect(loss(.waiting) { $0.isAtWork = true }?.contains("frame that is rendering is lost") == true)
+        #expect(loss(.rendering)?.contains("All finished frames are kept") == true)
+        #expect(loss(.waiting) { $0.isAtWork = true }?.contains("lose the frame that's rendering") == true)
         for state in [JobReport.State.rendering, .waiting] {
             let piece = loss(state) { ($0.framesTotal, $0.isAtWork) = (nil, true) }
-            #expect(piece == "Its program ends now, and unsaved work is lost.")
+            #expect(piece == "This stops its program right away, and anything it hasn't saved is lost.")
         }
         for state in [JobReport.State.paused, .pausedForJob, .rendering] {
-            #expect(loss(state) { $0.log = nil }?.contains("only start it again in its own terminal") == true)
+            #expect(
+                loss(state) { $0.log = nil }?.contains("To run it again, start it yourself") == true
+            )
         }
         #expect(loss(.waiting) { ($0.log, $0.startedAt) = (nil, nil) } == nil, "it hasn't begun")
     }
@@ -214,7 +218,7 @@ struct QueueTests {
         let theirs = try pretendJob(2, "Theirs", .rendering) { ($0.framesDone, $0.rerenders) = (3, 2) }
         #expect(!Reading.isFromAgent(mine) && Reading.isFromAgent(theirs))
         #expect(Wording.rerenders(theirs) == "Re-render of 2 frames" && Wording.rerenders(mine) == nil)
-        #expect(ChangesForm.words(theirs).contains("Claude Code reads this when it looks at the job"))
+        #expect(ChangesForm.words(theirs).contains("Claude Code will see your note"))
         let paused = try pretendJob(3, "Still", .paused) { ($0.framesDone, $0.framesTotal) = (39, 240) }
         #expect(WhichJob.state(paused) == "Paused, 39 of 240")
     }
@@ -394,7 +398,7 @@ struct QueueTests {
         // One that hasn't begun has no frame to finish.
         let waiting = try #require(status.line.first { $0.state == .waiting })
         for (action, title) in [
-            (ControlAsk.Action.pause, "stays paused until somebody resumes it"),
+            (ControlAsk.Action.pause, "stays paused until someone resumes it"),
             (.stopAfterFrame, "ends right away"),
         ] {
             (request.kind, request.job, request.name) = (.init(action), waiting.job, waiting.name)
@@ -443,7 +447,7 @@ struct QueueTests {
         goOn(service)
         await queue.look()
         #expect(queue.current == first && queue.shown?.job == first && queue.shown?.hasEnded == true)
-        #expect(ChangesForm.words(try #require(queue.shown)).hasPrefix("The job has ended meanwhile"))
+        #expect(ChangesForm.words(try #require(queue.shown)).hasPrefix("The job has ended in the meantime"))
         #expect(queue.isInUse, "so the app doesn't open again and lose it")
         // Refused, it stays there.
         service.state.withLock { $0.refusal = Problem(.notPossibleNow, "Opening shot has ended already") }
@@ -552,7 +556,7 @@ struct QueueTests {
         queue.onNews = { heard += $0 }
         await queue.look()
         await queue.look()
-        #expect(heard.isEmpty, "the test frames and the request were there before")
+        #expect(heard.isEmpty, "the test frames and the request were already there")
         func change(_ work: (inout StatusAsk.Answer) -> Void) async -> [String] {
             heard = []
             service.state.withLock { work(&$0.status) }
@@ -606,7 +610,7 @@ struct QueueTests {
         behind.waitsFor = JobID(14)
         #expect(
             NewRenderScreen.words(preview, behind, queue.unfinished)
-                == "Waiting for Title card to finish. It also starts if that job fails or is cancelled")
+                == "Waiting for Title card to finish. This job starts even if that one fails or is cancelled")
         queue.draft.priority = .first
         #expect(
             NewRenderScreen.words(try await queue.preview(), queue.draft, queue.unfinished)
@@ -883,8 +887,8 @@ struct TimingTests {
         saved.details?.scene?.changedAt = Date()
         #expect(queue.hasSceneChanged(saved))
         #expect(
-            ReviewScreen.changed(saved).hasPrefix("The scene was saved today at")
-                && ReviewScreen.changed(closing).hasPrefix("The scene or a file it uses has changed since"))
+            ReviewScreen.changed(saved).hasPrefix("The scene was saved again today at")
+                && ReviewScreen.changed(closing).hasPrefix("The scene, or a file it uses, has changed since"))
     }
 
     @Test("Nine innings cover every frame once, and a job with fewer frames has none")

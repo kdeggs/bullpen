@@ -237,7 +237,7 @@ struct JobNumbers: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Not what you wanted?").font(.strong).accessibilityAddTraits(.isHeader)
                         Text(
-                            "Tell \(job.submittedBy) what should change. That ends the job, and its finished frames stay."
+                            "Tell \(job.submittedBy) what should change. This ends the job, but its finished frames are kept."
                         ).foregroundStyle(palette.quiet)
                         RequestChanges(job: job, queue: queue)
                     }
@@ -354,7 +354,7 @@ struct NoRenders: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("No renders yet").font(.text(24, .semibold)).accessibilityAddTraits(.isHeader)
-            Text("Choose New render, or add a job in Terminal.")
+            Text("Click New render to add your first job, or add one from Terminal.")
                 .foregroundStyle(palette.quiet)
             Seam(part: nil)
             Button("New render") { queue.screen = .new }.buttonStyle(PlainButton(isOn: true))

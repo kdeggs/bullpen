@@ -8,20 +8,20 @@ struct WatchCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "watch", abstract: "Follow a render that is already running.",
         discussion: """
-            It only looks at the files in the output folder, so nothing about your render changes and the service isn't
-            needed.
+            This only looks at the files in the output folder, so it doesn't affect your render, and it also works \
+            without the background service.
 
               bullpen watch ~/Renders/opening --frames 1-240
 
-            If the folder still has frames from an earlier render, say how long ago this one started:
+            If the folder still has frames from an earlier render, add how long ago this one started:
 
               bullpen watch ~/Renders/opening --frames 1-240 --since 2h
             """)
 
     @Argument(help: "The output folder.") var folder: String
-    @Option(name: .long, help: "All frames of the render, such as 1-240. Adds progress and time left.")
+    @Option(name: .long, help: "All frames of the render, such as 1-240. This adds progress and time left.")
     var frames: String?
-    @Option(name: .long, help: "How long ago the render started, such as 2h. Older frames don't count.")
+    @Option(name: .long, help: "How long ago the render started, such as 2h. Older frames aren't counted.")
     var since: String?
     @Flag(name: .long, help: "Look once, and return.") var once = false
     @OptionGroup var common: Common
@@ -62,9 +62,10 @@ struct WatchCommand: AsyncParsableCommand {
                     // runs now.
                     let newest = report.newest.map { " The newest is from \(Reading.day($0.saved))." } ?? ""
                     Out.line(
-                        "All \(report.framesDone) frames were there before this started watching.\(newest)")
+                        "All \(report.framesDone) frames were already there when this started watching.\(newest)"
+                    )
                     Out.line(
-                        "If a render is replacing them, say how long ago it started:  "
+                        "If a render is replacing them, add how long ago it started:  "
                             + "bullpen watch \(ShowCommand.quoted([folder])) --frames \(frames ?? "") --since 2h"
                     )
                     throw Ended(.failed)
@@ -77,7 +78,7 @@ struct WatchCommand: AsyncParsableCommand {
                 {
                     Out.line(
                         style.warn("Frame \(oldest.frame) is from \(Reading.day(oldest.saved)).")
-                            + " If that was an earlier render, say how long ago this one started, such as --since 2h."
+                            + " If they're from an earlier render, add how long ago this one started, such as --since 2h."
                     )
                 }
                 return
@@ -139,7 +140,7 @@ struct WatchCommand: AsyncParsableCommand {
         field(
             "Time left",
             report.timeLeft.map { "Estimated \(Reading.timeLeft($0)), \(Reading.basis($0.basedOn))" })
-        field("Incomplete file", report.damaged.map { "\($0), still being saved or cut short" })
+        field("Incomplete file", report.damaged.map { "\($0), still being saved, or damaged" })
         if report.framesDone > 0 { field("Missing", report.missing.map { "\($0)" }) }
         return lines.joined(separator: "\n")
     }

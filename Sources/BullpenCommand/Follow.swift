@@ -15,8 +15,8 @@ struct Circle {
     mutating func check(_ report: JobReport, isForScript: Bool) throws {
         guard let own, isClosed(report) else { return }
         Out.aside(
-            "Job \(report.job) can only start after job \(own), and this script is part of job \(own). Waiting would never end.\n"
-                + "Job \(report.job) stays in the queue. Inside a job, start the command directly or with bullpen turn."
+            "Job \(report.job) can only start after job \(own), and this script is part of job \(own), so it would wait forever.\n"
+                + "Job \(report.job) is still in the queue. Inside a job, start the command directly or with bullpen turn."
         )
         if isForScript { try printJSON(report) }
         throw Ended(.needsSomeone)
