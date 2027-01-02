@@ -421,7 +421,7 @@ public actor Desk {
         // A command that Bullpen runs can't tell who submitted it, and its images are still those of its job.
         var isOwn = false
         if let caller { isOwn = await programs(around: caller, in: job.id) != nil }
-        if !isOwn { _ = try changeable(job.id, by: ask.sender, to: "name its image") }
+        if !isOwn { _ = try changeable(job.id, by: ask.sender, to: "give it an image") }
         // A time ahead of the clock would keep it forever.
         try store.add(ask, type: try Self.check(ask), at: min(ask.at, Date()))
         return try await report(job.id)

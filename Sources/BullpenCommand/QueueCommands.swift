@@ -317,9 +317,10 @@ struct WaitCommand: AsyncParsableCommand {
 
             If the time is up, it returns 5, or 7 or 4 if one of the jobs already needs attention.
 
-            For several jobs, --json prints an object. Its "jobs" are the reports in the order you typed, and its \
-            "waiting" has the numbers of the jobs that haven't ended and don't need attention. With --next, "jobs" has \
-            only one report, and "waiting" has all the other numbers, because some of them may have ended too.
+            For several jobs, --json prints an object. Its "jobs" are the reports in the order you typed, and its "rest" \
+            has the numbers of the jobs to wait for next, because they haven't ended and don't need attention. With \
+            --next, "jobs" has only one report, and "rest" has all the other numbers, although some of them may have \
+            ended too.
             """)
 
     @Argument(help: ArgumentHelp("The number of the job, or of several.", valueName: "job")) var jobs: [Int]

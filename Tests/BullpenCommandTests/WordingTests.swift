@@ -61,6 +61,18 @@ struct WordingTests {
         #expect(ShowCommand.text(job(1, "Poster", nil), plain).contains("  Took          16 s"))
     }
 
+    @Test("The help of a wait names the fields that its JSON really has")
+    func waitHelp() throws {
+        let job = JobReport(
+            job: JobID(1), name: "Title", state: .finished, submittedBy: "You", addedAt: Date(),
+            command: ["r"])
+        let data = try JSONEncoder().encode(WaitCommand.several([job, job]))
+        let fields = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any]).keys
+        let help = WaitCommand.configuration.discussion
+        let named = Set(help.matches(of: /"([a-z]+)"/).map { String($0.output.1) })
+        #expect(named == Set(fields) && named.count == 2)
+    }
+
     @Test("What to type next stands at the end, where nothing runs into it")
     func held() {
         var job = JobReport(
