@@ -18,7 +18,7 @@ struct RenderOptions: ParsableArguments {
     @Option(
         name: .long,
         help:
-            "Command to run once a job that has started ends, such as './done.sh {state} {folder}'. {state} is finished, failed or cancelled. It doesn't run in a shell, and anything it starts in the background ends with it."
+            "Command to run once a job that has started ends, such as './done.sh {state} {folder}'. {state} is finished, failed or cancelled. It doesn't run in a shell, and anything it starts in the background ends with it. With --copy-to, it waits for the copies, and doesn't run if any are still missing after 7 days."
     )
     var then: String?
     @Option(name: .long, help: "The frames to render, such as 1-240, 1,60,120 or 1-100x10.") var frames:
