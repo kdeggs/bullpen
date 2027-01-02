@@ -69,7 +69,7 @@ public struct AppSetup: Sendable {
         }
         change([])
         try await install(under: claim)
-        // It leads to the place where the app was before.
+        // The link of the command may still lead to where the app was before.
         if let command, command.state == .otherCopy { try? command.turnOn() }
     }
 

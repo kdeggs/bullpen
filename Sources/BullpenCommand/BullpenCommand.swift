@@ -210,7 +210,7 @@ enum Service {
         guard let number = ProcessInfo.processInfo.environment["BULLPEN_JOB"].flatMap({ Int($0) }) else {
             return nil
         }
-        // Processor work inside a job may always run, so this changes nothing.
+        // CPU work inside a job may always run, so this changes nothing.
         let ask = TurnInsideAsk(job: JobID(number), command: [], workload: .cpu)
         return (try? await self.ask(ask))?.mayRun == true ? JobID(number) : nil
     }

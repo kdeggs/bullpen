@@ -187,7 +187,7 @@ struct UpdateWords: Equatable {
                         "\(Reading.list(pausing)) pause after the current frame and resume after the update."
                 }
             }
-            // It may be old news.
+            // If the last look didn't work, there may be a newer version by now.
             if let problem = report.problem {
                 note = [Reading.sentence(problem), note].compactMap(\.self).joined(separator: " ")
             }

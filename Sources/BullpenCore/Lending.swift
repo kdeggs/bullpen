@@ -1,6 +1,6 @@
 import Foundation
 
-/// A processor job whose program waits for the graphics chip, for a step inside it.
+/// A CPU job whose program waits for the GPU, for a step inside it.
 public struct GraphicsWish: Hashable, Sendable {
     public var job: JobID
     public var since: Date
@@ -12,16 +12,16 @@ public struct GraphicsWish: Hashable, Sendable {
 }
 
 extension Scheduler {
-    /// Decides who may start, together with the processor jobs that may use the graphics chip for a step inside them.
+    /// Decides who may start, together with the CPU jobs that may use the GPU for a step inside them.
     ///
     /// A step takes its turn with the jobs in line, by how long each has waited. One that somebody chose, or that is on a
     /// break, comes first. Only a job that really starts now can hold a step back. Otherwise the two could wait for each
     /// other, because the job around the step keeps its own place meanwhile.
     ///
     /// - Parameters:
-    ///   - free: How many more graphics jobs there may be right now.
+    ///   - free: How many more GPU jobs there may be right now.
     ///   - evenIfHeld: While an update waits for the jobs around these steps to end, nothing else starts, but they have to.
-    ///   - deciding: The decision when these jobs count as graphics jobs.
+    ///   - deciding: The decision when these jobs count as GPU jobs.
     public static func decide(
         lendingTo wishes: [GraphicsWish], free: Int, evenIfHeld: Bool = false,
         deciding: (_ lent: Set<JobID>) -> (QueueSnapshot, Decision)

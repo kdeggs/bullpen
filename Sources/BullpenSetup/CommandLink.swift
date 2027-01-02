@@ -91,7 +91,7 @@ public struct CommandLink: Sendable {
         switch (shell as NSString).lastPathComponent {
         case "fish": return "fish_add_path ~/.local/bin"
         case "bash":
-            // It reads only the first one of these.
+            // Bash reads only the first of these files that is there.
             let names = [".bash_profile", ".bash_login", ".profile"]
             let there = names.first {
                 FileManager.default.fileExists(atPath: user.appending(path: $0).path(percentEncoded: false))

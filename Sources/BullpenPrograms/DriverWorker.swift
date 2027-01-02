@@ -283,7 +283,7 @@ public actor DriverWorker: FrameWorker {
             [first, last].allSatisfy({ -FrameSet.frameNumberLimit...FrameSet.frameNumberLimit ~= $0 })
         {
             let step = max(1, event.step ?? 1)
-            // Nobody can read a longer list back, and then no job at all.
+            // A longer list couldn't be read back from the queue file, and neither could any other job in it.
             guard (last - first) / step < FrameSet.frameLimit else {
                 throw FrameFailure.impossible(
                     "The scene has more than \(FrameSet.frameLimit.formatted(.number.locale(.init(identifier: "en_US")))) frames. Say which ones to render"

@@ -46,7 +46,7 @@ public final class ChildProcess: @unchecked Sendable {
             /// The folder the program should work in.
             case folder(String)
             case log(String)
-            /// One of the two didn't answer.
+            /// It took too long to start, so macOS may be waiting for someone to allow access to a folder.
             case access
         }
         public var program: String
@@ -206,7 +206,7 @@ public final class ChildProcess: @unchecked Sendable {
 
     /// Why a program can't start the way things are now.
     package enum Obstacle: Hashable, Sendable {
-        /// Nothing has the path.
+        /// There is nothing at this path.
         case missing(String)
         /// It is a name alone, and neither the folders of this `PATH` nor the folder it starts in have it.
         case notFound(path: String)

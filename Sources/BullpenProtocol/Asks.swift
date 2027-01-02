@@ -398,7 +398,7 @@ public struct TurnAsk: Ask {
 
 /// For a script that already runs inside a job. Answers once it may run in the place that job holds.
 ///
-/// Processor work may run at once, and graphics work runs one at a time within a job.
+/// CPU work may run at once, and GPU work runs one step at a time within a job.
 public struct TurnInsideAsk: Ask {
     public static let name = "turn_inside"
     public var job: JobID

@@ -138,7 +138,7 @@ private struct Rehearsal {
             if facts.quickTimeGiven > 0 { given[facts.id] = [(now, facts.quickTimeGiven)] }
         }
         for _ in 0..<Self.mostSteps where !players.isEmpty || !self.leftOver.isEmpty {
-            // What one decision closes or starts can lead to another one at the same moment.
+            // A job that starts or closes can let another one start at the same moment, so this decides until nothing changes.
             for _ in 0..<players.count + 2 { if decide() { break } }
             guard step() else { return }
         }
@@ -189,7 +189,7 @@ private struct Rehearsal {
         player.isTrial = decision.trials.contains(id)
         if isNew { player.began = now }
         player.toFrameEnd = min(player.rest, player.frame + loading)
-        // Nobody knows how long a trial takes, only when it is stopped.
+        // Nobody knows how long a trial frame takes. The plan counts with the time after which it is stopped.
         if player.isTrial { player.toFrameEnd = snapshot.limits.quickJob }
         player.facts.phase = .rendering(breakFor: nil)
         // One that was never measured is taken for one that leaves no room beside it.
@@ -303,7 +303,7 @@ private struct Rehearsal {
         let wasTrial = player.isTrial
         (player.isTrial, player.facts.guestOf) = (false, nil)
         player.facts.phase = wasTrial ? .waiting : .onBreak(loaded: true)
-        // It has been measured now, only not here.
+        // In the real queue the trial has measured the job by now. The plan can't know the result.
         if wasTrial { player.facts.forecast = .unknown }
         players[id] = player
         if wasTrial || player.leaves != nil { release(id) }

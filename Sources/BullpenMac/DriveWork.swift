@@ -31,7 +31,7 @@ package final class DriveWork: Sendable {
                 state.giveUp = giveUp
                 return state.isOver
             }
-            // It was cut short just before.
+            // `cutShort` came before there was anything to give up.
             if isOver { giveUp() }
         }
         fileprivate func end() { state.withLock { $0.giveUp = nil } }

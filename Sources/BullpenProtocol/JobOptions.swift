@@ -63,7 +63,7 @@ public struct JobOptions: Codable, Hashable, Sendable {
         both.priority = priority ?? others.priority
         both.estimate = estimate ?? others.estimate
         both.memory = memory ?? others.memory
-        // One of them says no to the other.
+        // Only one of the two can be set, so whoever named either of them has decided about both.
         if cpu == nil, gpu == nil { (both.cpu, both.gpu) = (others.cpu, others.gpu) }
         both.noPauses = noPauses ?? others.noPauses
         both.replace = replace ?? others.replace

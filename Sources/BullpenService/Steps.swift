@@ -24,7 +24,7 @@ struct Steps {
 
     private(set) var running: [JobID: [Running]] = [:]
     private(set) var waiting: [JobID: [Waiting]] = [:]
-    /// Jobs whose running step stands still at a checkpoint, so it doesn't use the graphics chip.
+    /// Jobs whose running step stands still at a checkpoint, so it doesn't use the GPU.
     private(set) var resting: Set<JobID> = []
     /// Who an earlier service let start, and may not have heard it.
     private var unheard: Set<ProcessIdentity> = []
@@ -45,7 +45,7 @@ struct Steps {
         }
     }
 
-    /// Since when a step of this job waits for the graphics chip alone.
+    /// Since when a step of this job waits for the GPU alone.
     func wish(of job: JobID) -> Date? { next(of: job).map { waiting[job]![$0].since } }
 
     /// Returns the one that may run now. Put it on record before you answer it.
@@ -197,7 +197,7 @@ extension Engine {
         _ = try? store.change(id) { $0.findings.steps = running }
     }
 
-    /// Lets the next step of a job run that has the graphics chip.
+    /// Lets the next step of a job run that has the GPU.
     func startSteps(of id: JobID) {
         while let step = steps.startNext(of: id) {
             record(id)
