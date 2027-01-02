@@ -51,8 +51,9 @@ final class EndToEndTests: Sendable {
             "BULLPEN_HOME": home, "PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory(),
             // No test asks GitHub.
             "BULLPEN_TEST_FEED": folder.appending(path: "feed").absoluteString,
-            // Room for several, whatever Mac this is.
+            // Room for several, whatever Mac this is and whatever else it renders.
             "BULLPEN_TEST_GPU_JOBS": "8", "BULLPEN_TEST_LEAST_MEMORY": "0",
+            "BULLPEN_TEST_OUTSIDE_RENDERS": "0",
             "BULLPEN_TEST_GRACE": "1",
         ].merging(more) { $1 }
     }

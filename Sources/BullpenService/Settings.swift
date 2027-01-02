@@ -196,6 +196,7 @@ extension Settings {
     static let mostGPUJobs = forTests("BULLPEN_TEST_GPU_JOBS") ?? Limits.mostGraphicsJobs
     static let leastMemoryToKeepFree =
         forTests("BULLPEN_TEST_LEAST_MEMORY").map(Int64.init) ?? Limits.leastMemoryToKeepFree
+    static let seesOutsideRenders = forTests("BULLPEN_TEST_OUTSIDE_RENDERS") != 0
     /// Tests of the whole service go further than an owner can, so that nothing else on this Mac holds them up.
     private static func forTests(_ name: String) -> Int? {
         #if DEBUG
