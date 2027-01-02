@@ -113,10 +113,17 @@ extension Settings {
             let last =
                 taken.compactMap { other -> Int? in
                     guard other.lowercased().hasPrefix(name.lowercased() + "_v") else { return nil }
-                    // A longer number isn't a version that anybody counts from.
-                    return Int(other.dropFirst(name.count + 2)).flatMap { 0..<1_000_000_000 ~= $0 ? $0 : nil }
+                    let digits = other.dropFirst(name.count + 2)
+                    // A longer number is a date, such as 20300115, or one that nobody counts from.
+                    guard digits.count <= 5, digits.allSatisfy(("0"..."9").contains) else { return nil }
+                    return Int(digits)
                 }.max() ?? 0
-            folder = "\(name)_v\(String(format: "%03d", last + 1))"
+            func version(_ number: Int) -> String { "\(name)_v\(String(format: "%03d", number))" }
+            // After 99999, the numbers are too long to be found above, and their folders can be there all the same.
+            let used = Set(taken.map { $0.lowercased() })
+            var next = last + 1
+            while used.contains(version(next).lowercased()) { next += 1 }
+            folder = version(next)
         }
         return (home as NSString).appendingPathComponent(folder)
     }
