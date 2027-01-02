@@ -10,6 +10,7 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 - Numbered output folders don't take a date in a folder name, such as `opening_v20300115`, for a version number.
 - `bullpen watch` reads each finished frame only once, even when a script calls it again and again.
 - The right column of the Live screen doesn't collapse for a job without numbers, such as a script that runs with `bullpen turn`. It shows when the job started, or how long it has been waiting.
+- Timecode starts at zero with the first frame of the sequence, like the exported video.
 
 ## [1.0.1] - 2026-12-31
 

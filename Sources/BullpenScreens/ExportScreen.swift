@@ -433,6 +433,8 @@ struct PlayerView: NSViewRepresentable {
 /// Play, pause and the place in the shot.
 struct PlaybackBar: View {
     let playback: Playback
+    /// Of the sequence, which the frames that play may begin after.
+    let start: Int?
     let fps: Double?
     @Binding var audio: String
     let toggle: () -> Void
@@ -461,7 +463,8 @@ struct PlaybackBar: View {
                         }), range: 0...Double(max(1, playback.count - 1)), spoken: "\(playback.frame)")
                 Text(
                     [
-                        "Frame \(playback.frame)", FrameList.timecode(playback.frame, fps: fps),
+                        "Frame \(playback.frame)",
+                        FrameList.timecode(playback.frame, from: start, fps: fps),
                         "\(Wording.threshold(playback.perSecond)) fps",
                     ].compactMap(\.self).joined(separator: ", ")
                 )
