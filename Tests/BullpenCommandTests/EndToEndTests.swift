@@ -1,6 +1,7 @@
 import BullpenCore
 import BullpenMac
 import BullpenProtocol
+import CryptoKit
 import Darwin
 import Foundation
 import Testing
@@ -54,10 +55,12 @@ final class EndToEndTests: Sendable {
             "BULLPEN_TEST_GPU_JOBS": "8", "BULLPEN_TEST_LEAST_MEMORY": "0",
         ].merging(more) { $1 }
     }
-    private func start(_ process: Process) throws {
+    private func start(
+        _ process: Process, variables: [String: String] = [:], log: FileHandle = .nullDevice
+    ) throws {
         process.executableURL = products.appending(path: "bullpend")
-        process.environment = environment()
-        process.standardError = FileHandle.nullDevice
+        process.environment = environment(variables)
+        process.standardError = log
         try process.run()
     }
     /// So that nothing on this Mac holds up the tests.
@@ -1056,6 +1059,45 @@ final class EndToEndTests: Sendable {
         #expect(try await bullpen("agents", "off", "codex", variables: mine).code == 1, "it has changes")
         #expect(try await bullpen("agents", "off", "codex", "--even-edited", variables: mine).code == 0)
         #expect(try names().isEmpty)
+    }
+
+    @Test("A new version updates the guide that an older one wrote, as soon as it is sure to stay")
+    func guideUpdate() async throws {
+        func digest(_ data: Data) -> String {
+            SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        }
+        let user = folder.appending(path: "user")
+        let file = user.appending(path: ".agents/skills/bullpen/SKILL.md")
+        try FileManager.default.createDirectory(
+            at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("older".utf8).write(to: file)
+        try Data(#"{"codex":{"digests":["\#(digest(Data("older".utf8)))"],"folders":[]}}"#.utf8)
+            .write(to: URL(filePath: home).appending(path: "agents.json"))
+        func text() throws -> String { try String(contentsOf: file, encoding: .utf8) }
+
+        service.terminate()
+        service.waitUntilExit()
+        // What an install leaves while it tries a version: a copy of the queue, and the mark of that version.
+        let trial = BullpenHome(environment: environment()).versions.appending(path: "queue")
+        try FileManager.default.createDirectory(at: trial, withIntermediateDirectories: true)
+        try digest(Data(contentsOf: products.appending(path: "bullpend")))
+            .write(to: trial.appending(path: "version"), atomically: true, encoding: .utf8)
+        let log = folder.appending(path: "service.log")
+        FileManager.default.createFile(atPath: log.path, contents: nil)
+        let next = Process()
+        try start(
+            next, variables: ["BULLPEN_USER_FOLDER": user.path], log: FileHandle(forWritingTo: log))
+        defer { next.terminate() }
+        try await until("it answers") { try await bullpen("status").code == 0 }
+        try await Task.sleep(for: .seconds(2))
+        #expect(try text() == "older", "this version may still go")
+
+        try FileManager.default.removeItem(at: trial)
+        try await until("the guide is new") { try text() != "older" }
+        #expect(try await text() == bullpen("guide", "--skill").output)
+        try await until("the log says so") {
+            try String(contentsOf: log, encoding: .utf8).contains("Updated the guide for Codex")
+        }
     }
 
     @Test("Uninstalling asks about jobs first, then leaves only the rendered frames")

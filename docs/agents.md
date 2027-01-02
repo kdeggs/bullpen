@@ -10,6 +10,8 @@ An agent can keep using a render script that already works. The smallest useful 
 
 The [skill](../skills/bullpen/SKILL.md) follows the shared [Agent Skills](https://agentskills.io/specification) format, so the same file works in Claude Code and Codex. `bullpen guide` prints the same text for any other agent.
 
+If you turned the guide on in Settings or with `bullpen agents on`, Bullpen updates it automatically whenever Bullpen itself is updated. A guide that you edited or added yourself stays as it is, and Settings shows when an edited one is from another version.
+
 This repository is also a Claude Code plugin with that skill in it.
 
 ## Who submitted a job

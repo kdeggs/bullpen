@@ -182,7 +182,7 @@ Every waiting job says why it is waiting and what has to happen next. Settings c
 
 ### AI agents
 
-- Built-in support for Claude Code and Codex. One switch adds a short guide so every new session knows how to use Bullpen. It shows the text first, and turning it off removes it.
+- Built-in support for Claude Code and Codex. One switch adds a short guide so every new session knows how to use Bullpen. It shows the text first, and turning it off removes it. After an update of Bullpen, the service updates the guide too, unless the owner has edited it.
 - Each job shows the logo and name of whoever submitted it. Other agents and scripts can give their own name.
 - A job can carry a note for the next session. `bullpen show` returns the note, command, folder, log, progress and problems, so a new session can pick up the work.
 - An agent can arrange its own jobs freely. Moving ahead of, pausing or cancelling someone else's job needs the owner's approval. The command returns right away and says it is waiting for approval. An approval covers that one request.
@@ -511,6 +511,7 @@ Each line is done when its test passes. The step is the one in the build order t
 | A1 | A new agent session can pick up a job | Claude Code and Codex each finish a half-done job from the command alone | 1 |
 | A2 | Agents aren't forced | With a task Bullpen can't do, the agent finishes it another way and saves a feedback draft | 1 |
 | A3 | The switch leaves no trace | Turning it off restores the folder exactly, and a guide the owner edited isn't removed without asking | 3 |
+| A4 | The guide fits the installed version | Once a new version is sure to stay, its service updates a guide that Bullpen wrote. One that the owner edited or added by hand stays as it is | 3 |
 | R1 | An update costs no frame | Changing between two builds during a Blender render, a script with checkpoints and a command in one piece loses no finished frame. Bullpen says what it waits for, cancelling changes nothing, and the queue resumes by itself | 2 |
 | R2 | A failed update undoes itself | A new version that crashes, never answers or has changed the queue file each leave the previous one running with the same queue | 2 |
 | R3 | Only a genuine release is installed | A changed, an older and a differently signed download are each refused, and the installed version keeps running | 5 |

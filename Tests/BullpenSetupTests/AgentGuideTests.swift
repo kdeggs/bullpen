@@ -119,21 +119,91 @@ final class AgentGuideTests {
         #expect(!guide.hasAdded(.codex))
     }
 
-    @Test("One from another version is brought up to date")
-    func outdated() throws {
-        try guide.turnOn(.codex)
+    /// As if another version with another text had added it.
+    private func turnOnOlder(_ agent: AgentGuide.Agent) throws {
+        try guide.turnOn(agent)
         let record = root.appending(path: "home").appending(path: AgentGuide.recordName)
-        // As if another version with another text had added it.
-        try write("older", to: ".agents/skills/bullpen/SKILL.md")
+        try "older".write(to: guide.file(for: agent), atomically: true, encoding: .utf8)
         var saved = try #require(
             JSONSerialization.jsonObject(with: Data(contentsOf: record)) as? [String: [String: Any]])
-        saved["codex"]?["digests"] = [Self.digest("older")]
+        saved[agent.rawValue]?["digests"] = [Self.digest("older")]
         try JSONSerialization.data(withJSONObject: saved).write(to: record)
+    }
+
+    @Test("One from another version is brought up to date")
+    func outdated() throws {
+        try turnOnOlder(.codex)
         #expect(guide.state(of: .codex) == .outdated)
         try guide.turnOn(.codex)
         #expect(guide.state(of: .codex) == .on)
         try guide.turnOff(.codex)
         #expect(try everything().isEmpty)
+    }
+
+    @Test("Updating brings only outdated guides up to date", arguments: AgentGuide.Agent.allCases)
+    func updateOutdated(_ agent: AgentGuide.Agent) throws {
+        #expect(guide.updateOutdated().isEmpty)
+        #expect(try everything().isEmpty, "nobody turned one on")
+        try turnOnOlder(agent)
+        #expect(guide.updateOutdated() == [agent])
+        #expect(guide.state(of: agent) == .on)
+        #expect(guide.updateOutdated().isEmpty)
+        try guide.turnOff(agent)
+        #expect(try everything().isEmpty)
+    }
+
+    @Test("Updating leaves a guide with changes as it is, even if it is from another version")
+    func updateLeavesEdited() throws {
+        try guide.turnOn(.codex)
+        try write("mine", to: ".agents/skills/bullpen/SKILL.md")
+        #expect(guide.state(of: .codex) == .edited && !guide.isFromAnotherVersion(.codex))
+        try turnOnOlder(.claudeCode)
+        #expect(guide.isFromAnotherVersion(.claudeCode))
+        try write("older, and mine", to: ".claude/skills/bullpen/SKILL.md")
+        #expect(guide.state(of: .claudeCode) == .edited && guide.isFromAnotherVersion(.claudeCode))
+        let before = try everything()
+        #expect(guide.updateOutdated().isEmpty)
+        #expect(try everything() == before)
+    }
+
+    @Test("Updating leaves guides alone that this Bullpen didn't write")
+    func updateLeavesOthers() throws {
+        try turnOnOlder(.claudeCode)
+        try write(AgentGuide.text, to: ".agents/skills/bullpen/SKILL.md")
+        let before = try everything()
+        let second = AgentGuide(
+            home: BullpenHome(environment: ["BULLPEN_HOME": root.appending(path: "second").path]), user: user)
+        #expect(second.updateOutdated().isEmpty)
+        #expect(try everything() == before)
+        #expect(guide.updateOutdated() == [.claudeCode])
+        #expect(guide.state(of: .codex) == .byHand)
+    }
+
+    @Test("Updating doesn't write through a link, or replace one", arguments: [true, false])
+    func updateLeavesLinks(_ isFolder: Bool) throws {
+        try turnOnOlder(.claudeCode)
+        let file = guide.file(for: .claudeCode)
+        let linked = isFolder ? file.deletingLastPathComponent() : file
+        let elsewhere = root.appending(path: "elsewhere")
+        try FileManager.default.moveItem(at: linked, to: elsewhere)
+        // Without the slash at the end that a folder has.
+        let path = linked.path.hasSuffix("/") ? String(linked.path.dropLast()) : linked.path
+        try FileManager.default.createSymbolicLink(atPath: path, withDestinationPath: elsewhere.path)
+        #expect(guide.state(of: .claudeCode) == .outdated && guide.updateOutdated().isEmpty)
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: path) == elsewhere.path)
+        #expect(try String(contentsOf: file, encoding: .utf8) == "older")
+    }
+
+    @Test("A guide that can't be written now is updated the next time")
+    func updateFails() throws {
+        try turnOnOlder(.codex)
+        let folder = guide.file(for: .codex).deletingLastPathComponent().path
+        chmod(folder, 0o500)
+        defer { chmod(folder, 0o700) }
+        #expect(guide.updateOutdated().isEmpty)
+        #expect(guide.state(of: .codex) == .outdated)
+        chmod(folder, 0o700)
+        #expect(guide.updateOutdated() == [.codex])
     }
 
     private static func digest(_ text: String) -> String {

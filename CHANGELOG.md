@@ -4,6 +4,10 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+### Changed
+
+- The guide for AI agents is updated together with Bullpen, unless you've edited it. Before, it stayed the old one until you clicked Update in Settings.
+
 ### Fixed
 
 - The command for the end of a job doesn't wait forever for copies of its frames. If some are still missing 7 days after the job ended, such as on a drive that never came back, it doesn't run, and the log says why.

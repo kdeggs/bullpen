@@ -119,4 +119,12 @@ struct SettingsTests {
         #expect(Notifications.isOn(nil) && Notifications.isOn(true) && !Notifications.isOn(false))
         #expect(Set(News.Kind.allCases.map(Notifications.key)).count == News.Kind.allCases.count)
     }
+
+    @Test("A guide with changes says when it is from another version, because nothing updates it")
+    func editedGuide() {
+        #expect(AgentsBox.words(.edited, isFromAnotherVersion: false) == "Guide edited")
+        #expect(
+            AgentsBox.words(.edited, isFromAnotherVersion: true)
+                == "Guide edited, from another version of Bullpen")
+    }
 }
