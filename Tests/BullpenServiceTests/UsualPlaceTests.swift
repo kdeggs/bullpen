@@ -45,4 +45,20 @@ struct UsualPlaceTests {
         }
         #expect(folder("opening", ["opening_v002", "opening_v\(Int.max)"]) == "/r/opening_v003")
     }
+
+    @Test(
+        "Only a number of up to five digits is a version, and a new folder is never one that is there",
+        arguments: [
+            (["opening_v20300115"], "opening_v001"),
+            (["opening_v300115", "opening_v002"], "opening_v003"),
+            (["opening_v00012"], "opening_v013"),
+            (["opening_v-5", "opening_v+7"], "opening_v001"),
+            (["opening_v99998"], "opening_v99999"),
+            (["opening_v99999", "Opening_V100000", "opening_v100001"], "opening_v100002"),
+        ] as [(Set<String>, String)])
+    func versions(taken: Set<String>, next: String) {
+        var settings = Settings()
+        settings.folderName = .version
+        #expect(settings.folder(for: "opening", in: "/r", taken: taken, now: Date()) == "/r/\(next)")
+    }
 }
