@@ -114,6 +114,8 @@ public struct AddAsk: Ask {
     /// For the owner, if they have to decide.
     public var why: String?
     public var note: String?
+    /// The files it reads, as they are now. The service says if one is saved again before the job starts.
+    public var inputs: [InputFile]?
 
     public init(command: [String], directory: String, environment: [String: String], sender: Sender) {
         self.command = command
@@ -363,6 +365,9 @@ public struct TurnAsk: Ask {
     public var placement: Placement?
     /// Whether the script calls `turn_checkpoint` between its frames.
     public var allowPauses: Bool?
+    /// As in `add`. Whoever asked for the turn looks at them again before it runs the script, because the service may not
+    /// be allowed to open their folders.
+    public var inputs: [InputFile]?
 
     public init(command: [String], directory: String, sender: Sender) {
         self.command = command
@@ -422,10 +427,13 @@ public struct TurnStartedAsk: Ask {
     public typealias Answer = JobReport
     public var job: JobID
     public var process: Int32
+    /// The `inputs` of the turn that weren't the same any more right before the script started.
+    public var filesChanged: [FileChange]?
 
-    public init(job: JobID, process: Int32) {
+    public init(job: JobID, process: Int32, filesChanged: [FileChange]? = nil) {
         self.job = job
         self.process = process
+        self.filesChanged = filesChanged
     }
 }
 
@@ -451,9 +459,12 @@ public struct TurnEndAsk: Ask {
     public var job: JobID
     /// What the script returned.
     public var exitCode: Int32
+    /// As in `turn_started`, for a script that ended before that was sent.
+    public var filesChanged: [FileChange]?
 
-    public init(job: JobID, exitCode: Int32) {
+    public init(job: JobID, exitCode: Int32, filesChanged: [FileChange]? = nil) {
         self.job = job
         self.exitCode = exitCode
+        self.filesChanged = filesChanged
     }
 }

@@ -63,6 +63,26 @@ enum Wording {
             "\(isOne ? "Frame \(frames) is" : "Frames \(frames) are") rendered, but the output folder already has \(isOne ? "a file with the same name" : "files with the same names"). If you replace \(isOne ? "it, the previous version is" : "them, the previous versions are") kept."
     }
 
+    /// Files that were saved again while the job was waiting, and what it has rendered from.
+    static func filesChanged(_ job: JobReport, now: Date = Date()) -> (title: String, text: String)? {
+        guard let files = job.details?.filesChanged, !files.isEmpty else { return nil }
+        // A job that went on after it had ended may have rendered its image from a later version.
+        let hasOneImage =
+            job.state == .finished && job.took != nil && (job.image != nil || job.framesDone == 1)
+        let sentences = Reading.changes(
+            of: job, start: hasOneImage ? "This image was rendered from" : "The job started with", now: now)
+        let saved = files.filter { $0.savedAt != nil }
+        let named = saved.isEmpty ? files : saved
+        let scene = CommandLineText.scene(of: job.command).map { ($0 as NSString).lastPathComponent }
+        let (what, were) =
+            named.contains { $0.name == scene }
+            ? ("The scene", "was") : named.count == 1 ? ("A file", "was") : ("\(named.count) files", "were")
+        return (
+            "\(what) \(were) \(saved.isEmpty ? "deleted" : "saved again") while this job was waiting",
+            sentences.joined(separator: ". ") + "."
+        )
+    }
+
     /// What a job is doing, as the line under its name.
     static func activity(_ job: JobReport) -> String {
         if filesInTheWay(job) != nil { return "Paused, because files with the same names already exist" }

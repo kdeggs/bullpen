@@ -135,6 +135,25 @@ struct WireTests {
         #expect(text(try Wire.line(asking: read, id: 2)) == expected)
     }
 
+    @Test("The files of a job, and what became of them")
+    func inputs() throws {
+        let day = Date(timeIntervalSince1970: 1_800_000_000)
+        var turn = TurnAsk(command: ["./look.py"], directory: "/p", sender: Sender(name: "Codex"))
+        turn.inputs = [InputFile(file: "/p/look.py", bytes: 7, modifiedAt: day, inode: 9)]
+        #expect(
+            text(try Wire.line(asking: turn, id: 3))
+                == #"{"ask":"turn","id":3,"v":"1.2","with":{"command":["./look.py"],"directory":"/p","#
+                + #""inputs":[{"bytes":7,"file":"/p/look.py","inode":9,"modified_at":"2027-01-15T08:00:00Z"}],"#
+                + #""sender":{"name":"Codex"}}}"#)
+        let changes = [FileChange(file: "/a", savedAt: day), FileChange(file: "/b", savedAt: nil)]
+        #expect(
+            text(
+                try Wire.line(
+                    asking: TurnEndAsk(job: JobID(4), exitCode: 0, filesChanged: changes), id: 3))
+                == #"{"ask":"turn_end","id":3,"v":"1.2","with":{"exit_code":0,"files_changed":["#
+                + #"{"file":"/a","saved_at":"2027-01-15T08:00:00Z"},{"file":"/b"}],"job":4}}"#)
+    }
+
     @Test("Plug-ins, with every field")
     func plugins() throws {
         let ask = PluginsAsk(

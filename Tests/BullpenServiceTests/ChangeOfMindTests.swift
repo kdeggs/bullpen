@@ -904,6 +904,74 @@ struct ChangeOfMindTests {
         #expect(counter.most == 1)
     }
 
+    @Test("After a trial frame, the files of the job are looked at again when it really starts")
+    func filesAfterTrial() async throws {
+        defer { remove() }
+        func save(_ name: String, _ text: String) throws {
+            try Data(text.utf8).write(to: home.appending(path: name))
+        }
+        func changes(of id: JobID) throws -> [String] {
+            try store.events(of: id).filter { $0.kind == .changed }.map(\.text)
+        }
+        let names = ["look.py", "colors.json", "size.json", "same.json"]
+        for name in names { try save(name, "1") }
+        let inputs = try await Inputs.of([], in: "/", named: names.map { home.appending(path: $0).path })
+        let long = PretendJob("long", frames: 2, isHeld: true, counter: counter)
+        let unknown = SlowJob("unknown", counter, isMeasured: true)
+        let engine = try Engine(store: store, mac: mac) {
+            $0.request.name == "long" ? long as any Performance : unknown
+        }
+        _ = try await engine.add(try request("long"))
+        await long.frameBegins()
+        let job = try await engine.add(
+            try request("unknown") { ($0.expectedSeconds, $0.inputs) = (nil, inputs) })
+        try save("look.py", "22")
+        try save("size.json", "22")
+        await long.finishFrame()
+        try await waitUntil("the trial frame renders") { await unknown.frame.reached == 1 }
+        let atTrial = [
+            "look.py was saved again while the job was waiting",
+            "size.json was saved again while the job was waiting",
+        ]
+        #expect(try changes(of: job.id) == atTrial)
+        // Long enough to wait for the other render.
+        _ = try store.change(job.id) { $0.findings.pastSeconds = 7200 }
+        await unknown.frame.open()
+        await unknown.closing.open()
+        await long.frameBegins()
+        #expect(try state(job.id) == .waiting)
+
+        try save("size.json", "333")
+        try FileManager.default.removeItem(at: home.appending(path: "colors.json"))
+        await long.finishFrame()
+        try await waitUntil("it finished") { try state(job.id) == .finished }
+        #expect(
+            try changes(of: job.id) == atTrial + [
+                "size.json was saved again while the job was waiting",
+                "colors.json was no longer there when the job started",
+            ])
+        let found = try #require(try store.job(job.id)?.findings.filesChanged)
+        #expect(Set(found.map(\.name)) == ["look.py", "size.json", "colors.json"] && found.count == 3)
+
+        // From here on it has started, so nothing is compared with the day it was added.
+        try save("same.json", "22")
+        try store.keep(await Inputs.changes(since: inputs), of: job.id, at: Date())
+        #expect(try store.job(job.id)?.findings.filesChanged == found)
+    }
+
+    @Test("A drive that doesn't answer is mentioned once, at the trial frame or at the start")
+    func unknownAfterTrial() throws {
+        defer { remove() }
+        let input = InputFile(file: "/a/shot.blend", bytes: 1, modifiedAt: Date(), inode: 1)
+        let id = try store.add(try request("unknown") { $0.inputs = [input] }, at: Date()).id
+        for isTrial in [true, true, false] {
+            try store.keep(Inputs.Found(unknown: [input.file]), of: id, isTrial: isTrial, at: Date())
+        }
+        #expect(
+            try store.events(of: id).map(\.text).filter { $0.contains("shot.blend") }
+                == ["Bullpen couldn't check whether shot.blend was saved again"])
+    }
+
     @Test("Quick jobs hold up a long render only for their share of an hour")
     func quickShare() async throws {
         defer { remove() }

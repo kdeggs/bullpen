@@ -26,7 +26,7 @@ flowchart LR
 | `BullpenProtocol` | Messages between service and clients | In progress |
 | `BullpenService` | Database, processes, storage, recovery | In progress |
 | `BullpenPrograms` | Blender, plug-ins and any command. One worker talks to the drivers of Blender and of [plug-ins](plugins.md) in the same way | In progress |
-| `BullpenMac` | Mac readings | In progress |
+| `BullpenMac` | Mac readings, work on drives that may not answer, and noticing that a file of a job was saved again. The service, the app and the command all use it | In progress |
 | `BullpenFrames` | Reading and checking frames | In progress |
 | `BullpenPictures` | Opening frames, with the colors of their scene, and finding sequences in a folder | In progress |
 | `BullpenVideo` | Making videos from frames, with the encoders of macOS. It runs in the app or the command, not in the service | In progress |

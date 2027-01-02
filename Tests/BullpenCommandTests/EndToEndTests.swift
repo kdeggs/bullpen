@@ -285,6 +285,67 @@ final class EndToEndTests: Sendable {
         #expect(result.output == "alive\n" && result.code == 0)
     }
 
+    @Test("A script that is saved again while it waits for its turn runs, and everybody hears about it")
+    func savedAgain() async throws {
+        let (script, colors) = (folder.appending(path: "look.sh"), folder.appending(path: "colors.json"))
+        try Data("echo old\n".utf8).write(to: script)
+        try Data("1".utf8).write(to: colors)
+        let old = Date(timeIntervalSinceNow: -600)
+        for file in [script, colors] {
+            try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: file.path)
+        }
+        async let waiting = bullpen(
+            "turn", "--cpu", "--priority", "hold", "--input", "colors.json", "--", "/bin/sh", "look.sh")
+        try await until("it is on hold") {
+            (try? await bullpen("status", "1", "--json").json(JobReport.self))?.state == .held
+        }
+        try await Task.sleep(for: .milliseconds(1100))
+        try Data("echo new\n".utf8).write(to: script)
+        try FileManager.default.removeItem(at: colors)
+        #expect(try await bullpen("priority", "1", "automatic").code == 0)
+        let turn = try await waiting
+        #expect(turn.code == 0 && turn.output == "new\n")
+        let lines = turn.aside.split(separator: "\n").map(String.init)
+        let said = lines.firstIndex(
+            of: "look.sh was saved again while the job was waiting. The script runs with the newer version.")
+        let start = lines.firstIndex { $0.hasPrefix("Starting") }
+        #expect(try #require(said) < (try #require(start)), "\(turn.aside)")
+        #expect(lines.contains("colors.json was no longer there when the job started."))
+        let report = try await bullpen("show", "1", "--json").json(JobReport.self)
+        #expect(report.details?.filesChanged?.map(\.name) == ["look.sh", "colors.json"])
+        for command in ["show", "wait"] {
+            let words = try await bullpen(command, "1").output
+            let line = try #require(
+                words.split(separator: "\n").first { $0.contains("look.sh was saved at") })
+            #expect(line.hasSuffix(". The job started with the newer version"), "\(words)")
+            #expect(words.contains("colors.json was no longer there when the job started\n"))
+        }
+
+        // The same for a job that Bullpen runs itself.
+        #expect(
+            try await bullpen("add", "--cpu", "--priority", "hold", "--", "/bin/sh", "look.sh").code == 0)
+        try await Task.sleep(for: .milliseconds(1100))
+        try Data("echo newer\n".utf8).write(to: script)
+        #expect(try await bullpen("priority", "2", "automatic").code == 0)
+        try await until("it ended") {
+            try await bullpen("status", "2", "--json").json(JobReport.self).hasEnded
+        }
+        let end = try await bullpen("wait", "2").output
+        #expect(end.contains("The job started with the newer version"), "\(end)")
+        let log = try await bullpen("log", "2").output
+        #expect(log.contains("look.sh was saved again while the job was waiting"), "\(log)")
+    }
+
+    @Test("A file that is named and isn't there is refused before anything is queued")
+    func missingInput() async throws {
+        for (command, code) in [("add", Int32(2)), ("run", 2), ("turn", 125)] {
+            let result = try await bullpen(command, "--input", "none.json", "--", "/usr/bin/touch", "ran")
+            #expect(result.code == code && result.aside.contains("There is no file"), "\(result)")
+        }
+        #expect(try await bullpen("status", "1").code == 2)
+        #expect(!FileManager.default.fileExists(atPath: folder.appending(path: "ran").path))
+    }
+
     @Test("A script names an image for its job, and another one after its turn is over")
     func images() async throws {
         let bullpen = products.appending(path: "bullpen").path

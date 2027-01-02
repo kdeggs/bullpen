@@ -49,6 +49,11 @@ enum Describe {
         }
     }
 
+    /// The files that were saved again before the job started, and what that means.
+    static func filesChanged(_ job: JobReport, now: Date = Date()) -> [String] {
+        Reading.changes(of: job, start: "The job started with", now: now)
+    }
+
     /// How a job ended, as one line.
     static func end(_ job: JobReport, _ style: Style) -> String {
         let took = job.took.map { " in \(Words.length($0))" } ?? ""

@@ -1,4 +1,5 @@
 import BullpenCore
+import BullpenMac
 import Foundation
 
 /// Keeps one render program open and asks it for frames, through a driver that speaks lines of JSON over file

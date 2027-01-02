@@ -217,6 +217,9 @@ struct ReviewScreen: View {
                     .accessibilityElement(children: .combine)
                 }
                 if let problem = queue.problem { Notice(text: problem) { queue.problem = nil } }
+                if let changed = Wording.filesChanged(job) {
+                    Notice(title: changed.title, text: changed.text)
+                }
                 ForEach(Self.notices(job, isChanged: isChanged), id: \.self) { Notice(text: $0) }
                 FrameView(job: job, chosen: shown, overlay: overlay, hasGrid: false)
                 if frames.count > 1 { strip }
