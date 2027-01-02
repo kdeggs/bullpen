@@ -6,17 +6,16 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 
 ### Added
 
-- `bullpen wait` takes several jobs. With `--next`, it returns as soon as one of them ends or needs attention.
-- Adding a job warns if the program for its end can't be found or run.
-- Scripts can show an image with their job, whatever renderer they use: `bullpen image look.jpg`.
-- The guide for AI agents and the docs explain how a script can use the GPU only for its render step.
-- Bullpen tells you if a scene, script or other file in the command is saved again or deleted while its job waits. Name other files with `--input`.
-- Submit an earlier job again with changes, from the app or with `bullpen again`.
-- Write a note on a job in the app. Bullpen asks before you quit with one that isn't saved.
-- The app shows the image that a script has named for its job, with earlier tests of the same name below it.
-- Compare two tests with a wipe, also in the full window.
+- See the image of every version: a script shows it in the app with `bullpen image look.jpg`, whatever renderer it uses. Earlier versions with the same name stand below it, with their notes.
+- Compare any two versions with a wipe, also in the full window.
 - Zoom into images, frames and comparisons up to 400%. At 100%, one pixel of the file is one pixel of your screen.
-- `bullpen turn` takes a note, such as `--note "Camera closer"`, to tell versions of an image apart when you compare them.
+- Submit an earlier job again with changes, from the app or with `bullpen again`.
+- Write a note on a job in the app. Bullpen asks before you quit with one that isn't saved. `bullpen turn` takes a note too, such as `--note "Camera closer"`.
+- Bullpen tells you if a scene, script or other file in the command is saved again or deleted while its job waits. Name other files with `--input`.
+- `bullpen wait` takes several jobs. With `--next`, it returns as soon as one of them ends or needs attention.
+- Adding a job warns if the program for its end can't be found or run, or if a job that hasn't ended saves the same frames into the same folder.
+- New render has a field for the name of the job.
+- The guide for AI agents and the docs explain how a script can use the GPU only for its render step.
 
 ### Changed
 

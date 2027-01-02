@@ -15,8 +15,8 @@ struct ImageCommand: AsyncParsableCommand {
 
               bullpen image look.jpg
 
-            The app lets you compare the images of jobs with the same name. So give every version the same --name, and say \
-            with --note what is different.
+            The app lets you compare the images of jobs with the same name in the same project. So give every version the \
+            same --name, and say with --note what is different.
 
             If the image can't be shown, this says why and still returns 0, so that a good render doesn't count as \
             failed. The same goes for a script that runs without Bullpen.
