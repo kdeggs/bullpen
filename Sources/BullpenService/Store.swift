@@ -19,14 +19,21 @@ public final class Store: @unchecked Sendable {
     private let claim: Claim
     /// Tells this queue apart from others that render into the same folders.
     public let id: String
+    /// The small copies of images, see `BullpenHome.images`.
+    private let images: URL
 
     @discardableResult
     private func locked<Result>(_ work: (Database) throws -> Result) rethrows -> Result {
         try lock.withLock { try work(database) }
     }
 
+    /// For tests: calls this with every question to the queue file, and how many rows came back.
+    func watchQuestions(_ work: @escaping @Sendable (_ sql: String, _ rows: Int) -> Void) {
+        locked { $0.onAnswer = work }
+    }
+
     /// The version of the tables. A newer Bullpen adds steps to `prepare`, and never changes an old one.
-    private static let version = 11
+    private static let version = 12
 
     /// - Parameter patience: How long an earlier service may take to let go of the queue.
     public init(folder: URL, patience: Duration = .seconds(5)) throws {
@@ -35,6 +42,7 @@ public final class Store: @unchecked Sendable {
             at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         // The folder may be older than this version of Bullpen.
         try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        images = folder.appending(path: "images", directoryHint: .isDirectory)
         claim = try Claim(folder.appending(path: "lock").path, patience: patience)
         let opened = try Database(path: folder.appending(path: "bullpen.sqlite").path)
         try Self.prepare(opened)
@@ -171,6 +179,18 @@ public final class Store: @unchecked Sendable {
                 try database.run("DROP TABLE requestBefore")
                 try database.run("CREATE INDEX requestState ON request (state, id)")
             }
+            if current < 12 {
+                // No number is used twice, so the name of a copy always stands for the same image.
+                try database.run(
+                    """
+                    CREATE TABLE image (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        job INTEGER NOT NULL REFERENCES job (id) ON DELETE CASCADE, file TEXT NOT NULL,
+                        copy TEXT NOT NULL, copyBytes INTEGER NOT NULL, width INTEGER NOT NULL,
+                        height INTEGER NOT NULL, bytes INTEGER NOT NULL, modifiedAt REAL NOT NULL, at REAL NOT NULL)
+                    """)
+                try database.run("CREATE INDEX imageJob ON image (job, id)")
+            }
             // Only makes a question faster, so older versions don't have to know.
             try database.run("CREATE INDEX IF NOT EXISTS eventKind ON event (kind, number)")
             try database.run("PRAGMA user_version = \(version)")
@@ -278,23 +298,32 @@ public final class Store: @unchecked Sendable {
     var historyVersion: String { locked { _ in "\(start)-\(endedChanges)" } }
     private let start = UUID().uuidString.prefix(8)
 
-    /// Takes jobs off the lists, all in one step. Returns how many of them had ended and weren't removed yet.
+    /// Takes jobs off the lists, all in one step, and deletes the copies of their images. Returns how many of them had
+    /// ended and weren't removed yet.
     func removeFromLists(_ ids: [JobID]) throws -> Int {
         try locked { database in
-            try database.together {
+            var copies: [String] = []
+            let count = try database.together {
                 var count = 0
                 for id in ids {
-                    count += try database.run(
+                    let removed = try database.run(
                         """
                         UPDATE job SET findings = json_set(findings, '$.isRemoved', json('true')) WHERE id = ?
                         AND state IN ('finished', 'failed', 'cancelled')
                         AND json_extract(findings, '$.isRemoved') IS NULL RETURNING id
                         """, [Self.value(id)]
                     ).count
+                    guard removed > 0 else { continue }
+                    count += removed
+                    copies += try database.run(
+                        "DELETE FROM image WHERE job = ? RETURNING copy", [Self.value(id)]
+                    ).map { try $0.text("copy") }
                 }
                 if count > 0 { endedChanges += 1 }
                 return count
             }
+            deleteCopies(copies)
+            return count
         }
     }
 
@@ -599,6 +628,185 @@ public final class Store: @unchecked Sendable {
                     scene: $0.isNull("scene") ? nil : try $0.text("scene"))
             }
         }
+    }
+
+    // MARK: Images
+
+    static let mostImages = 20
+    /// The room for the copies of all jobs together.
+    static let mostImageBytes: Int64 = 2_000_000_000
+
+    /// Keeps the small copy of an image as the newest one of its job. The oldest ones go if there are too many. The same
+    /// file again, because an answer was lost or a script ran twice, takes the place of the one before.
+    ///
+    /// - Parameters:
+    ///   - type: `jpg` or `png`, which ends the name of the copy.
+    ///   - room: For the copies of all jobs, in bytes.
+    func add(_ image: ImageAsk, type: String, at now: Date, room: Int64 = Store.mostImageBytes) throws {
+        try locked { database in
+            let old = try database.together {
+                // It may have been removed while the image was on its way.
+                guard
+                    let job = try database.run("SELECT * FROM job WHERE id = ?", [Self.value(image.job)])
+                        .first
+                else { throw Problem(.noSuchJob, "There is no job \(image.job)") }
+                let record = try Self.job(job)
+                guard record.findings.isRemoved != true else {
+                    throw Problem(
+                        .notPossibleNow, "\(record.request.name) was removed from the history")
+                }
+                let folder: ImageFolder
+                do {
+                    guard let made = try ImageFolder(images, making: true) else {
+                        throw ImageFolder.Failure(code: ENOENT)
+                    }
+                    folder = made
+                } catch let failure as ImageFolder.Failure {
+                    throw Problem(.notPossibleNow, failure.description)
+                }
+                var old = try database.run(
+                    """
+                    DELETE FROM image WHERE id = (SELECT max(id) FROM image WHERE job = ?)
+                    AND file = ? AND bytes = ? AND modifiedAt = ? RETURNING copy
+                    """,
+                    [
+                        Self.value(image.job), .text(image.file), .integer(image.bytes),
+                        Self.value(image.modifiedAt),
+                    ])
+                // If this fails, there is no record either.
+                while try !add(image, type: type, at: now, to: folder, database) {}
+                old += try database.run(
+                    """
+                    DELETE FROM image WHERE job = ?1 AND id NOT IN
+                    (SELECT id FROM image WHERE job = ?1 ORDER BY id DESC LIMIT ?2) RETURNING copy
+                    """, [Self.value(image.job), .integer(Int64(Self.mostImages))])
+                return try old.map { try $0.text("copy") } + Self.makeRoom(room, in: database)
+            }
+            deleteCopies(old)
+            endedChanges += 1
+        }
+    }
+
+    /// - Returns: `false` if a file has the name already, such as one that a service left behind when it was killed. The
+    ///   next number is free, or the one after that.
+    private func add(
+        _ image: ImageAsk, type: String, at now: Date, to folder: ImageFolder, _ database: Database
+    ) throws -> Bool {
+        try database.run(
+            """
+            INSERT INTO image (job, file, copy, copyBytes, width, height, bytes, modifiedAt, at)
+            VALUES (?, ?, '', ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                Self.value(image.job), .text(image.file), .integer(Int64(image.copyData.count)),
+                .integer(Int64(image.width)), .integer(Int64(image.height)), .integer(image.bytes),
+                Self.value(image.modifiedAt), Self.value(now),
+            ])
+        let id = Int64(database.lastID)
+        let name = "job-\(image.job)-\(id).\(type)"
+        guard try folder.add(image.copyData, as: name) else {
+            try database.run("DELETE FROM image WHERE id = ?", [.integer(id)])
+            return false
+        }
+        try database.run("UPDATE image SET copy = ? WHERE id = ?", [.text(name), .integer(id)])
+        return true
+    }
+
+    /// Forgets the oldest images until the others fit, but never the newest one of a job that hasn't ended.
+    ///
+    /// - Returns: The names of their copies.
+    private static func makeRoom(_ room: Int64, in database: Database) throws -> [String] {
+        let all = try database.run("SELECT COALESCE(SUM(copyBytes), 0) AS bytes FROM image")[0]
+        guard try all.integer("bytes") > room else { return [] }
+        return try database.run(
+            """
+            DELETE FROM image WHERE id IN (
+                SELECT id FROM (
+                    SELECT id, isKept, SUM(copyBytes) OVER (ORDER BY isKept DESC, id DESC) AS bytes FROM (
+                        SELECT image.id, copyBytes, state NOT IN ('finished', 'failed', 'cancelled')
+                            AND image.id = (SELECT max(id) FROM image WHERE job = job.id) AS isKept
+                        FROM image JOIN job ON job.id = image.job))
+                WHERE bytes > ? AND NOT isKept)
+            RETURNING copy
+            """, [.integer(room)]
+        ).map { try $0.text("copy") }
+    }
+
+    /// Newest first, without those whose copy is gone.
+    func images(of job: JobID) throws -> [JobImage] {
+        try locked {
+            try $0.run("SELECT * FROM image WHERE job = ? ORDER BY id DESC", [Self.value(job)])
+        }.compactMap(image)
+    }
+    /// The newest one.
+    func image(of job: JobID) throws -> JobImage? { try newestImages(of: [job])[job] }
+
+    /// The newest one of each job, all asked for at once, because a list can have 1,000 jobs.
+    func newestImages(of jobs: [JobID]) throws -> [JobID: JobImage] {
+        guard !jobs.isEmpty else { return [:] }
+        func wanted(_ jobs: some Sequence<JobID>) -> [Database.Value] {
+            [.text("[\(jobs.map(\.description).joined(separator: ","))]")]
+        }
+        var found: [JobID: JobImage] = [:]
+        var withoutCopy: Set<JobID> = []
+        let newest = try locked {
+            try $0.run(
+                """
+                SELECT image.* FROM json_each(?) AS wanted
+                JOIN image ON image.id = (SELECT max(id) FROM image WHERE job = wanted.value)
+                """, wanted(jobs))
+        }
+        for row in newest {
+            let job = JobID(try row.integer("job"))
+            if let image = try image(row) { found[job] = image } else { withoutCopy.insert(job) }
+        }
+        guard !withoutCopy.isEmpty else { return found }
+        // Somebody has deleted copies. Then the newest one that is left counts.
+        let others = try locked {
+            try $0.run(
+                "SELECT * FROM image WHERE job IN (SELECT value FROM json_each(?)) ORDER BY id DESC",
+                wanted(withoutCopy))
+        }
+        for row in others {
+            let job = JobID(try row.integer("job"))
+            if found[job] == nil { found[job] = try image(row) }
+        }
+        return found
+    }
+
+    private func image(_ row: Database.Row) throws -> JobImage? {
+        let copy = images.appending(path: try row.text("copy")).path(percentEncoded: false)
+        guard FileManager.default.fileExists(atPath: copy) else { return nil }
+        return JobImage(
+            file: try row.text("file"), copyFile: copy, width: try row.integer("width"),
+            height: try row.integer("height"), at: Self.date(try row.real("at")),
+            bytes: Int64(try row.integer("bytes")), modifiedAt: Self.date(try row.real("modifiedAt")))
+    }
+
+    /// Deletes records without their copy, copies without a record, and what there is no room for. A service that was
+    /// killed, or an update that was undone, can leave those behind.
+    func tidyImages(room: Int64 = Store.mostImageBytes) throws {
+        try locked { database in
+            // A folder that can't be read, or that isn't one, says nothing about what was in it. Then this throws.
+            let there = try ImageFolder(images)?.names() ?? []
+            let kept = try database.together {
+                for row in try database.run("SELECT id, copy FROM image")
+                where !there.contains(try row.text("copy")) {
+                    try database.run(
+                        "DELETE FROM image WHERE id = ?", [.integer(Int64(try row.integer("id")))])
+                    endedChanges += 1
+                }
+                if try !Self.makeRoom(room, in: database).isEmpty { endedChanges += 1 }
+                return Set(try database.run("SELECT copy FROM image").map { try $0.text("copy") })
+            }
+            deleteCopies(there.subtracting(kept))
+        }
+    }
+
+    /// Only after their records are gone. One that can't be deleted now goes with the next `tidyImages`.
+    private func deleteCopies(_ names: some Collection<String>) {
+        guard !names.isEmpty, let folder = try? ImageFolder(images) else { return }
+        for name in names { try? folder.delete(name) }
     }
 
     // MARK: Marks

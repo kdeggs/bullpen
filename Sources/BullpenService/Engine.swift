@@ -1938,8 +1938,11 @@ public actor Engine {
     public func setHelpers(copies: Copies, looks: Looks) { (self.copies, self.looks) = (copies, looks) }
 
     /// A job as clients see it.
+    ///
+    /// - Parameter images: The newest one of each job in a list, so that they aren't looked up one by one.
     public func report(
-        _ job: JobRecord, isDetailed: Bool = false, everyFrame: Bool = false, plan: FinishPlan? = nil,
+        _ job: JobRecord, isDetailed: Bool = false, everyFrame: Bool = false,
+        images: [JobID: JobImage]? = nil, plan: FinishPlan? = nil,
         log: @Sendable (JobRecord) -> String
     ) async throws -> JobReport {
         let summary = try summary(of: job.id)
@@ -1982,6 +1985,7 @@ public actor Engine {
         report.memoryNeeded = job.findings.memoryBytes ?? job.request.memoryBytes
         report.secondsPerFrame = summary.averageSeconds
         report.latestFrame = summary.latest.map { Self.shown($0, in: report.folder) }
+        report.image = try images.map { $0[job.id] } ?? store.image(of: job.id)
         let isStanding = job.state == .paused && active[job.id] == nil && !isRunningFromBefore(job.id)
         if isStanding || job.state == .needsApproval || state == .held || needsSomeone(job.id) {
             report.needsAnswer = true
@@ -1992,6 +1996,7 @@ public actor Engine {
         if !ahead.isEmpty, !job.state.hasEnded { report.behind = ahead.sorted() }
 
         var details = JobReport.Details()
+        if report.image != nil { details.images = try store.images(of: job.id) }
         let current = active[job.id]?.performance?.current
         details.current = current.map {
             .init(frame: $0.frame, began: $0.began, sample: $0.samplesDone, samples: $0.samples)

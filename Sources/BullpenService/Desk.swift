@@ -164,11 +164,7 @@ public actor Desk {
                     await engine.endUpdate()
                     return .init(waitsFor: [])
                 }
-                var reports: [JobReport] = []
-                for job in await engine.prepareUpdate() {
-                    reports.append(try await engine.report(job, log: workshop.log))
-                }
-                return .init(waitsFor: reports)
+                return .init(waitsFor: try await reports(await engine.prepareUpdate()))
             }
         case UpdatesAsk.name: return try await reply(UpdatesAsk.self) { try await updates($0) }
         case StatusAsk.name: return try await reply(StatusAsk.self) { _ in try await status() }
@@ -273,6 +269,8 @@ public actor Desk {
                 try store.change(ask.job) { $0.request.note = ask.note.isEmpty ? nil : ask.note }
                 return try await report(ask.job)
             }
+        case ImageAsk.name: return try await reply(ImageAsk.self) { try await image($0) }
+        case SeriesAsk.name: return try await reply(SeriesAsk.self) { try await series($0) }
         case SettingsAsk.name: return try await reply(SettingsAsk.self) { try await settings($0) }
         case MacAsk.name: return try await reply(MacAsk.self) { try await mac($0) }
         case IssuesAsk.name: return try await reply(IssuesAsk.self) { _ in try issues() }
@@ -333,11 +331,25 @@ public actor Desk {
             try find(id), isDetailed: isDetailed, plan: try await engine.finishPlan(), log: workshop.log)
     }
 
+    /// Of several jobs, with one question for all of their images.
+    private func reports(_ jobs: some Collection<JobRecord>, plan: FinishPlan? = nil) async throws
+        -> [JobReport]
+    {
+        let images = try store.newestImages(of: jobs.map(\.id))
+        var reports: [JobReport] = []
+        for job in jobs {
+            reports.append(try await engine.report(job, images: images, plan: plan, log: workshop.log))
+        }
+        return reports
+    }
+
     private func status() async throws -> StatusAsk.Answer {
         var (rendering, waiting): ([JobReport], [(place: Int, report: JobReport)]) = ([], [])
         let plan = try await engine.finishPlan()
-        for job in try store.queue() {
-            let report = try await engine.report(job, plan: plan, log: workshop.log)
+        let (queue, last) = (try store.queue(), try store.history(limit: 10))
+        let images = try store.newestImages(of: (queue + last).map(\.id))
+        for job in queue {
+            let report = try await engine.report(job, images: images, plan: plan, log: workshop.log)
             if report.state == .rendering {
                 rendering.append(report)
             } else {
@@ -345,8 +357,8 @@ public actor Desk {
             }
         }
         var ended: [JobReport] = []
-        for job in try store.history(limit: 10) {
-            ended.append(try await engine.report(job, log: workshop.log))
+        for job in last {
+            ended.append(try await engine.report(job, images: images, log: workshop.log))
         }
         var answer = StatusAsk.Answer(
             rendering: rendering,
@@ -385,6 +397,33 @@ public actor Desk {
             )
         }
         return job
+    }
+
+    private func image(_ ask: ImageAsk) async throws -> JobReport {
+        let job = try find(ask.job)
+        // A command that Bullpen runs can't tell who submitted it, and its images are still those of its job.
+        var isOwn = false
+        if let caller { isOwn = await programs(around: caller, in: job.id) != nil }
+        if !isOwn { _ = try changeable(job.id, by: ask.sender, to: "name its image") }
+        // A time ahead of the clock would keep it forever.
+        try store.add(ask, type: try Self.check(ask), at: min(ask.at, Date()))
+        return try await report(job.id)
+    }
+
+    private func series(_ ask: SeriesAsk) async throws -> SeriesAsk.Answer {
+        let job = try find(ask.job)
+        let same = try store.everyJob().reversed().filter {
+            $0.findings.isRemoved != true && Self.isSeries(job, $0)
+        }
+        let plan = try await engine.finishPlan()
+        let images = try store.newestImages(of: same.map(\.id))
+        var found: [JobReport] = []
+        for job in same {
+            let report = try await engine.report(job, images: images, plan: plan, log: workshop.log)
+            if Self.hasSomethingToSee(report) { found.append(report) }
+            if found.count == Self.mostInSeries { break }
+        }
+        return .init(jobs: found)
     }
 
     /// Behind a job that has ended is the top of the line, so that is what is kept, and what a request says.
@@ -866,9 +905,7 @@ public actor Desk {
     /// Only what the job's own program started may use its place. The variable that names the job can end up anywhere.
     private func turn(inside ask: TurnInsideAsk) async throws -> TurnInsideAsk.Answer {
         let needsTurn = TurnInsideAsk.Answer(mayRun: false, needsTurn: true)
-        guard let caller, let holder = await engine.holder(of: ask.job), let table = ProcessTable.now(),
-            table.isRunning(holder), table.members(of: holder.pid).contains(where: { $0.identity == caller })
-        else { return needsTurn }
+        guard let caller, let table = await programs(around: caller, in: ask.job) else { return needsTurn }
         let workload = ask.workload ?? workload(of: ask.command)
         if let process = ask.process {
             let program = table.descendants(of: caller.pid).first { $0.pid == process }?.identity ?? caller
@@ -887,6 +924,14 @@ public actor Desk {
         case .cancelled: return .init(mayRun: false)
         case .needsOwnTurn: return needsTurn
         }
+    }
+
+    /// The programs on this Mac, if a program is the one of a job or was started by it.
+    private func programs(around program: ProcessIdentity, in job: JobID) async -> ProcessTable? {
+        guard let holder = await engine.holder(of: job), let table = ProcessTable.now(),
+            table.isRunning(holder), table.members(of: holder.pid).contains(where: { $0.identity == program })
+        else { return nil }
+        return table
     }
 
     /// `nil` for a turn that was cancelled, so its script must not run or go on.
@@ -1053,10 +1098,7 @@ public actor Desk {
             (ask.state.map { $0.rawValue == job.state.rawValue } ?? true)
                 && (ask.submittedBy.map { $0 == job.request.sender.name } ?? true) && Self.has(job, words)
         }
-        var reports: [JobReport] = []
-        for job in fitting.prefix(limit) {
-            reports.append(try await engine.report(job, log: workshop.log))
-        }
+        let reports = try await reports(fitting.prefix(limit))
         let submitters = Dictionary(grouping: all, by: \.request.sender.name).mapValues(\.count)
         return .init(
             version: version, jobs: reports, count: fitting.count,
@@ -1111,10 +1153,7 @@ public actor Desk {
             }
         }
         let plan = try await engine.finishPlan()
-        var reports: [JobReport] = []
-        for job in jobs.prefix(Self.mostFound) {
-            reports.append(try await engine.report(job, plan: plan, log: workshop.log))
-        }
+        let reports = try await reports(jobs.prefix(Self.mostFound), plan: plan)
         return .init(jobs: reports, frames: frames, isCut: hasMore ? true : nil)
     }
 

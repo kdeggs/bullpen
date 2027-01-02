@@ -237,6 +237,9 @@ extension Engine {
     /// Moves replaced versions to the Trash once they are older than the owner wants to keep them.
     public func clearReplaced() async { await clearReplaced(Space(store: store)) }
 
+    /// Tidies up the small copies of the images that scripts have named.
+    public func tidyImages() { try? store.tidyImages() }
+
     func clearReplaced(_ space: Space) async {
         guard let days = settings.keepsReplacedDays, let all = try? store.replaced() else { return }
         let limit = clock().addingTimeInterval(-Double(days) * 86400)

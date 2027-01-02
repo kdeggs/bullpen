@@ -54,6 +54,7 @@ struct RemovalTests {
         }
         for name in [
             "logs/job-1.log", "feedback/1.json", "looks/0a1b_-2.5.png", "looks/tmp8_x.png",
+            "images/job-1-1.jpg", "images/job-1-2.png",
             "updates/look.json", "updates/progress.json", "updates/lock", "updates/decision",
             "updates/download-1/Bullpen.app/x",
             "service.log", "whole-files.json",
@@ -126,6 +127,29 @@ struct RemovalTests {
         #expect(try await remove().hasOtherFiles)
         #expect(exists("home/letter.txt") && exists("home/logs/build.log") && exists("home/programs/mine.py"))
         #expect(!exists("home/bullpen.sqlite") && !exists("home/logs/job-1.log") && !exists("home/feedback"))
+    }
+
+    @Test("Only copies of images go, not a folder named like one or what a link leads to")
+    func images() async throws {
+        defer { clean() }
+        _ = try leaveQueue()
+        try write("home/images/job-1-3.png/mine.txt")
+        try write("letter.txt")
+        try FileManager.default.createSymbolicLink(
+            at: root.appending(path: "home/images/job-1-4.png"),
+            withDestinationURL: root.appending(path: "letter.txt"))
+        #expect(try await remove().hasOtherFiles)
+        #expect(!exists("home/images/job-1-1.jpg") && !exists("home/images/job-1-2.png"))
+        #expect(exists("home/images/job-1-3.png/mine.txt") && exists("home/images/job-1-4.png"))
+
+        clean()
+        _ = try leaveQueue()
+        try FileManager.default.moveItem(
+            at: root.appending(path: "home/images"), to: root.appending(path: "elsewhere"))
+        try FileManager.default.createSymbolicLink(
+            at: root.appending(path: "home/images"), withDestinationURL: root.appending(path: "elsewhere"))
+        #expect(try await remove().hasOtherFiles)
+        #expect(exists("elsewhere/job-1-1.jpg") && exists("home/images/job-1-2.png"))
     }
 
     @Test("Plug-ins go with everything in them, and other folders beside them stay")
