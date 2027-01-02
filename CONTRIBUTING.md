@@ -16,11 +16,12 @@ You need an Apple silicon Mac with macOS 26 or newer, and Xcode 27. Then run `ma
 
 ## Pull requests
 
-1. Branch from `main` and keep to one topic.
-2. Add a test that fails without your change.
-3. Run `make check`. GitHub checks pull requests only for secrets and home folder paths. A maintainer runs `make check` there before a release.
-4. Add a line under "Unreleased" in [CHANGELOG.md](CHANGELOG.md) if a user would notice the change.
-5. Fill in the pull request template, including how you tested it.
+1. Say in the issue that you are working on it, so that nobody does it twice. A maintainer sets its status to *In progress*, and to *In review* once your pull request is open. [AGENTS.md](AGENTS.md#issues) has the whole list.
+2. Branch from `main` and keep to one topic.
+3. Add a test that fails without your change.
+4. Run `make check`. GitHub checks pull requests only for secrets and home folder paths. A maintainer runs `make check` there before a release.
+5. Add a line under "Unreleased" in [CHANGELOG.md](CHANGELOG.md) if a user would notice the change.
+6. Fill in the pull request template, including how you tested it.
 
 Using an AI agent is fine. You are responsible for what you submit, so read it and run it first.
 
