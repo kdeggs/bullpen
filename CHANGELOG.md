@@ -9,6 +9,7 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 - `bullpen wait` takes several jobs. With `--next`, it returns as soon as one of them ends or needs attention.
 - Adding a job warns if the program for its end can't be found or run.
 - Scripts can show an image with their job, whatever renderer they use: `bullpen image look.jpg`.
+- The guide for AI agents and the docs explain how a script can use the GPU only for its render step.
 
 ### Changed
 

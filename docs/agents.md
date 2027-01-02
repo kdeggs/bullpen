@@ -6,6 +6,29 @@ Bullpen treats an AI agent like anyone else who submits jobs.
 
 An agent can keep using a render script that already works. The smallest useful step is to put `bullpen turn --` in front of it, so that it waits until there's room on the Mac. If you want more than that, say so in your own `AGENTS.md` or `CLAUDE.md`, or in the one of your project.
 
+## Using the GPU only for the render step
+
+A script that builds a scene and then renders it holds the GPU the whole time if it runs with plain `bullpen turn`. If building takes a good part of that time and rendering is a separate program, the script can leave the GPU to other jobs until it needs it. Start the script as a CPU job, with the memory that the render needs:
+
+```bash
+bullpen turn --cpu --memory 18GB -- ./build-and-render.sh
+```
+
+Then put `bullpen turn --gpu --` in front of the render command inside the script:
+
+```bash
+#!/bin/sh
+set -e
+./build-scene.sh
+bullpen turn --gpu -- ./render.sh
+```
+
+The scene can then be built while other jobs render. The render step waits for the GPU, holds it until the step is done, and gives it back while the rest of the script runs. It's still one job in the queue.
+
+The render step uses the memory of the job around it, so `--memory` belongs on the outer `turn`, and Bullpen ignores it on the inner one. Without an amount, a script that Bullpen doesn't know yet waits until it can run alone, even if it's only building.
+
+Use plain `bullpen turn` if one program does both, such as a single Blender that builds the scene and renders it. Bullpen can't tell when the building ends.
+
 ## One set of instructions
 
 The [skill](../skills/bullpen/SKILL.md) follows the shared [Agent Skills](https://agentskills.io/specification) format, so the same file works in Claude Code and Codex. `bullpen guide` prints the same text for any other agent.
