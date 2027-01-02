@@ -8,7 +8,6 @@ struct FramesScreen: View {
     let queue: Queue
     @AppStorage("overlay") private var overlay = Overlay.basic
     @AppStorage("grid") private var hasGrid = false
-    @State private var isFull = false
     @AppStorage("contactSheet") private var isSheet = false
     /// The job whose videos somebody makes. It stays the same if another one starts meanwhile.
     @State private var exporting: VideoExporting?
@@ -19,10 +18,11 @@ struct FramesScreen: View {
     @State private var versions: [VersionsAsk.Version]?
     @State private var comparison: Comparison?
     @State private var wipe = 0.5
+    /// The two images stand side by side, and there is nothing to wipe.
+    @State private var isApart = false
     @State private var stripPlace = ScrollPosition(idType: Int.self)
-    /// The middle of what is shown at 100%, as a part of the picture.
-    @State private var spot = UnitPoint.center
-    @State private var steps = FullFrame.Steps()
+    /// It stays from frame to frame.
+    @State private var zoomer = Zoomer()
     @FocusState private var isFocused: Bool
     @Environment(\.palette) private var palette
     @Environment(\.colorScheme) private var scheme
@@ -62,7 +62,7 @@ struct FramesScreen: View {
                         Text("Pause to inspect a frame").foregroundStyle(palette.quiet)
                             .frame(width: 290).frame(maxHeight: .infinity)
                     } else {
-                        FrameFacts(job: job, queue: queue, spot: $spot).frame(width: 290)
+                        FrameFacts(job: job, queue: queue, zoomer: zoomer).frame(width: 290)
                     }
                 }
             }
@@ -91,14 +91,15 @@ struct FramesScreen: View {
                     let version = comparison.version(in: versions ?? [])
                 {
                     CompareView(
-                        one: (
-                            .init(path: version.file, at: version.at, side: 2400, look: version.look),
-                            Self.title(version)
-                        ),
-                        other: (
-                            .init(path: file, at: frame.at, side: 2400, look: frame.look ?? job.look),
-                            "Current version, \(Reading.day(frame.at))"
-                        ), wipe: $wipe)
+                        one: .init(
+                            key: .init(path: version.file, at: version.at, side: 2400, look: version.look),
+                            title: Self.title(version)),
+                        other: .init(
+                            key: .init(path: file, at: frame.at, side: 2400, look: frame.look ?? job.look),
+                            title: "Current version, \(Reading.day(frame.at))"),
+                        wipe: $wipe, isApart: $isApart, zoomer: zoomer
+                    )
+                    .help("Hold F to see only A")
                 } else if comparison != nil, let frame = list.current {
                     Text(
                         versions == nil
@@ -106,24 +107,26 @@ struct FramesScreen: View {
                             : "Frame \(frame.frame) has no other version to compare with"
                     )
                     .foregroundStyle(palette.quietOnStage)
-                } else if isFull, let file = list.current?.file {
-                    FullFrame(
-                        frame: list.current!.frame, path: file, at: list.current!.at,
-                        look: list.current!.look ?? job.look, spot: $spot,
-                        steps: steps)
                 } else {
                     FrameView(
-                        job: job, chosen: list.current.map(Self.latest), overlay: overlay, hasGrid: hasGrid
+                        job: job, chosen: list.current.map(Self.latest), overlay: overlay, hasGrid: hasGrid,
+                        zoomer: zoomer, fillsPlace: true
                     )
                     .overlay {
-                        GeometryReader { place in
-                            Color.clear.contentShape(.rect).onTapGesture { point in
-                                spot = UnitPoint(
-                                    x: point.x / place.size.width, y: point.y / place.size.height)
+                        if zoomer.isFit {
+                            GeometryReader { place in
+                                Color.clear.contentShape(.rect).onTapGesture { point in
+                                    zoomer.look(
+                                        at: UnitPoint(
+                                            x: point.x / place.size.width, y: point.y / place.size.height))
+                                }
                             }
                         }
                     }
-                    .help("Click a place to see it at 100% on the right")
+                    .help(
+                        zoomer.isFit
+                            ? "Click a place to see it at 100% on the right"
+                            : "Drag to move around, or hold Shift and use the arrow keys")
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -150,28 +153,18 @@ struct FramesScreen: View {
             default: break
             }
         }
-        .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow], phases: [.down, .repeat]) {
+        .onKeyPress(keys: [.leftArrow, .rightArrow], phases: [.down, .repeat]) {
             press in
-            guard press.modifiers.contains(.shift) else { return .ignored }
-            guard isFull else {
-                guard !queue.playback.isOpen, press.key == .leftArrow || press.key == .rightArrow else {
-                    return .ignored
-                }
-                queue.frames.extend(by: press.key == .leftArrow ? -1 : 1)
-                return .handled
-            }
-            switch press.key {
-            case .leftArrow: steps.x -= 1
-            case .rightArrow: steps.x += 1
-            case .upArrow: steps.y -= 1
-            default: steps.y += 1
-            }
+            // An image that is larger than its place has them first. See `ZoomEvents`.
+            guard press.modifiers.contains(.shift), !queue.playback.isOpen else { return .ignored }
+            queue.frames.extend(by: press.key == .leftArrow ? -1 : 1)
             return .handled
         }
         .onKeyPress(.space) {
             play(job)
             return .handled
         }
+        .onChange(of: job.job, initial: true) { zoomer.show(job.job) }
         .onChange(of: job.job, initial: true) { audio = VideoExporting.audio(for: job.folder ?? "") }
         .onChange(of: audio) {
             VideoExporting.keep(audio, for: job.folder ?? "")
@@ -204,7 +197,7 @@ struct FramesScreen: View {
             playback.pause()
             queue.followPlayback()
         } else if playback.prepared == nil {
-            (comparison, isFull) = (nil, false)
+            comparison = nil
             playback.play(
                 list.all, fps: job.details?.scene?.fps ?? 24, look: job.look, audio: audio,
                 version: list.version ?? "", from: list.picked == list.all.last?.frame ? nil : list.picked)
@@ -287,29 +280,27 @@ struct FramesScreen: View {
                 }
                 .buttonStyle(PlainButton()).keyboardShortcut("m", modifiers: [])
             }
-            Button("Composition grid") { hasGrid.toggle() }.buttonStyle(PlainButton(isOn: hasGrid)).disabled(
-                isFull)
+            Button("Composition grid") { hasGrid.toggle() }.buttonStyle(PlainButton(isOn: hasGrid))
             if comparison != nil {
                 Button("Close comparison") { comparison = nil }.buttonStyle(PlainButton(isOn: true))
-                Text("A/B wipe").foregroundStyle(palette.quietOnStage).accessibilityHidden(true)
-                SmallSlider(title: "A/B wipe", value: $wipe, range: 0...1).frame(maxWidth: 220)
+                if !isApart {
+                    Text("A/B wipe").foregroundStyle(palette.quietOnStage).accessibilityHidden(true)
+                    SmallSlider(title: "A/B wipe", value: $wipe, range: 0...1).frame(maxWidth: 220)
+                }
             } else {
                 Menu("Compare") {
                     ForEach(Comparison.choices(versions ?? []), id: \.comparison) { choice in
-                        Button(choice.title) { (comparison, isFull) = (choice.comparison, false) }
+                        Button(choice.title) { comparison = choice.comparison }
                     }
                     Divider()
                     Button("Choose image") {
-                        if let file = Self.choosePicture() { (comparison, isFull) = (.file(file), false) }
+                        if let file = Self.choosePicture() { comparison = .file(file) }
                     }
                 }
                 .menuStyle(.button).buttonStyle(PlainLook()).fixedSize()
                 .modifier(FocusRing(radius: 8, outset: 3))
             }
-            Button("100%") { isFull.toggle() }.buttonStyle(PlainButton(isOn: isFull))
-                .help(
-                    "One pixel in the file is one pixel on your screen. Drag to move around, or hold Shift and use the arrow keys"
-                )
+            ZoomChoice(zoomer: zoomer)
             Button("Play") { play(job) }.buttonStyle(PlainButton()).disabled(list.all.count < 2)
                 .help("Plays the whole sequence, no matter which filter is on. Press Space to play or pause")
             Button("Export video") {
@@ -524,6 +515,8 @@ struct SmallPicture: View {
     let picture: Pictures.Picture?
     let isGone: Bool
     let fills: Bool
+    /// Why there is none.
+    var why = "Can't open"
     @Environment(\.palette) private var palette
 
     /// The same for somebody who can't see it.
@@ -539,7 +532,7 @@ struct SmallPicture: View {
             } else if isGone {
                 VStack(spacing: 3) {
                     Image(systemName: "eye.slash")
-                    Text("Can't open").font(.text(11)).lineLimit(1).minimumScaleFactor(0.8)
+                    Text(why).font(.text(11)).lineLimit(1).minimumScaleFactor(0.8)
                 }
                 .foregroundStyle(Color.hex(0xc9cecb)).padding(2)
             } else {
@@ -623,128 +616,71 @@ struct StripFrame: View {
 
 // MARK: - 100%
 
-/// The whole picture with one pixel of the file on one pixel of the screen.
+/// A part of the frame on screen with one pixel of the file on one pixel of the screen, whatever the zoom beside it.
 struct FullFrame: View {
     let frame: Int
     let path: String
     let at: Date
     var look: String?
-    @Binding var spot: UnitPoint
-    /// How far somebody has gone with the keys.
-    struct Steps: Equatable { var (x, y) = (0, 0) }
-    var steps = Steps()
+    /// Both show the same spot.
+    let zoomer: Zoomer
     @State private var image: CGImage?
     @State private var isGone = false
-    @State private var began: UnitPoint?
+    @State private var pull = Pull()
     @Environment(\.displayScale) private var scale
+
+    private var zoom: Zoom { Zoom(level: 1, spot: zoomer.zoom.spot) }
 
     var body: some View {
         GeometryReader { place in
-            let size = CGSize(width: place.size.width * scale, height: place.size.height * scale)
-            spoken(movable(size), size)
-        }
-        .clipped()
-        .task(id: "\(path)\(at)\(look ?? "")") {
-            // The picture before belongs to another frame.
-            (image, isGone) = (nil, false)
-            // Whoever goes through many frames quickly wants to see the last one, and not wait for all the others.
-            guard (try? await Task.sleep(for: .milliseconds(60))) != nil else { return }
-            let new = await Pictures.shared.full(path, at, look: look)
-            guard !Task.isCancelled else { return }
-            (image, isGone) = (new, new == nil)
-        }
-    }
-
-    private func movable(_ size: CGSize) -> some View {
-        let gesture = DragGesture().onChanged { drag(by: $0.translation, size) }.onEnded { _ in began = nil }
-        return picture(size).contentShape(.rect).gesture(gesture)
-            .onChange(of: steps) { old, new in
-                let (x, y): (Double, Double) = (Double(new.x - old.x), Double(new.y - old.y))
-                move(x, y, size)
+            let room = image.map {
+                Zoom.Room(
+                    image: CGSize(width: $0.width, height: $0.height),
+                    place: CGRect(origin: .zero, size: place.size) * scale)
             }
-    }
-
-    /// For whoever can't drag.
-    private func spoken(_ view: some View, _ size: CGSize) -> some View {
-        view.accessibilityElement(children: .ignore)
+            ZStack {
+                Color.hex(0x101111)
+                if let image, let room {
+                    PlacedImage(image: image, rect: zoom.rect(in: room), scale: scale)
+                } else if isGone {
+                    Text("Can't open this image").foregroundStyle(Color.hex(0xc9cecb))
+                }
+            }
+            .contentShape(.rect)
+            .gesture(
+                DragGesture().onChanged {
+                    let (start, way) = pull.follow($0.startLocation, $0.translation, zoom)
+                    move(start, by: way * scale, room)
+                }
+                .onEnded { _ in pull = Pull() }
+            )
+            .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isImage)
             .accessibilityLabel(
                 isGone
                     ? "Can't open frame \(frame)"
                     : image == nil ? "Frame \(frame) is loading" : "Frame \(frame) at 100%"
             )
-            .accessibilityAction(named: "Move left") { move(-1, 0, size) }
-            .accessibilityAction(named: "Move right") { move(1, 0, size) }
-            .accessibilityAction(named: "Move up") { move(0, -1, size) }
-            .accessibilityAction(named: "Move down") { move(0, 1, size) }
-    }
-
-    /// - Parameter size: In pixels of the screen, as everywhere here.
-    @ViewBuilder private func picture(_ size: CGSize) -> some View {
-        ZStack {
-            Color.hex(0x101111)
-            if let image {
-                Pixels(image: image, spot: spot, size: size, scale: scale)
-            } else if isGone {
-                Text("Can't open this image").foregroundStyle(Color.hex(0xc9cecb))
-            }
+            .accessibilityAction(named: "Move left") { nudge(-1, 0, room) }
+            .accessibilityAction(named: "Move right") { nudge(1, 0, room) }
+            .accessibilityAction(named: "Move up") { nudge(0, -1, room) }
+            .accessibilityAction(named: "Move down") { nudge(0, 1, room) }
+        }
+        .task(id: "\(path)\(at)\(look ?? "")") {
+            // The picture before belongs to another frame.
+            (image, isGone) = (nil, false)
+            let new = await Pictures.shared.picture(
+                .init(path: path, at: at, side: Pictures.Key.whole, look: look))
+            guard !Task.isCancelled else { return }
+            (image, isGone) = (new?.image, new == nil)
         }
     }
 
-    struct Pixels: View {
-        let image: CGImage
-        let spot: UnitPoint
-        let size: CGSize
-        let scale: Double
-        var body: some View {
-            if let cut = image.cropping(to: FullFrame.part(of: image, around: spot, size.width, size.height))
-            {
-                Image(decorative: cut, scale: scale).interpolation(.none)
-            }
-        }
+    private func move(_ zoom: Zoom, by way: CGSize, _ room: Zoom.Room?) {
+        if let room { zoomer.look(at: zoom.moved(by: way, in: room, of: [room]).spot) }
     }
-
-    private func drag(by way: CGSize, _ size: CGSize) {
-        guard let image else { return }
-        let start = began ?? Self.within(spot, image, size)
-        began = start
-        let next = UnitPoint(
-            x: start.x - way.width * scale / Double(image.width),
-            y: start.y - way.height * scale / Double(image.height))
-        spot = Self.within(next, image, size)
-    }
-
-    /// A quarter of what is visible with each step.
-    private func move(_ x: Double, _ y: Double, _ size: CGSize) {
-        guard let image else { return }
-        let start = Self.within(spot, image, size)
-        let next = UnitPoint(
-            x: start.x + x * size.width / 4 / Double(image.width),
-            y: start.y + y * size.height / 4 / Double(image.height))
-        spot = Self.within(next, image, size)
-    }
-
-    /// The nearest place that can stand in the middle. From one beyond, the first steps back would show nothing new.
-    static func within(_ spot: UnitPoint, _ image: CGImage, _ size: CGSize) -> UnitPoint {
-        func limit(_ value: Double, _ whole: Int, _ part: Double) -> Double {
-            let half = min(0.5, part / 2 / Double(whole))
-            return min(1 - half, max(half, value))
-        }
-        return UnitPoint(
-            x: limit(spot.x, image.width, size.width), y: limit(spot.y, image.height, size.height))
-    }
-
-    /// Whole pixels around a spot, never past an edge.
-    static func part(of image: CGImage, around spot: UnitPoint, _ width: Double, _ height: Double) -> CGRect {
-        let size = (
-            min(Double(image.width), width.rounded(.down)), min(Double(image.height), height.rounded(.down))
-        )
-        func start(_ middle: Double, _ whole: Int, _ part: Double) -> Double {
-            min(Double(whole) - part, max(0, (middle * Double(whole) - part / 2).rounded()))
-        }
-        return CGRect(
-            x: start(spot.x, image.width, size.0), y: start(spot.y, image.height, size.1), width: size.0,
-            height: size.1)
+    private func nudge(_ x: Double, _ y: Double, _ room: Zoom.Room?) {
+        if let room { zoomer.look(at: zoom.nudged(x, y, in: [room]).spot) }
     }
 }
 
@@ -753,7 +689,7 @@ struct FullFrame: View {
 struct FrameFacts: View {
     let job: JobReport
     let queue: Queue
-    @Binding var spot: UnitPoint
+    let zoomer: Zoomer
     @Environment(\.palette) private var palette
 
     var body: some View {
@@ -786,7 +722,7 @@ struct FrameFacts: View {
                         heading("Frame \(frame.frame) at 100%")
                         FullFrame(
                             frame: frame.frame, path: file, at: frame.at, look: frame.look ?? job.look,
-                            spot: $spot
+                            zoomer: zoomer
                         )
                         .frame(
                             height: 160)

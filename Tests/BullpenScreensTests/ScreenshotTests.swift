@@ -196,15 +196,15 @@ struct ScreenshotTests {
         try drawLandscape(hue: 0.3, at: 0.4, width: 3840, to: one)
         let two = [one.path(percentEncoded: false)] + queue.frames.all.suffix(1).compactMap(\.file)
         if two.count == 2 {
-            func side(_ file: String, _ title: String) -> (key: Pictures.Key, title: String) {
-                (.init(path: file, at: Pictures.saved(file), side: 2400), title)
+            func side(_ file: String, _ title: String) -> CompareView.Side {
+                .init(key: .init(path: file, at: Pictures.saved(file), side: 2400), title: title)
             }
             try await draw(
                 "compare-\(look)",
                 CompareView(
                     one: side(two[0], "Replaced today at 4:40 AM"),
                     other: side(two[1], "This one, today at 11:36 AM"),
-                    wipe: .constant(0.427)
+                    wipe: .constant(0.427), zoomer: Zoomer()
                 ).modifier(Looks()), isDark: isDark, size: CGSize(width: 1000, height: 563))
         }
         if let job = queue.shown, let file = queue.frames.current?.file {
@@ -446,6 +446,80 @@ struct ScreenshotTests {
         queue.pick(JobID(14))
         await queue.look()
         try await state("review")
+    }
+
+    @Test("Tests with their images", arguments: [true, false])
+    func images(isDark: Bool) async throws {
+        let look = isDark ? "dark" : "light"
+        let target = URL(filePath: try #require(folder))
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        // This path is on the screens, so it is short and names nobody. Every run has its own.
+        let project = URL(filePath: "/tmp/still-\(getpid())")
+        defer { try? FileManager.default.removeItem(at: project) }
+        let service = try testQueue(images: project.appending(path: "tests"))
+        func show(_ job: Int) async -> Queue {
+            let queue = Queue(service)
+            queue.pick(JobID(job))
+            await queue.look()
+            return queue
+        }
+        let tests = await show(42)
+        try await draw("image-\(look)", tests, isDark: isDark)
+        tests.tests.choose(JobID(40))
+        await tests.look()
+        try await draw("image-replaced-\(look)", tests, isDark: isDark)
+        tests.tests.choose(JobID(42))
+        tests.tests.compare()
+        tests.tests.wipe = 0.61
+        try await draw("image-compare-\(look)", tests, isDark: isDark)
+        tests.tests.zoomer.set(1)
+        tests.tests.zoomer.look(at: UnitPoint(x: 0.6, y: 0.55))
+        try await draw("image-compare-100-\(look)", tests, isDark: isDark)
+        tests.tests.zoomer.reset()
+        tests.tests.isFull = true
+        try await draw("image-compare-full-\(look)", tests, isDark: isDark)
+        tests.tests.choose(JobID(36))
+        try await draw("image-compare-apart-\(look)", tests, isDark: isDark)
+        tests.tests.stopComparing()
+        try await draw("image-full-\(look)", tests, isDark: isDark)
+        try await draw("image-upright-\(look)", await show(28), isDark: isDark)
+        try await draw("image-none-\(look)", await show(27), isDark: isDark)
+        // Two jobs saved their only frame to the same file, and a third one failed before its scene was read.
+        let file = project.appending(path: "still.png")
+        try drawStillLife(warm: 1, isTeal: true, size: (1920, 1080), to: file)
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSinceNow: -120)],
+            ofItemAtPath: file.path(percentEncoded: false))
+        let replaced = try busyQueue(frames: project)
+        replaced.state.withLock { state in
+            var jobs = [(42, 2.0), (41, 12.0)].map { number, minutes in
+                pretendJob(number, "Still life", .finished) {
+                    ($0.framesDone, $0.framesTotal) = (1, 1)
+                    $0.endedAt = Date(timeIntervalSinceNow: -60 * minutes)
+                    $0.latestFrame = .init(
+                        frame: 1, file: file.path(percentEncoded: false), seconds: 24, at: $0.endedAt!)
+                }
+            }
+            jobs.append(
+                pretendJob(40, "Opening shot", .failed) {
+                    ($0.awaitsScene, $0.endedAt) = (true, Date(timeIntervalSinceNow: -60 * 30))
+                    $0.reason = "Blender can't open the scene"
+                })
+            state.status = .init(rendering: [], line: [], ended: jobs)
+            state.details = Dictionary(uniqueKeysWithValues: jobs.map { ($0.job, .init()) })
+        }
+        let same = Queue(replaced)
+        await same.look()
+        same.pick(JobID(42))
+        await same.look()
+        same.tests.choose(JobID(41))
+        try await draw("frame-replaced-\(look)", same, isDark: isDark)
+        same.tests.choose(JobID(42))
+        same.tests.compare()
+        try await draw("frame-replaced-compare-\(look)", same, isDark: isDark)
+        same.pick(JobID(40))
+        await same.look()
+        try await draw("scene-unread-\(look)", same, isDark: isDark)
     }
 
     @Test("Every question that macOS asks for the app", arguments: [true, false])

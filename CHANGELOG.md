@@ -13,6 +13,9 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 - Bullpen tells you if a scene, script or other file in the command is saved again or deleted while its job waits. Name other files with `--input`.
 - Submit an earlier job again with changes, from the app or with `bullpen again`.
 - Write a note on a job in the app. Bullpen asks before you quit with one that isn't saved.
+- The app shows the image that a script has named for its job, with earlier tests of the same name below it.
+- Compare two tests with a wipe, also in the full window.
+- Zoom into images, frames and comparisons up to 400%. At 100%, one pixel of the file is one pixel of your screen.
 
 ### Changed
 

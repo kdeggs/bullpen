@@ -29,6 +29,8 @@ public struct JobReport: Codable, Hashable, Sendable {
     public var reason: String?
     public var framesDone: Int?
     public var framesTotal: Int?
+    /// It renders frames, and how many is only known once its scene has been read. Missing otherwise.
+    public var awaitsScene: Bool?
     public var timeLeft: TimeLeft?
     public var submittedBy: String
     public var addedAt: Date

@@ -387,7 +387,7 @@ struct FocusRing: ViewModifier {
 }
 
 /// Scrolls the page to where it appears, because a page doesn't follow the keyboard by itself.
-private struct ComesIntoView: NSViewRepresentable {
+struct ComesIntoView: NSViewRepresentable {
     final class Place: NSView {
         private var hasShown = false
         override func layout() {

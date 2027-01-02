@@ -227,7 +227,7 @@ struct ProgressBar: View {
     }
 }
 
-/// The newest frame, small, with the icon of whoever submitted the job.
+/// The image or the newest frame, small, with the icon of whoever submitted the job.
 struct Thumbnail: View {
     let job: JobReport
     var width: CGFloat = 64
@@ -235,19 +235,27 @@ struct Thumbnail: View {
     @State private var picture: Pictures.Picture?
     @Environment(\.palette) private var palette
 
-    private var key: Pictures.Key? {
-        job.latestFrame.flatMap { frame in
-            frame.file.map { .init(path: $0, at: frame.at, side: 160, look: job.look) }
+    /// The small copy of an image shows what the script saved, also after the file has changed.
+    static func key(_ job: JobReport) -> Pictures.Key? {
+        if let image = job.shownImage { return ImageFile.small(image, side: 160) }
+        return job.latestFrame.flatMap { frame in
+            job.framesTotal == 1
+                ? Pictures.only(frame, of: job, side: 160)
+                : frame.file.map { .init(path: $0, at: frame.at, side: 160, look: job.look) }
         }
     }
+    private var key: Pictures.Key? { Self.key(job) }
 
     var body: some View {
         ZStack {
             palette.button
             if let picture = picture ?? key.flatMap(Pictures.shared.known) {
                 Image(decorative: picture.image, scale: 1).resizable().scaledToFill()
-            } else {
-                AppIcon(path: AppIcon.path(of: job.program), size: 22)
+            } else if let icon = AppIcon.path(of: job.program) {
+                AppIcon(path: icon, size: 22)
+            } else if key == nil, job.hasOnlyImages {
+                Image(systemName: "terminal").font(.system(size: height * 0.45))
+                    .foregroundStyle(palette.quiet)
             }
         }
         .frame(width: width, height: height)

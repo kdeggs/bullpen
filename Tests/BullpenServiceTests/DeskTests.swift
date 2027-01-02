@@ -1178,6 +1178,18 @@ struct DeskTests {
         try await close()
     }
 
+    @Test("A job says that it renders frames before anybody knows how many")
+    func awaitsScene() async throws {
+        let client = try client()
+        let scene = try await client.ask(add("opening") { $0.frames = nil })
+        #expect(scene.framesTotal == nil && scene.awaitsScene == true)
+        let whole = try await client.ask(add("note") { ($0.command, $0.frames) = (["/bin/echo", "a"], nil) })
+        #expect(whole.framesTotal == nil && whole.awaitsScene == nil)
+        let known = try await client.ask(add("closing") { $0.frames = FrameSet(1...9) })
+        #expect(known.framesTotal == 9 && known.awaitsScene == nil)
+        try await close()
+    }
+
     @Test("Whoever adds a job hears that the program for its end can't run yet, and it is added all the same")
     func programForTheEnd() async throws {
         let client = try client()

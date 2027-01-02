@@ -29,13 +29,18 @@ final class CompareTests {
     }
 
     /// The colors at some places, from 0 to 1 across and down.
-    private func colors(_ one: Pictures.Key, _ other: Pictures.Key, at places: [(Double, Double)])
+    private func colors(
+        _ one: Pictures.Key, _ other: Pictures.Key, zoomer: Zoomer = Zoomer(), showsOnlyOne: Bool = false,
+        at places: [(Double, Double)]
+    )
         async throws
         -> [NSColor]
     {
         let size = CGSize(width: 480, height: 270)
         let view = NSHostingView(
-            rootView: CompareView(one: (one, "One"), other: (other, "Other"), wipe: .constant(0.5)))
+            rootView: CompareView(
+                one: .init(key: one, title: "One"), other: .init(key: other, title: "Other"),
+                wipe: .constant(0.5), zoomer: zoomer, showsOnlyOne: showsOnlyOne))
         let window = NSWindow(
             contentRect: CGRect(origin: CGPoint(x: -9000, y: -9000), size: size), styleMask: [.borderless],
             backing: .buffered, defer: false)
@@ -60,12 +65,59 @@ final class CompareTests {
         #expect(seen[0].blueComponent < 0.2 && seen[1].blueComponent > 0.8)
     }
 
-    @Test("A picture of another shape keeps its shape")
+    @Test("Pictures of different shapes stand side by side, each of them whole")
     func shape() async throws {
         let red = try save("red.png", 270, 270, red: 1, blue: 0)
         let blue = try save("blue.png", 480, 270, red: 0, blue: 1)
-        let seen = try await colors(red, blue, at: [(0.1, 0.8), (0.4, 0.8), (0.9, 0.8)])
-        #expect(seen[0].redComponent < 0.2 && seen[0].blueComponent < 0.2, "nothing is there")
-        #expect(seen[1].redComponent > 0.8 && seen[2].blueComponent > 0.8)
+        // Equally high, they are 172 and 305 points wide.
+        let seen = try await colors(red, blue, at: [(0.03, 0.5), (0.3, 0.5), (0.42, 0.5), (0.97, 0.5)])
+        #expect(seen[0].redComponent > 0.8 && seen[1].redComponent > 0.8, "all of it, whatever the wipe says")
+        #expect(seen[2].blueComponent > 0.8 && seen[3].blueComponent > 0.8)
+        let only = try await colors(red, blue, showsOnlyOne: true, at: [(0.5, 0.5), (0.9, 0.5)])
+        #expect(only[0].redComponent > 0.8 && only[1].blueComponent < 0.2)
+    }
+
+    @Test("A smaller version of the same image lies on top of the larger one")
+    func sizes() async throws {
+        let red = try save("small.png", 161, 90, red: 1, blue: 0)
+        let blue = try save("blue.png", 1920, 1080, red: 0, blue: 1)
+        let seen = try await colors(red, blue, at: [(0.02, 0.5), (0.48, 0.97), (0.52, 0.97), (0.98, 0.5)])
+        #expect(seen[0].redComponent > 0.8 && seen[1].redComponent > 0.8)
+        #expect(seen[2].blueComponent > 0.8 && seen[3].blueComponent > 0.8)
+        let only = try await colors(red, blue, showsOnlyOne: true, at: [(0.9, 0.5)])
+        #expect(only[0].redComponent > 0.8, "while F is held")
+    }
+
+    @Test("F counts for as long as it is held, and not while somebody types")
+    func held() throws {
+        let window = NSWindow(
+            contentRect: CGRect(x: -9000, y: -9000, width: 200, height: 100), styleMask: [.titled],
+            backing: .buffered, defer: false)
+        let field = NSTextField(frame: CGRect(x: 0, y: 0, width: 100, height: 20))
+        let place = HeldKey.Place()
+        var heard: [Bool] = []
+        (place.key, place.change) = ("f", { heard.append($0) })
+        window.contentView?.addSubview(field)
+        window.contentView?.addSubview(place)
+        defer { place.removeFromSuperview() }
+        func event(_ type: NSEvent.EventType, _ text: String = "f", _ keys: NSEvent.ModifierFlags = [])
+            -> NSEvent
+        {
+            .keyEvent(
+                with: type, location: .zero, modifierFlags: keys, timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: text,
+                charactersIgnoringModifiers: text, isARepeat: false, keyCode: 3)!
+        }
+        #expect(place.takes(event(.keyDown)) && place.takes(event(.keyDown)) && heard == [true])
+        #expect(place.takes(event(.keyUp)) && heard == [true, false])
+        #expect(!place.takes(event(.keyDown, "g")))
+        #expect(!place.takes(event(.keyDown, "f", .command)), "that looks for something")
+        window.makeFirstResponder(field)
+        #expect(!place.takes(event(.keyDown)) && !place.takes(event(.keyUp)) && heard.count == 2)
+
+        window.makeFirstResponder(nil)
+        #expect(place.takes(event(.keyDown)))
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+        #expect(heard.last == false, "another window hears when it is let go")
     }
 }
