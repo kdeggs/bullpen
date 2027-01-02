@@ -99,6 +99,8 @@ struct RequestPanel: View {
                     .padding(.top, 8)
             }
             .fixedSize(horizontal: false, vertical: true)
+            // Without steps nothing in here is sure to fill the column.
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16).padding(.vertical, 14)
         }
         .background(palette.panel)

@@ -84,6 +84,14 @@ struct ScreenshotTests {
                     .frame(width: 1360, height: 800, alignment: .topLeading).clipped().modifier(Looks()),
                 isDark: isDark, size: CGSize(width: 1360, height: 800))
         }
+        let scripted = try busyQueue(frames: pictures)
+        scripted.state.withLock {
+            $0.status = .init(rendering: [scriptTurn(.rendering)], line: [], ended: [])
+            $0.details = [JobID(21): .init()]
+        }
+        let turn = Queue(scripted)
+        await turn.look()
+        try await draw("live-turn-\(look)", turn, isDark: isDark)
         // More than one at a time.
         let several = try busyQueue(frames: pictures)
         try several.state.withLock { state in

@@ -263,6 +263,15 @@ func pretendJob(
     return job
 }
 
+/// A script that has its turn for the first time: no frames, no scene, no estimate and no measured memory.
+func scriptTurn(_ state: JobReport.State, now: Date = Date()) -> JobReport {
+    pretendJob(21, "Bake", state) {
+        ($0.log, $0.command, $0.workload) = (nil, ["python3", "bake.py"], .gpu)
+        $0.addedAt = now.addingTimeInterval(-300)
+        if state == .rendering { $0.startedAt = now.addingTimeInterval(-240) }
+    }
+}
+
 /// A queue with something in every place.
 /// - Parameter isComplete: Whether every finished frame has a picture, and not only the last ones.
 func busyQueue(frames folder: URL? = nil, isComplete: Bool = false, now: Date = Date()) throws

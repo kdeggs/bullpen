@@ -250,6 +250,8 @@ struct JobNumbers: View {
                     .padding(.top, 18)
                 }
             }
+            // Rows fill the column, but a job can be without any, and then its background has to.
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16).padding(.vertical, 14)
         }
         .background(palette.panel)
@@ -292,6 +294,13 @@ struct JobNumbers: View {
 
     @ViewBuilder private var frames: some View {
         let timing = job.details?.timing
+        // Such a job has no progress to show. The time is as of the last look, which redraws it.
+        if job.framesTotal == nil {
+            if let since = Wording.since(job, now: queue.lookedAt) {
+                Row(since.name, since.time, isStrong: true)
+            }
+            Row("Added", Reading.day(job.addedAt, now: queue.lookedAt))
+        }
         Row("Frames rendered", job.framesTotal.map { "\(job.framesDone ?? 0) of \($0)" }, isStrong: true)
         Row("Estimated finish", job.timeLeft.flatMap { Wording.finish($0) }, isStrong: true)
         Row("Average", timing.map { "\(Words.clock($0.averageSeconds)) per frame" })
