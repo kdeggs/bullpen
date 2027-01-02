@@ -21,6 +21,7 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 ### Changed
 
 - The guide for AI agents is updated together with Bullpen, unless you've edited it. Before, it stayed the old one until you clicked Update in Settings.
+- `bullpen status` shows the notes of jobs that have the same name, and `bullpen show` says how long a job took.
 
 ### Fixed
 

@@ -9,8 +9,9 @@ struct ImageCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "image", abstract: "Show an image with its job.",
         discussion: """
-            Call this in your script once it has saved an image. Bullpen keeps a small copy and shows it with the job. If \
-            you call it several times, the job shows the newest image and keeps the last 20.
+            Call this in your script once it has saved an image. The app shows the file with the job. If the file changes \
+            later or goes away, it shows the small copy that Bullpen keeps. If you call this several times, the job shows \
+            the newest image and keeps the last 20.
 
               bullpen image look.jpg
 
@@ -75,7 +76,7 @@ struct ImageCommand: AsyncParsableCommand {
         Out.line("\(path.tilde) is now the image of \(report.name), job \(job).")
         if await isAlone(job) {
             Out.line(
-                "To compare versions in the app, give their jobs the same name, and say with --note what is different."
+                "To compare another version with it in the app, give that job the same name too, and say with --note what is different."
             )
         }
     }

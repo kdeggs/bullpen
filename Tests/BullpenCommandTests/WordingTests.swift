@@ -36,6 +36,31 @@ struct WordingTests {
         #expect(Service.ignored([], by: old) == nil && Service.ignored(["--note"], by: new) == nil)
     }
 
+    @Test("Jobs with the same name are told apart by their notes, and others keep their lines short")
+    func sameNames() {
+        func job(_ id: Int, _ name: String, _ note: String?) -> JobReport {
+            var job = JobReport(
+                job: JobID(id), name: name, state: .finished, submittedBy: "You", addedAt: Date(),
+                command: ["r"])
+            (job.note, job.took) = (note, 16)
+            return job
+        }
+        let long = String(repeating: "Closer. ", count: 20)
+        let text = StatusCommand.text(
+            .init(
+                rendering: [], line: [],
+                ended: [
+                    job(4, "Poster", "Camera closer\nSecond line"), job(3, "poster", long),
+                    job(2, "Bake", "Night"),
+                    job(1, "Poster", nil),
+                ]), plain)
+        let lines = text.split(separator: "\n").dropFirst().map(String.init)
+        #expect(lines[0].hasSuffix("Completed in 16 s   Camera closer"))
+        #expect(lines[1].hasSuffix("…") && lines[1].count < 110)
+        #expect(lines[2].hasSuffix("Completed in 16 s") && lines[3].hasSuffix("Completed in 16 s"))
+        #expect(ShowCommand.text(job(1, "Poster", nil), plain).contains("  Took          16 s"))
+    }
+
     @Test("What to type next stands at the end, where nothing runs into it")
     func held() {
         var job = JobReport(
