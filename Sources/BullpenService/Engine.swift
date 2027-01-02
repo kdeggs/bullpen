@@ -375,12 +375,21 @@ public actor Engine {
         }
         let wishes = steps.waiting.keys.compactMap { id -> GraphicsWish? in
             guard hasPlace(id), steps.running[id] == nil, !hasGPU(id) else { return nil }
+            // A script in a terminal of its own goes on after the update, and its step can wait for that.
+            if updatesUntil != nil, (try? store.job(id))?.request.isTurn != false { return nil }
             return steps.wish(of: id).map { GraphicsWish(job: id, since: $0) }
         }
         let used =
             outside + onRecord.values.count { $0.workload == .gpu }
             + real.count { $0.isRendering && $0.workload == .gpu }
-        let (lent, decision) = Scheduler.decide(lendingTo: wishes, free: limits.graphicsJobs - used) { lent in
+        // The update waits for the jobs around these steps, so they get the GPU as if it weren't there.
+        let isForUpdate =
+            updatesUntil != nil && !isOnTrial
+            && min(resumesAt, lastReset.addingTimeInterval(settings.resetWait)) <= now
+            && settings.hold(reading) == nil
+        let (lent, decision) = Scheduler.decide(
+            lendingTo: wishes, free: limits.graphicsJobs - used, evenIfHeld: isForUpdate
+        ) { lent in
             let snapshot = snapshot(lentTo: lent)
             return (snapshot, Scheduler.decide(snapshot))
         }
@@ -2006,6 +2015,12 @@ public actor Engine {
         report.memoryNeeded = job.memoryNeed
         report.secondsPerFrame = summary.averageSeconds
         report.latestFrame = summary.latest.map { Self.shown($0, in: report.folder) }
+        if report.framesTotal == 1, let latest = summary.latest, let file = Self.main(latest.files),
+            let stamp = FrameStamp.parts(latest.stamp, of: file, among: latest.files)
+        {
+            report.latestFrame?.bytes = stamp.bytes
+            report.latestFrame?.savedAt = stamp.savedAt
+        }
         report.image = try images.map { $0[job.id] } ?? store.image(of: job.id)
         let isStanding = job.state == .paused && active[job.id] == nil && !isRunningFromBefore(job.id)
         if isStanding || job.state == .needsApproval || state == .held || needsSomeone(job.id) {

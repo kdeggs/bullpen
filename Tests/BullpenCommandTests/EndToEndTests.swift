@@ -199,7 +199,7 @@ final class EndToEndTests: Sendable {
         #expect(first.code == 0 && first.output.contains("short, 1 frame"), "\(first)")
         #expect(!first.output.contains("long") && first.output.contains("bullpen wait \(long) --timeout 30s"))
         let object = try await bullpen("wait", long, short, "--next", "--json").json(WaitCommand.Several.self)
-        #expect(object.jobs.map(\.name) == ["short"] && object.waiting.map(\.description) == [long])
+        #expect(object.jobs.map(\.name) == ["short"] && object.rest.map(\.description) == [long])
 
         let late = try await bullpen("wait", short, long, "--timeout", "1s")
         #expect(late.code == 5 && late.output.contains("1 of 2 jobs has ended"), "\(late)")
@@ -212,7 +212,7 @@ final class EndToEndTests: Sendable {
         #expect(try await bullpen("cancel", long).code == 0)
         let all = try await bullpen("wait", long, failing, testing, short, "--timeout", "30s", "--json")
         let reports = try all.json(WaitCommand.Several.self)
-        #expect(all.code == 4 && reports.waiting.isEmpty)
+        #expect(all.code == 4 && reports.rest.isEmpty)
         #expect(reports.jobs.map(\.state) == [.cancelled, .failed, .needsApproval, .finished])
 
         let unknown = try await bullpen("wait", testing, "999")

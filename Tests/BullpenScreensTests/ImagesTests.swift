@@ -101,6 +101,22 @@ final class ImagesTests {
         #expect(await Pictures.shared.picture(small[1]) == nil, "nor in the list")
     }
 
+    @Test("A single frame is the one of its job only with the size and the time that its file had")
+    func replacedByStranger() async throws {
+        let image = try image()
+        let job = pretendJob(42, "Still life", .finished) { $0.framesTotal = 1 }
+        func shown(_ bytes: Int64?, _ savedAt: Date?) async -> Bool {
+            var frame = JobReport.LatestFrame(frame: 1, file: image.file, seconds: 1, at: Date())
+            (frame.bytes, frame.savedAt) = (bytes, savedAt)
+            guard let key = Pictures.only(frame, of: job, side: 160) else { return false }
+            return await Pictures.shared.picture(key) != nil
+        }
+        #expect(await shown(image.bytes, image.modifiedAt))
+        #expect(await !shown(image.bytes + 1, image.modifiedAt))
+        #expect(await !shown(image.bytes, image.modifiedAt.addingTimeInterval(-9)))
+        #expect(await shown(nil, nil), "an older service doesn't say it")
+    }
+
     @Test("The tests of one job are never shown with another")
     func others() async throws {
         let service = try testQueue(images: folder)
@@ -215,6 +231,23 @@ final class ImagesTests {
         tests.choose(JobID(39))
         queue.pick(JobID(28))
         #expect(tests.chosen == nil && tests.all.isEmpty, "nothing goes over to another job")
+    }
+
+    @Test(
+        "The note of an older test can be changed while that one is on screen, and both stay where they are")
+    func noteOfOlderTest() async throws {
+        let queue = Queue(try testQueue(images: folder))
+        queue.pick(JobID(42))
+        await queue.look()
+        queue.tests.choose(JobID(41))
+        for _ in 0..<2 {
+            await queue.look()
+            #expect(queue.notes[JobID(41)]?.text == "Light is right. Try the ball in teal.")
+            #expect(queue.notes[JobID(42)] != nil, "its box doesn't come and go")
+        }
+        queue.pick(JobID(28))
+        await queue.look()
+        #expect(queue.notes[JobID(41)] == nil)
     }
 
     @Test("Whoever looks at another test stays with it when the next job begins")

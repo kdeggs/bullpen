@@ -244,7 +244,17 @@ struct CompareView: View {
     private func words(_ side: Side) -> [String] {
         let size = side.key.flatMap { pictures[$0] ?? Pictures.shared.known($0) }
             .flatMap { Wording.size($0.width, $0.height) }
-        return [side.title, size.map { ImageFile.words($0, isOriginal: side.isOriginal) }].compactMap(\.self)
+        let words = size.map { ImageFile.words($0, isOriginal: side.isOriginal) }
+        return [side.title, words.map { $0 + (enlarged(side).map { ", at \($0)" } ?? "") }].compactMap(\.self)
+    }
+    /// Both lie on top of each other, so the one with fewer pixels is enlarged more than the zoom says. It looks softer
+    /// then, and that isn't a difference between the renders.
+    private func enlarged(_ side: Side) -> String? {
+        guard let level = zoomer.zoom.level, !hasOtherShape, let mine = known(side)?.width,
+            let most = [known(one)?.width, known(other)?.width].compactMap(\.self).max(), mine < most,
+            mine > 0
+        else { return nil }
+        return Wording.percent(level * 100 * Double(most) / Double(mine))
     }
 
     private func label(_ letter: String, _ side: Side) -> some View {

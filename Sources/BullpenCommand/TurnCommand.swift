@@ -71,7 +71,9 @@ struct TurnCommand: AsyncParsableCommand {
                 _ = await Self.filesChanged(ask.inputs, since: submitted, style)
                 return try await Self.perform(command, inside: place, style)
             }
-            let turn = try await Turn.wait(for: ask, style)
+            let turn = try await Turn.wait(
+                for: ask,
+                new: (note == nil ? [] : ["--note"]) + (inputs.input.isEmpty ? [] : ["--input"]), style)
             let changed = await Self.filesChanged(ask.inputs, since: submitted, style)
             try await Self.perform(command, in: turn, filesChanged: changed, style)
         } catch let ended as Ended {
@@ -169,7 +171,7 @@ private func cancelledBeforeStart(_ style: Style) -> Ended {
 }
 
 /// The place of the job this already runs in, shared with its other steps. The service decides whether there is one.
-private final class PlaceInside: Sendable {
+final class PlaceInside: Sendable {
     private let ask: TurnInsideAsk
     private let client: Locked<Client?>
 
@@ -211,11 +213,25 @@ private final class PlaceInside: Sendable {
                 }
                 Out.aside(
                     style.dim("Part of job \(number), so it uses the place and the memory of that job."))
+                if let words = Self.ignored(turn, in: number) { Out.aside(style.warn(words)) }
                 return PlaceInside(ask, client)
             } catch let gone as Client.Unreachable {
                 try await patience.wait(after: gone, style)
             }
         }
+    }
+
+    /// A step has no place, name or note of its own.
+    static func ignored(_ turn: TurnAsk, in job: Int) -> String? {
+        let options = [
+            ("--name", turn.name != nil), ("--note", turn.note != nil), ("--memory", turn.memoryBytes != nil),
+            ("--estimate", turn.expectedSeconds != nil), ("--priority", turn.placement != nil),
+        ].filter(\.1).map(\.0)
+        guard !options.isEmpty else { return nil }
+        let names = options.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))
+        return options.count == 1
+            ? "\(names) has no effect here. It belongs to job \(job)."
+            : "\(names) have no effect here. They belong to job \(job)."
     }
 
     /// Tells which program the step is, and again after the service restarted. Its place is free once that is gone.
@@ -255,7 +271,8 @@ private final class Turn: Sendable {
     }
 
     /// Returns once the script may run. If the service restarts meanwhile, it asks again.
-    static func wait(for ask: TurnAsk, _ style: Style) async throws -> Turn {
+    /// - Parameter options: Those that an older service doesn't know.
+    static func wait(for ask: TurnAsk, new options: [String], _ style: Style) async throws -> Turn {
         var patience = Patience()
         var said: String?
         while true {
@@ -266,6 +283,7 @@ private final class Turn: Sendable {
                 defer { stopping.cancel() }
                 let report = try await client.ask(ask)
                 patience = Patience()
+                if said == nil { Service.warn(client, about: options) }
                 let telling = Task { [said] in
                     var said = said
                     while !Task.isCancelled {

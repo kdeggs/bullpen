@@ -180,6 +180,19 @@ enum Service {
 
     static func ask<A: Ask>(_ ask: A) async throws -> A.Answer { try await connect().ask(ask) }
 
+    /// A service from before these options came takes the job and says nothing about them.
+    static func warn(_ client: Client, about options: [String]) {
+        guard let words = ignored(options, by: client.serviceVersion) else { return }
+        Out.aside(Style.usual(for: STDERR_FILENO).warn(words))
+    }
+    static func ignored(_ options: [String], by service: ProtocolVersion?) -> String? {
+        guard !options.isEmpty, service?.includes(ProtocolVersion(major: 1, minor: 2)) == false else {
+            return nil
+        }
+        return
+            "The running Bullpen service is older than this command and ignores \(options.joined(separator: " and ")). To update it:  bullpen service install"
+    }
+
     /// Asks again while the service restarts. For questions that change nothing, or nothing more the second time.
     ///
     /// - Parameter tries: The most times to ask again, at one a second.

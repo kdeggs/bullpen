@@ -41,16 +41,13 @@ extension Desk {
 
     static let mostInSeries = 200
 
-    /// Whether two jobs are tests of the same thing.
+    /// Whether two jobs are tests of the same thing: the same name in the same project, whoever submitted them. An agent
+    /// and the owner of the Mac can take turns with one image.
     static func isSeries(_ one: JobRecord, _ other: JobRecord) -> Bool {
         guard one.id != other.id else { return true }
         let (first, second) = (one.request, other.request)
-        guard first.name.localizedCaseInsensitiveCompare(second.name) == .orderedSame else { return false }
-        // The owner owns every job, and isn't one sender in that sense.
-        if first.sender.isPerson == true || second.sender.isPerson == true {
-            return first.sender.isPerson == second.sender.isPerson && first.directory == second.directory
-        }
-        return first.sender.owns(second.sender)
+        return first.project == second.project
+            && first.name.localizedCaseInsensitiveCompare(second.name) == .orderedSame
     }
 
     /// A test shows its image or its only frame. A sequence that has just finished its first frame isn't a test.

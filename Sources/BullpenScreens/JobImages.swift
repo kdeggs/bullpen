@@ -51,9 +51,9 @@ extension Pictures {
     ///
     /// - Parameter before: The answer from the last time, which saves reading the original again.
     func file(of image: JobImage, look: String?, before: ImageFile? = nil) async -> ImageFile {
-        // Messages have times to the second.
-        let saved = image.modifiedAt.addingTimeInterval(-1)...image.modifiedAt.addingTimeInterval(1)
-        let key = Key(path: image.file, at: image.modifiedAt, side: ImageFile.side, look: look, saved: saved)
+        let key = Key(
+            path: image.file, at: image.modifiedAt, side: ImageFile.side, look: look,
+            saved: Self.around(image.modifiedAt), bytes: image.bytes)
         var original = await original(of: image)
         if original == .same {
             if let before, before.isOriginal, before.key == key { return before }
