@@ -167,12 +167,17 @@ struct FrameList: Equatable {
         picked = keeps
     }
 
-    /// Hours, minutes, seconds and the frame within the second.
-    static func timecode(_ frame: Int, fps: Double?) -> String? {
-        guard let fps, fps > 0, frame >= 0 else { return nil }
+    /// The number that the sequence of a job begins with: of the range it renders, or else of its finished frames.
+    func start(of job: JobReport) -> Int? { job.details?.frames?.first ?? all.first?.frame }
+
+    /// Hours, minutes, seconds and the frame within the second, where the frame is in a video of the whole sequence.
+    /// Such a video begins at zero with the first number, and has a place for every number after it, because a frame
+    /// that isn't there is repeated.
+    static func timecode(_ frame: Int, from start: Int?, fps: Double?) -> String? {
+        guard let start, let fps, fps > 0, frame >= start else { return nil }
         let each = Int(fps.rounded())
         guard each > 0 else { return nil }
-        let (seconds, rest) = (frame / each, frame % each)
+        let (seconds, rest) = ((frame - start) / each, (frame - start) % each)
         func two(_ number: Int) -> String { number < 10 ? "0\(number)" : "\(number)" }
         return [seconds / 3600, seconds / 60 % 60, seconds % 60, rest].map(two).joined(separator: ":")
     }

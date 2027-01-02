@@ -130,7 +130,8 @@ struct FramesScreen: View {
             if queue.playback.isOpen || queue.playback.problem != nil {
                 if let problem = queue.playback.problem { Text(problem).foregroundStyle(palette.amber) }
                 PlaybackBar(
-                    playback: queue.playback, fps: job.details?.scene?.fps, audio: $audio,
+                    playback: queue.playback, start: list.start(of: job), fps: job.details?.scene?.fps,
+                    audio: $audio,
                     toggle: { play(job) },
                     close: stopPlaying)
             } else {
@@ -836,7 +837,9 @@ struct FrameFacts: View {
 
     @ViewBuilder private func rows(_ frame: FramesAsk.Frame) -> some View {
         let scene = job.details?.scene
-        Row("Timecode", FrameList.timecode(frame.frame, fps: scene?.fps))
+        Row(
+            "Timecode",
+            FrameList.timecode(frame.frame, from: queue.frames.start(of: job), fps: scene?.fps))
         Row(
             "File",
             [

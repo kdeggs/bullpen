@@ -2,6 +2,7 @@ import AppKit
 import BullpenCore
 import BullpenPictures
 import BullpenProtocol
+import BullpenVideo
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -271,11 +272,31 @@ struct FramesTests {
     }
 
     @Test(
-        "Timecodes",
-        arguments: [(809, 24.0, "00:00:33:17"), (0, 25, "00:00:00:00"), (90_061, 25, "01:00:02:11")])
-    func timecode(_ frame: Int, _ fps: Double, _ text: String) {
-        #expect(FrameList.timecode(frame, fps: fps) == text)
-        #expect(FrameList.timecode(frame, fps: nil) == nil && FrameList.timecode(-1, fps: 24) == nil)
+        "Timecodes count from the first frame of the sequence, whatever its number",
+        arguments: [
+            (0, 0, 25.0, "00:00:00:00"), (1, 1, 24, "00:00:00:00"), (1001, 1001, 24, "00:00:00:00"),
+            (810, 1, 24, "00:00:33:17"), (90_062, 1, 25, "01:00:02:11"),
+        ])
+    func timecode(_ frame: Int, _ start: Int, _ fps: Double, _ text: String) {
+        #expect(FrameList.timecode(frame, from: start, fps: fps) == text)
+        #expect(FrameList.timecode(frame, from: start, fps: nil) == nil)
+        #expect(FrameList.timecode(start - 1, from: start, fps: fps) == nil)
+    }
+
+    @Test("A frame has the timecode of its place in the video, also with frames missing before it")
+    func timecodeInVideo() {
+        // Every tenth frame, and the first one isn't there yet.
+        let files = [11: "11.png", 21: "21.png"]
+        let places = VideoExport.places(1...21, in: files).files
+        let found = list(files.keys.sorted().map { frame($0) })
+        var job = pretendJob(1, "Shot", .rendering) { _ in }
+        job.details = .init()
+        job.details?.frames = FrameSet([1, 11, 21])
+        #expect(places.lastIndex(of: "21.png") == 20)
+        #expect(FrameList.timecode(21, from: found.start(of: job), fps: 24) == "00:00:00:20")
+        // Without a range, the frames that are there say where it begins.
+        job.details = nil
+        #expect(found.start(of: job) == 11)
     }
 
     @Test("A frame that is loading, one that can't be opened and a black one don't sound the same")
