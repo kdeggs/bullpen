@@ -24,14 +24,14 @@ private func job(
 private func decide(
     _ jobs: [JobFacts], free: Int64 = 40, outside: Int = 0, hold: MacHold? = nil,
     order: LineOrder = .automatic,
-    limits: Limits = Limits()
+    limits: Limits = Limits(), fromBefore: [ProgramFromBefore] = []
 ) -> Scheduler.Decision {
     Scheduler.decide(
         QueueSnapshot(
             now: start,
             mac: MacState(
                 totalMemory: 48 * gb, freeMemory: free * gb, outsideGraphicsJobs: outside, hold: hold),
-            limits: limits, order: order, jobs: jobs))
+            limits: limits, order: order, jobs: jobs, fromBefore: fromBefore))
 }
 
 private let rendering = JobFacts.Phase.rendering(breakFor: nil)
@@ -50,6 +50,22 @@ struct StartTests {
     func beside() {
         let decision = decide([job(1, rendering, uses: 4), job(2, workload: .cpu)])
         #expect(decision.start == [JobID(2)])
+    }
+
+    @Test("A program from before a restart counts with its memory, like one that renders now")
+    func beforeRestart() {
+        func waiting(_ needs: Int64?, beside need: Int64?, free: Int64 = 40) -> WaitReason? {
+            let program = ProgramFromBefore(
+                job: JobID(9), memoryNeed: need.map { $0 * gb }, memoryUsed: 2 * gb)
+            let job = job(1, workload: .cpu, needs: needs)
+            return decide([job], free: free, fromBefore: [program]).waiting[JobID(1)]
+        }
+        // 40 GB are free, 8 stay free, and the program takes 18 more.
+        #expect(waiting(14, beside: 20) == nil)
+        #expect(waiting(15, beside: 20) == .memory(needs: 15 * gb, available: 14 * gb))
+        #expect(waiting(nil, beside: 20) == .mustRunAlone(running: JobID(9)))
+        #expect(waiting(1, beside: nil) == .beingMeasured(JobID(9)))
+        #expect(waiting(1, beside: 1) == nil, "it takes more than anybody thought, and nothing is owed")
     }
 
     @Test("Renders started outside Bullpen count toward the GPU limit")

@@ -359,6 +359,7 @@ public actor Engine {
         let stray = countSteps(&facts)
         let outside = reading.outsideGPUJobs.count + stray
         let (real, onRecord) = (facts, leftOver.filter { !$1.isStandingStill })
+        let fromBefore = programsFromBefore(reading)
         func snapshot(lentTo lent: Set<JobID>) -> QueueSnapshot {
             var facts = real
             for index in facts.indices where isOneAtATime || lent.contains(facts[index].id) {
@@ -371,7 +372,7 @@ public actor Engine {
                     totalMemory: reading.totalMemory, freeMemory: reading.freeMemory,
                     outsideGraphicsJobs: outside + left, hold: hold),
                 limits: limits, order: settings.order, jobs: facts,
-                standingStill: queued.subtracting(facts.map(\.id)))
+                standingStill: queued.subtracting(facts.map(\.id)), fromBefore: fromBefore)
         }
         let wishes = steps.waiting.keys.compactMap { id -> GraphicsWish? in
             guard hasPlace(id), steps.running[id] == nil, !hasGPU(id) else { return nil }
@@ -466,12 +467,27 @@ public actor Engine {
         for one in leftOver.removeValue(forKey: id)?.atCheckpoint ?? [] { one.resume(returning: false) }
     }
 
+    /// What the programs that an earlier service started hold and need. A script can have most of its memory ahead of it.
+    private func programsFromBefore(_ reading: MacReading) -> [ProgramFromBefore] {
+        leftOver.sorted { $0.key < $1.key }.compactMap { id, left in
+            guard !left.isStandingStill, active[id] == nil, reading.stillRunning.contains(left.program),
+                let job = try? store.job(id)
+            else { return nil }
+            return ProgramFromBefore(
+                job: id, memoryNeed: job.memoryNeed, memoryUsed: reading.memory[left.program] ?? 0)
+        }
+    }
+
     /// Notes how much memory each job holds, and remembers the most once it has rendered a frame.
     private func measure(_ reading: MacReading) {
         for (id, job) in active {
             // Between two programs it holds nothing, and will need all of it again.
-            let memory = job.program.identity.flatMap { reading.memory[$0] } ?? 0
-            active[id]!.memory = memory
+            active[id]!.memory = job.program.identity.flatMap { reading.memory[$0] } ?? 0
+        }
+        let held =
+            active.map { ($0, $1.memory) }
+            + leftOver.filter { active[$0.key] == nil }.map { ($0, reading.memory[$1.program] ?? 0) }
+        for (id, memory) in held {
             let hasRendered = (try? store.frames(of: id).contains { $0.state == .done }) ?? false
             guard let record = try? store.job(id), memory > record.findings.memoryBytes ?? 0,
                 // Anything that can't be split into frames is measured as a whole, while it runs.
@@ -2495,7 +2511,9 @@ public actor Engine {
                 totalMemory: reading.totalMemory, freeMemory: reading.freeMemory,
                 outsideGraphicsJobs: reading.outsideGPUJobs.count + stray + left.count(where: \.usesGPU)),
             limits: limits, order: settings.order, jobs: facts,
-            standingStill: Set(queue.map(\.id)).subtracting(facts.map(\.id)))
+            standingStill: Set(queue.map(\.id)).subtracting(facts.map(\.id)),
+            fromBefore: programsFromBefore(reading).filter { program in left.contains { $0.id == program.job }
+            })
         let hours = settings.hours.map { hours in
             FinishPlan.Hours(
                 longRender: Settings.longRender, contains: { hours.contains($0) },

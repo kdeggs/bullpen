@@ -34,7 +34,10 @@ final class PretendMac: MacReader {
             MacReading(
                 totalMemory: 128 << 30, freeMemory: state.free, outsideGPUJobs: state.outside,
                 hold: state.hold,
-                memory: Dictionary(uniqueKeysWithValues: ours.map { ($0, state.memory) }),
+                memory: Dictionary(
+                    uniqueKeysWithValues: ours.union(leftOver.intersection(state.stillRunning)).map {
+                        ($0, state.memory)
+                    }),
                 stillRunning: state.stillRunning.intersection(leftOver),
                 power: state.power, idleSeconds: state.idle, gpuResets: state.resets)
         }

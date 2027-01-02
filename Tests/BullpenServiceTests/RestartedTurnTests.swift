@@ -263,6 +263,34 @@ struct RestartedTurnTests {
         #expect(try new.state(id) == .cancelled)
     }
 
+    @Test("After a restart, the memory that a script has yet to take is still kept free for it")
+    func memory() async throws {
+        defer { old.remove() }
+        // 100 GB are free, and it uses next to nothing so far.
+        let (script, run) = try await old.turn(1, memory: 80)
+        #expect(await run.itsTurn())
+        let new = try ServiceLife(after: old)
+        defer { new.remove() }
+        let (small, first) = try await new.turn(2, .cpu, memory: 5)
+        #expect(await first.itsTurn(), "there is room for both")
+        await new.engine.endTurn(small, .finished)
+        let (large, second) = try await new.turn(3, .cpu, memory: 20)
+        try await settle()
+        #expect(try new.state(large) == .waiting)
+        let waiting = try #require(try new.store.job(large))
+        let reason = try #require(await new.engine.state(of: waiting).reason)
+        #expect(reason.hasPrefix("Waiting for 20 GB of memory"), "\(reason)")
+        // It keeps being measured, for the next time it runs.
+        new.mac.state.withLock { $0.memory = 90 << 30 }
+        await new.engine.decide()
+        #expect(try new.store.job(script)?.findings.memoryBytes == 90 << 30)
+
+        new.mac.state.withLock { _ = $0.stillRunning.remove(ServiceLife.program(1)) }
+        await new.engine.endTurn(script, .finished)
+        await new.engine.decide()
+        #expect(await second.itsTurn())
+    }
+
     @Test("A script that ended while it stood still holds up nobody", arguments: [true, false])
     func gone(_ isPausedByHand: Bool) async throws {
         defer { old.remove() }
