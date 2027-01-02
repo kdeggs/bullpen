@@ -155,6 +155,16 @@ struct DeskTests {
         #expect(
             try await client.ask(NoteAsk(job: job, note: "Check frame 88", sender: later)).note
                 == "Check frame 88")
+        // Whoever has read another note doesn't replace this one.
+        for (seen, isSaved) in [("", false), ("Night version", false), ("Check frame 88", true)] {
+            let ask = NoteAsk(job: job, note: "From \(seen)", sender: person, replaces: seen)
+            if isSaved {
+                #expect(try await client.ask(ask).note == "From Check frame 88")
+            } else {
+                let refusal = await #expect(throws: Problem.self) { try await client.ask(ask) }
+                #expect(refusal?.code == .noteChanged)
+            }
+        }
         await #expect(throws: Problem.self) {
             try await client.ask(NoteAsk(job: job, note: "", sender: codex))
         }

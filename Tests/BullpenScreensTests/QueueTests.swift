@@ -683,6 +683,161 @@ struct QueueTests {
         #expect(queue.problem == "There is no job 99" && queue.draft.origin == nil)
     }
 
+    @Test("A note is saved on its own, and never over one that somebody else has written meanwhile")
+    func notes() async throws {
+        let service = try busyQueue()
+        let (queue, job) = (Queue(service), JobID(12))
+        queue.noteDelay = .milliseconds(20)
+        func note(_ text: String?) { service.state.withLock { $0.status.rendering[0].note = text } }
+        func kept() -> String? { service.state.withLock { $0.status.rendering[0].note } }
+        note("Night version")
+        await queue.look()
+        #expect(queue.notes[job]?.text == "Night version" && queue.notes[job]?.isSaved == false)
+        queue.type(note: "Check 88", on: job)
+        #expect(queue.isInUse && queue.hasUnsavedNotes && kept() == "Night version")
+        for _ in 0..<200 where queue.hasUnsavedNotes { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(kept() == "Check 88" && !queue.isInUse && queue.shown?.note == "Check 88")
+
+        // An agent writes while somebody types.
+        queue.noteDelay = .seconds(600)
+        queue.type(note: "Mine", on: job)
+        note("Theirs")
+        await queue.saveNote(of: job)
+        #expect(kept() == "Theirs" && queue.notes[job]?.newer == "Theirs" && queue.notes[job]?.text == "Mine")
+        await queue.saveNote(of: job)
+        #expect(kept() == "Theirs", "it waits for an answer")
+        await queue.keepMyNote(on: job)
+        #expect(kept() == "Mine" && queue.notes[job]?.newer == nil && queue.notes[job]?.isSaved == true)
+        queue.type(note: "Mine again", on: job)
+        note("Theirs again")
+        await queue.look()
+        #expect(queue.notes[job]?.newer == "Theirs again" && queue.notes[job]?.text == "Mine again")
+        queue.useNewerNote(on: job)
+        #expect(queue.notes[job]?.text == "Theirs again" && !queue.isInUse)
+        // Nothing typed is in the way of a new one.
+        note("Newest")
+        await queue.look()
+        #expect(queue.notes[job]?.text == "Newest")
+
+        // What can't be saved stays in the field, also while another job is on screen.
+        queue.type(note: "Offline", on: job)
+        service.state.withLock { $0.unreachable = .notRunning }
+        await queue.saveNote(of: job)
+        #expect(queue.notes[job]?.problem == "The Bullpen service can't be reached.")
+        service.state.withLock { $0.unreachable = nil }
+        queue.pick(JobID(13))
+        await queue.look()
+        #expect(kept() == "Offline")
+        queue.pick(job)
+        await queue.look()
+        // Whoever quits right after typing loses nothing.
+        queue.type(note: "Last words", on: job)
+        await withCheckedContinuation { done in
+            let answer = Quitting.answer(for: queue, asking: { false }) { _ in done.resume() }
+            #expect(answer == .terminateLater)
+        }
+        #expect(kept() == "Last words")
+        queue.type(note: " \n", on: job)
+        await queue.saveNote(of: job)
+        #expect(kept() == nil && queue.notes[job]?.isSaved == true && !queue.isInUse, "an empty one is none")
+    }
+
+    @Test("Quitting asks first if a note would be lost, whatever keeps it from being saved")
+    func quitWithNotes() async throws {
+        let service = try busyQueue()
+        let (queue, job) = (Queue(service), JobID(12))
+        queue.noteDelay = .seconds(600)
+        func note() -> String? { service.state.withLock { $0.status.rendering[0].note } }
+        func quit(_ isSure: Bool = false) async -> (ended: Bool, asked: [Question]) {
+            var asked: [Question] = []
+            let ended = await withCheckedContinuation { over in
+                let answer = Quitting.answer(
+                    for: queue, asking: { false },
+                    aboutNotes: {
+                        asked.append($0)
+                        return isSure
+                    }, done: { over.resume(returning: $0) })
+                #expect(answer == .terminateLater)
+            }
+            return (ended, asked)
+        }
+        await queue.look()
+        queue.type(note: "In time", on: job)
+        #expect(await quit() == (true, []) && note() == "In time", "what can be saved needs no question")
+
+        // The service is away.
+        queue.type(note: "Offline", on: job)
+        service.state.withLock { $0.unreachable = .notRunning }
+        var (ended, asked) = await quit()
+        #expect(!ended && queue.notes[job]?.text == "Offline")
+        #expect(asked.map(\.title) == ["Your note on job 12 isn't saved"])
+        #expect(asked.first?.buttons == ["Cancel", "Quit Anyway"])
+        // Nobody has touched it since.
+        (ended, asked) = await quit(true)
+        #expect(ended && asked.count == 1)
+        service.state.withLock { $0.unreachable = nil }
+
+        // The service refuses it.
+        service.state.withLock {
+            $0.refusal = Problem(.badRequest, "A note can have up to 10,000 characters")
+        }
+        queue.type(note: "Too long", on: job)
+        (ended, asked) = await quit()
+        #expect(!ended && asked.count == 1 && note() == "In time")
+        // It answers too late.
+        service.state.withLock { ($0.refusal, $0.delays["note"]) = (nil, .seconds(4)) }
+        (ended, asked) = await quit()
+        #expect(!ended && asked.count == 1)
+        while queue.notes[job]?.isSaving == true { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(note() == "Too long")
+        // Somebody else has changed it.
+        service.state.withLock { ($0.delays["note"], $0.status.rendering[0].note) = (nil, "Theirs") }
+        queue.type(note: "Mine", on: job)
+        (ended, asked) = await quit()
+        #expect(!ended && asked.count == 1 && note() == "Theirs" && queue.notes[job]?.newer == "Theirs")
+        queue.useNewerNote(on: job)
+        #expect(Quitting.answer(for: queue, asking: { false }, done: { _ in }) == .terminateNow)
+        #expect(
+            Question(quittingWithNotesOn: [JobID(3), JobID(12)]).title
+                == "Your notes on jobs 3 and 12 aren't saved")
+    }
+
+    @Test("A service that doesn't compare notes never gets one that would overwrite a newer one")
+    func noteForOlderService() async throws {
+        let service = try busyQueue()
+        service.state.withLock { $0.version = ProtocolVersion(major: 1, minor: 1) }
+        let (queue, job) = (Queue(service), JobID(12))
+        queue.noteDelay = .seconds(600)
+        func note() -> String? { service.state.withLock { $0.status.rendering[0].note } }
+        await queue.look()
+        queue.type(note: "First", on: job)
+        await queue.saveNote(of: job)
+        #expect(note() == "First" && queue.notes[job]?.isSaved == true)
+        queue.type(note: "Mine", on: job)
+        service.state.withLock { $0.status.rendering[0].note = "Theirs" }
+        await queue.saveNote(of: job)
+        #expect(note() == "Theirs" && queue.notes[job]?.newer == "Theirs" && queue.notes[job]?.text == "Mine")
+        await queue.keepMyNote(on: job)
+        #expect(note() == "Mine")
+    }
+
+    @Test("An answer from before a note was saved doesn't bring the old one back")
+    func lateAnswer() async throws {
+        let service = try busyQueue()
+        let (queue, job) = (Queue(service), JobID(12))
+        queue.noteDelay = .seconds(600)
+        await queue.look()
+        service.state.withLock { ($0.delays["show"], $0.asked) = (.milliseconds(300), []) }
+        let look = Task { await queue.look() }
+        while !service.state.withLock({ $0.asked.contains("status") }) { await Task.yield() }
+        try await Task.sleep(for: .milliseconds(50))
+        queue.type(note: "New", on: job)
+        await queue.saveNote(of: job)
+        service.state.withLock { $0.status.rendering[0].note = "Old" }
+        await look.value
+        #expect(queue.notes[job]?.text == "New" && queue.notes[job]?.newer == nil)
+    }
+
     @Test("A new render is added as it was filled in, and nothing typed is lost if that fails")
     func newRender() async throws {
         let service = try busyQueue()

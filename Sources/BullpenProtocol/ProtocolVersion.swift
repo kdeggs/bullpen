@@ -18,6 +18,8 @@ public struct ProtocolVersion: Codable, Hashable, Sendable, CustomStringConverti
     public static let current = ProtocolVersion(major: 1, minor: 2)
 
     public func canTalk(to other: ProtocolVersion) -> Bool { major == other.major }
+    /// Whether something that was added in the other version is part of this one.
+    public func includes(_ other: ProtocolVersion) -> Bool { major == other.major && minor >= other.minor }
 
     public var description: String { "\(major).\(minor)" }
 

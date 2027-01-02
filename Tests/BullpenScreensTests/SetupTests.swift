@@ -77,13 +77,14 @@ struct SetupTests {
         // The app ends once nothing is halfway any more.
         let queue = Queue(
             PretendService(), setup: Setup(PretendSetup { try await Task.sleep(for: .seconds(60)) }))
-        #expect(Quitting.answer(for: queue, asking: { false }, done: {}) == .terminateNow)
+        #expect(Quitting.answer(for: queue, asking: { false }, done: { _ in }) == .terminateNow)
         queue.setup.connect()
         for _ in 0..<500 where queue.setup.step == .working { try await Task.sleep(for: .milliseconds(10)) }
         let hasEnded = await withCheckedContinuation { over in
             #expect(
                 Quitting.answer(
-                    for: queue, asking: { false }, done: { over.resume(returning: !queue.setup.isBusy) })
+                    for: queue, asking: { false }, done: { over.resume(returning: $0 && !queue.setup.isBusy) }
+                )
                     == .terminateLater)
         }
         #expect(hasEnded)

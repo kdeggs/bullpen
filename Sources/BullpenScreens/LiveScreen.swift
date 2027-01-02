@@ -114,7 +114,7 @@ struct JobScreen: View {
         if let question = Wording.filesInTheWay(job) ?? Wording.framesWaiting(job) {
             notes.insert(question, at: 0)
         }
-        if let note = job.note { notes.append("Note: \(note)") }
+        if queue.hidesNoteBox, let note = job.note { notes.append("Note: \(note)") }
         return notes
     }
 
@@ -261,6 +261,7 @@ struct JobNumbers: View {
                     }
                     .padding(.top, 18)
                 }
+                NoteBox(job: job, queue: queue)
             }
             // Rows fill the column, but a job can be without any, and then its background has to.
             .frame(maxWidth: .infinity, alignment: .leading)

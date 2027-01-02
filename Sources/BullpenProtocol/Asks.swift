@@ -186,11 +186,16 @@ public struct NoteAsk: Ask {
     public var job: JobID
     public var note: String
     public var sender: Sender
+    /// The note that the sender has seen, empty for none. If the job has another one by now, that one stays.
+    public var replaces: String?
+    /// The first version of a service that looks at `replaces`. An older one overwrites whatever is there.
+    public static let comparesSince = ProtocolVersion(major: 1, minor: 2)
 
-    public init(job: JobID, note: String, sender: Sender) {
+    public init(job: JobID, note: String, sender: Sender, replaces: String? = nil) {
         self.job = job
         self.note = note
         self.sender = sender
+        self.replaces = replaces
     }
 }
 

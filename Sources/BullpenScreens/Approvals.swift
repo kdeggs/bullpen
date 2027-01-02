@@ -220,7 +220,9 @@ struct ReviewScreen: View {
                 if let changed = Wording.filesChanged(job) {
                     Notice(title: changed.title, text: changed.text)
                 }
-                ForEach(Self.notices(job, isChanged: isChanged), id: \.self) { Notice(text: $0) }
+                ForEach(Self.notices(job, isChanged: isChanged, hasNote: queue.hidesNoteBox), id: \.self) {
+                    Notice(text: $0)
+                }
                 FrameView(job: job, chosen: shown, overlay: overlay, hasGrid: false)
                 if frames.count > 1 { strip }
                 if let done = job.framesDone, done > frames.count, !frames.isEmpty {
@@ -238,8 +240,9 @@ struct ReviewScreen: View {
     }
 
     /// What to know before the rest renders.
-    static func notices(_ job: JobReport, isChanged: Bool) -> [String] {
-        [job.note.map { "Note: \($0)" }, failed(job), isChanged ? changed(job) : nil].compactMap(\.self)
+    static func notices(_ job: JobReport, isChanged: Bool, hasNote: Bool = false) -> [String] {
+        [hasNote ? job.note.map { "Note: \($0)" } : nil, failed(job), isChanged ? changed(job) : nil]
+            .compactMap(\.self)
             + (job.details?.warnings ?? [])
     }
     private var isChanged: Bool { queue.hasSceneChanged(job) }
@@ -390,6 +393,7 @@ struct ReviewPanel: View {
                 }
                 Row("Output folder", job.folder.map(Wording.path))
                 decision.padding(.top, 16)
+                NoteBox(job: job, queue: queue)
             }
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 16).padding(.vertical, 14)

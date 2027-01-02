@@ -41,6 +41,16 @@ struct Question: Equatable {
     static let clearingForm = Question(
         title: "Clear the form?", detail: "You've made changes that aren't in the queue yet.",
         yes: "Clear the Form", no: "Keep My Changes")
+    init(quittingWithNotesOn jobs: [JobID]) {
+        let isOne = jobs.count == 1
+        title =
+            isOne
+            ? "Your note on job \(jobs[0]) isn't saved"
+            : "Your notes on jobs \(jobs.map { "\($0)" }.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))) aren't saved"
+        detail =
+            "If you quit now, your changes to \(isOne ? "it" : "them") are lost. Jobs in the queue keep running."
+        (yes, no) = ("Quit Anyway", "Cancel")
+    }
     private init(title: String, detail: String, yes: String, no: String) {
         (self.title, self.detail, self.yes, self.no) = (title, detail, yes, no)
     }
@@ -77,11 +87,14 @@ struct Question: Equatable {
         return alert
     }
 
-    @MainActor static func ask(_ question: Question) async -> Bool {
+    @MainActor static func ask(_ question: Question) async -> Bool { await ask(question, in: .default) }
+    /// - Parameter mode: What the run loop does meanwhile. While macOS waits to hear whether the app may quit, it is in the
+    ///   mode for panels, and nothing else would ever run.
+    @MainActor static func ask(_ question: Question, in mode: RunLoop.Mode) async -> Bool {
         await withCheckedContinuation { answer in
             // From the run loop and not from this task, which would keep every other one waiting: the queue, the menu bar
             // item and notifications go on while the question is open.
-            RunLoop.main.perform {
+            RunLoop.main.perform(inModes: [mode]) {
                 MainActor.assumeIsolated {
                     let alert = question.alert
                     let escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
@@ -104,23 +117,45 @@ struct Question: Equatable {
 @MainActor public enum Quitting {
     /// Asks only if something would be lost, and doesn't leave half a video behind.
     public static func answer(for queue: Queue) -> NSApplication.TerminateReply {
-        answer(for: queue, asking: isSure) { NSApplication.shared.reply(toApplicationShouldTerminate: true) }
+        answer(
+            for: queue, asking: isSure, aboutNotes: { await Question.ask($0, in: .modalPanel) },
+            done: { NSApplication.shared.reply(toApplicationShouldTerminate: $0) })
     }
 
-    static func answer(for queue: Queue, asking: () -> Bool, done: @escaping @MainActor () -> Void)
-        -> NSApplication.TerminateReply
-    {
-        guard queue.isExporting || queue.setup.isBusy else { return .terminateNow }
+    /// - Parameter done: Hears whether the app may quit, if the answer is to wait for that.
+    static func answer(
+        for queue: Queue, asking: () -> Bool,
+        aboutNotes: @escaping @MainActor (Question) async -> Bool = { _ in true },
+        done: @escaping @MainActor (Bool) -> Void
+    ) -> NSApplication.TerminateReply {
+        guard queue.isExporting || queue.setup.isBusy || !queue.unsavedNotes.isEmpty else {
+            return .terminateNow
+        }
         guard !queue.isExporting || asking() else { return .terminateCancel }
-        // What waits can end now. An install takes seconds, and halfway the queue would have no service.
-        queue.setup.cancel()
-        // It may have ended while somebody was reading the question.
         Task {
+            if !queue.unsavedNotes.isEmpty { await saveNotes(of: queue) }
+            let lost = queue.unsavedNotes
+            if !lost.isEmpty, await !aboutNotes(Question(quittingWithNotesOn: lost)) { return done(false) }
+            // What waits can end now. An install takes seconds, and halfway the queue would have no service.
+            queue.setup.cancel()
             await queue.setup.wait()
+            // It may have ended while somebody was reading the question.
             await queue.cancelExports()
-            done()
+            done(true)
         }
         return .terminateLater
+    }
+
+    /// What can still be saved needs no question. A service that hangs must not keep the app open.
+    private static func saveNotes(of queue: Queue) async {
+        var hasTried = false
+        Task {
+            await queue.saveNotes()
+            hasTried = true
+        }
+        for _ in 0..<20 where !hasTried || queue.hasUnsavedNotes {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
     }
 
     private static func isSure() -> Bool {
