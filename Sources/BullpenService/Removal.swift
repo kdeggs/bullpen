@@ -141,6 +141,7 @@ public enum Removal {
         for name in ["bullpend.sock", "service.log", "service.plist", "lock", AgentGuide.recordName] {
             try delete(folder.appending(path: name))
         }
+        try delete(home.wholeFiles)
         try clear(home.logs) { $0.wholeMatch(of: /job-\d+\.log/) != nil }
         try clear(folder.appending(path: "programs")) { $0.hasPrefix("blender-driver.py") }
         try deletePlugins(home.plugins)

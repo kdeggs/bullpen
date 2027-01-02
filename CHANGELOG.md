@@ -8,6 +8,7 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 
 - The command for the end of a job doesn't wait forever for copies of its frames. If some are still missing 7 days after the job ended, such as on a drive that never came back, it doesn't run, and the log says why.
 - Numbered output folders don't take a date in a folder name, such as `opening_v20300115`, for a version number.
+- `bullpen watch` reads each finished frame only once, even when a script calls it again and again.
 
 ## [1.0.1] - 2026-12-31
 
