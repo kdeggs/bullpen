@@ -50,7 +50,7 @@ final class VideoTests {
         let queue = Queue(PretendService())
         var hasEnded = false
         func answer(_ isSure: Bool) -> NSApplication.TerminateReply {
-            Quitting.answer(for: queue, asking: { isSure }, done: { hasEnded = true })
+            Quitting.answer(for: queue, asking: { isSure }, done: { hasEnded = $0 })
         }
         #expect(answer(false) == .terminateNow, "nothing would be lost, so nobody is asked")
         let export = queue.export(of: job())

@@ -16,6 +16,7 @@ public final class Client: Sendable {
         var next = 1
         var waiting: [Int: CheckedContinuation<Data?, Never>] = [:]
         var isClosed = false
+        var serviceVersion: ProtocolVersion?
     }
 
     private let connection: Connection
@@ -42,6 +43,9 @@ public final class Client: Sendable {
         }
     }
 
+    /// The version that the service speaks. Nobody knows before its first answer.
+    public var serviceVersion: ProtocolVersion? { state.withLock { $0.serviceVersion } }
+
     deinit { connection.close() }
 
     /// Leaves. Open questions end with `Unreachable.notRunning`.
@@ -65,6 +69,10 @@ public final class Client: Sendable {
             Task { do { try await connection.send(line) } catch { end() } }
         }
         guard let answer else { throw Unreachable.notRunning }
+        if serviceVersion == nil {
+            let version = Wire.version(of: answer)
+            state.withLock { $0.serviceVersion = version }
+        }
         return try Wire.answer(to: A.self, from: answer)
     }
 

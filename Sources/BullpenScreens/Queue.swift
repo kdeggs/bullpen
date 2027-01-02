@@ -117,6 +117,7 @@ public final class Queue {
     /// Whether something here would be lost with that.
     var isInUse: Bool {
         return draft != emptyDraft || isExporting || openForms > 0 || !changes.isEmpty || !search.isEmpty
+            || notes.values.contains(where: \.isChanged)
             || playback.isOpen
     }
     /// Videos are made in this app, so they end with it.
@@ -168,6 +169,77 @@ public final class Queue {
         guard problem == nil else { return }
         changes[job] = nil
         if writingAbout == job { writingAbout = nil }
+    }
+    /// The notes of the job on screen, and of others whose note isn't saved yet.
+    private(set) var notes: [JobID: NoteDraft] = [:]
+    @ObservationIgnored private var noteTimers: [JobID: Task<Void, Never>] = [:]
+    /// How long nobody has to type before a note is saved.
+    @ObservationIgnored var noteDelay = Duration.seconds(1)
+    /// Whether the yellow notice has to say what the note is, because its field isn't on screen.
+    var hidesNoteBox: Bool { request != nil }
+    func type(note text: String, on job: JobID) {
+        guard notes[job] != nil, notes[job]?.text != text else { return }
+        notes[job]?.type(text)
+        saveNoteSoon(of: job)
+    }
+    private func saveNoteSoon(of job: JobID) {
+        noteTimers[job]?.cancel()
+        noteTimers[job] = Task { [noteDelay] in
+            guard (try? await Task.sleep(for: noteDelay)) != nil else { return }
+            noteTimers[job] = nil
+            await saveNote(of: job)
+        }
+    }
+    func saveNote(of job: JobID) async {
+        noteTimers[job]?.cancel()
+        noteTimers[job] = nil
+        guard let note = notes[job], note.canSave else { return }
+        let words = note.words
+        notes[job]?.startSaving()
+        do {
+            if await service.version?.includes(NoteAsk.comparesSince) != true {
+                // This service would overwrite a newer note, so only the app can notice one.
+                let now = try await service.ask(ShowAsk(job: job)).note ?? ""
+                guard now == note.known else { throw Problem(.noteChanged, "The note has changed") }
+            }
+            _ = try await service.ask(
+                NoteAsk(job: job, note: words, sender: Self.person, replaces: note.known))
+            notes[job]?.saved(words)
+            if shown?.job == job { shown?.note = words.isEmpty ? nil : words }
+            // Somebody has typed on.
+            if notes[job]?.canSave == true { saveNoteSoon(of: job) }
+        } catch let refusal as Problem where refusal.code == .noteChanged {
+            let now = try? await service.ask(ShowAsk(job: job))
+            notes[job]?.failed(nil)
+            if let now { notes[job]?.heard(now.note) }
+        } catch let refusal as Problem where refusal.code == .noSuchJob {
+            notes[job] = nil
+        } catch let refusal as Problem {
+            notes[job]?.failed(Reading.sentence(refusal.message))
+        } catch {
+            notes[job]?.failed("The Bullpen service can't be reached.", waitsForService: true)
+        }
+    }
+    func useNewerNote(on job: JobID) { notes[job]?.useNewer() }
+    func keepMyNote(on job: JobID) async {
+        notes[job]?.keepMine()
+        await saveNote(of: job)
+    }
+    /// Whether a note is typed and neither saved nor refused.
+    var hasUnsavedNotes: Bool { notes.values.contains { $0.isSaving || $0.canSave && $0.problem == nil } }
+    /// The jobs whose notes would be lost without this app, for whatever reason they aren't saved.
+    var unsavedNotes: [JobID] { notes.filter { $0.value.isSaving || $0.value.isChanged }.keys.sorted() }
+    func saveNotes() async { for job in notes.keys { await saveNote(of: job) } }
+    private func heard(_ note: String?, on job: JobID, after saves: Int?) {
+        // One that is saved goes, and comes back with the next answer.
+        for (other, its) in notes where other != job && !its.isChanged && !its.isSaving { notes[other] = nil }
+        guard var mine = notes[job] else {
+            notes[job] = NoteDraft(note)
+            return
+        }
+        guard mine.saves == saves else { return }
+        mine.heard(note)
+        if mine != notes[job] { notes[job] = mine }
     }
     /// Whoever looks through the frames of a job stays with it, also when it ends and the next one begins.
     private var isHeldByFrames = false
@@ -414,6 +486,7 @@ public final class Queue {
             if !news.isEmpty { onNews?(news) }
             lookedAt = began
             connection = .connected
+            for (job, note) in notes where note.waitsForService { await saveNote(of: job) }
             // Nobody can open the box of a job that has ended again, so its words go with it.
             let goingOn = Set(unfinished.map(\.job))
             for job in changes.keys where job != writingAbout && !goingOn.contains(job) { changes[job] = nil }
@@ -682,8 +755,10 @@ public final class Queue {
         let known = everyJob.first { $0.job == job } ?? (shown?.job == job ? shown : nil)
         // All frame times can be a long list, so only when there are new ones.
         let isNew = timesFor == nil || timesFor != known.map(Times.init)
+        let saves = notes[job]?.saves
         do {
             let report = try await service.ask(ShowAsk(job: job, everyFrame: isNew))
+            heard(report.note, on: job, after: saves)
             // Somebody may have picked another one meanwhile.
             guard current == job else { return }
             if shown != report { shown = report }
@@ -694,6 +769,7 @@ public final class Queue {
             }
             seen.keep(report, frameTimes)
         } catch let refusal as Problem where refusal.code == .noSuchJob {
+            notes[job] = nil
             (shown, picked, writingAbout) = (nil, nil, nil)
         }
     }

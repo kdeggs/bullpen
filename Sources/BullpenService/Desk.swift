@@ -273,8 +273,11 @@ public actor Desk {
             }
         case NoteAsk.name:
             return try await reply(NoteAsk.self) { ask in
-                _ = try changeable(ask.job, by: ask.sender, to: "change its note")
+                let job = try changeable(ask.job, by: ask.sender, to: "change its note")
                 try check(note: ask.note)
+                guard ask.replaces.map({ $0 == job.request.note ?? "" }) ?? true else {
+                    throw Problem(.noteChanged, "The note on job \(ask.job) has changed in the meantime")
+                }
                 try store.change(ask.job) { $0.request.note = ask.note.isEmpty ? nil : ask.note }
                 return try await report(ask.job)
             }

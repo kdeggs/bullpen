@@ -26,6 +26,8 @@ public struct Problem: Error, Codable, Hashable, Sendable {
         public static let needsApproval = Code(rawValue: "needs_approval")
         /// Somebody has approved test frames, and the scene isn't the one any more that they show.
         public static let sceneChanged = Code(rawValue: "scene_changed")
+        /// Somebody else has changed the note that this one was to replace.
+        public static let noteChanged = Code(rawValue: "note_changed")
         public static let internalError = Code(rawValue: "internal_error")
     }
 
@@ -133,6 +135,10 @@ public enum Wire {
 
     /// Which question an answer or refusal belongs to, or `nil` if the service couldn't read that.
     public static func id(of line: Data) -> Int? { try? decoder.decode(IDOnly.self, from: line).id }
+
+    public static func version(of line: Data) -> ProtocolVersion? {
+        try? decoder.decode(VersionOnly.self, from: line).v
+    }
 
     public static func answer<A: Ask>(to type: A.Type, from line: Data) throws -> A.Answer {
         let version = try decoder.decode(VersionOnly.self, from: line).v

@@ -403,6 +403,51 @@ struct ScreenshotTests {
             "new-again-long-\(look)", queue, isDark: isDark, size: .init(width: 1120, height: 1000))
     }
 
+    @Test("The note of a job in each of its states", arguments: [true, false])
+    func notes(isDark: Bool) async throws {
+        let look = isDark ? "dark" : "light"
+        let target = URL(filePath: try #require(folder))
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        let pictures = URL.temporaryDirectory.appending(path: "bullpen-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: pictures, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: pictures) }
+        let service = try busyQueue(frames: pictures)
+        service.state.withLock { $0.status.ended[0].note = "Keep the teal, soften the shadow." }
+        let (queue, job) = (Queue(service), JobID(11))
+        queue.noteDelay = .seconds(600)
+        func state(_ name: String) async throws {
+            try await draw("note-\(name)-\(look)", queue, isDark: isDark)
+        }
+        await queue.look()
+        queue.pick(job)
+        await queue.look()
+        queue.type(note: "Keep the teal, soften the shadow more.", on: job)
+        await queue.saveNote(of: job)
+        try await state("saved")
+        service.state.withLock {
+            $0.status.ended[0].note = "Frame 8 is the one to send.\nThe others are tests."
+        }
+        queue.type(note: "Keep the teal.", on: job)
+        await queue.saveNote(of: job)
+        try await state("changed")
+        let long = String(repeating: "Opening_shot_over_the_harbor_at_night soften the shadow\n", count: 150)
+        service.state.withLock { $0.status.ended[0].note = long }
+        await queue.look()
+        try await state("changed-long")
+        await queue.keepMyNote(on: job)
+        queue.type(note: long + long, on: job)
+        service.state.withLock {
+            $0.refusal = Problem(
+                .badRequest, "A note can have up to 10,000 characters. Name a file with the rest")
+        }
+        await queue.saveNote(of: job)
+        try await state("refused")
+        service.state.withLock { $0.refusal = nil }
+        queue.pick(JobID(14))
+        await queue.look()
+        try await state("review")
+    }
+
     @Test("Every question that macOS asks for the app", arguments: [true, false])
     func questions(isDark: Bool) throws {
         let target = URL(filePath: try #require(folder))
@@ -418,6 +463,7 @@ struct ScreenshotTests {
                 .init(cancelling: "Opening shot", Wording.lossOfCancelling(UpdatesTests.render) ?? "")
             ),
             ("remove-one", .init(removing: "Rain study")),
+            ("quit-note", .init(quittingWithNotesOn: [JobID(12)])),
             ("remove-many", .init(removing: 14, olderThan: 30)),
             ("update-newest", update("newest", at: Date())), ("update-available", update("available")),
             ("update-source", update("source")),
@@ -470,6 +516,8 @@ struct ScreenshotTests {
             let lines = Self.lines(of: view)
             #expect(lines.count > 20)
             #expect(Self.nameless(lines).isEmpty, "\(screen)")
+            // The heading says whose note it is, also for whoever only hears it.
+            if screen == .live { #expect(lines.contains { $0.contains("Note on job 12") }) }
             try Data(lines.joined(separator: "\n").utf8).write(
                 to: URL(filePath: try #require(folder)).appending(path: "\(screen.rawValue)-spoken.txt"))
         }

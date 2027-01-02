@@ -43,6 +43,8 @@ final class PretendService: Answering {
         /// Of every frame with an odd number.
         var versions: [VersionsAsk.Version] = []
         var unreachable: Client.Unreachable?
+        /// What it speaks. Before 1.2, it overwrites every note.
+        var version = ProtocolVersion.current
         /// Since the test frames, as the service finds out when somebody approves them.
         var isSceneChanged = false
         /// What the next change is answered with, instead of being done.
@@ -57,6 +59,8 @@ final class PretendService: Answering {
         name: "Sample", version: "1.0", programs: ["sampler"], gpu: true, folder: "/tmp/plugins/Sample")
     let state: Mutex<State>
     init(_ state: State = State()) { self.state = Mutex(state) }
+
+    var version: ProtocolVersion? { state.withLock { $0.version } }
 
     func ask<A: Ask>(_ ask: A) async throws -> A.Answer {
         if let delay = state.withLock({ $0.delays[A.name] }) { try? await Task.sleep(for: delay) }
@@ -242,6 +246,21 @@ final class PretendService: Answering {
                     "\(ask.action.rawValue) \(ask.job)" + (ask.evenIfChanged == true ? " changed" : "")
                         + (ask.why.map { ": \($0)" } ?? ""))
                 answer = try job(ask.job)
+            case let ask as NoteAsk:
+                if let refusal = state.refusal { throw refusal }
+                var report = try job(ask.job)
+                guard state.version.minor < 2 || ask.replaces == nil || ask.replaces == report.note ?? ""
+                else {
+                    throw Problem(.noteChanged, "The note has changed")
+                }
+                report.note = ask.note.isEmpty ? nil : ask.note
+                for list in [\StatusAsk.Answer.rendering, \.line, \.ended] {
+                    for place in state.status[keyPath: list].indices
+                    where state.status[keyPath: list][place].job == ask.job {
+                        state.status[keyPath: list][place].note = report.note
+                    }
+                }
+                answer = report
             case let ask as PriorityAsk:
                 if let refusal = state.refusal { throw refusal }
                 state.changes.append("\(ask.job) \(ask.placement)")

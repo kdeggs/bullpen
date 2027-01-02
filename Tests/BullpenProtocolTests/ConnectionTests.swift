@@ -70,6 +70,7 @@ struct ConnectionTests {
         await #expect(throws: Problem(.noSuchJob, "There is no job 101")) {
             try await client.ask(ShowAsk(job: JobID(101)))
         }
+        #expect(client.serviceVersion == .current, "a refusal says it as well")
         listener.close()
     }
 
