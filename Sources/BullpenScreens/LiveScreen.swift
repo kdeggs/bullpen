@@ -81,7 +81,7 @@ struct JobScreen: View {
             VStack(alignment: .leading, spacing: 10) {
                 head
                 if let problem = queue.problem { Notice(text: problem) { queue.problem = nil } }
-                if let changed = Wording.filesChanged(job) {
+                if let changed = Wording.filesChanged(current) {
                     Notice(title: changed.title, text: changed.text)
                 }
                 ForEach(notes, id: \.self) { Notice(text: $0) }
@@ -103,7 +103,7 @@ struct JobScreen: View {
                     if current.latestFrame?.file != nil { overlays }
                 }
                 if queue.tests.all.count > 1 { TestRow(name: job.name, tests: queue.tests) }
-                if job.framesTotal != nil {
+                if job.framesTotal != nil, current.job == job.job {
                     TimingView(job: job, timing: timing, picked: queue.pickedOlderFrame?.frame) { frame in
                         Task { await queue.show(frame: frame, of: job.job) }
                     }
@@ -136,6 +136,7 @@ struct JobScreen: View {
 
     /// What somebody should know about this job, apart from its state.
     private var notes: [String] {
+        let job = current
         var notes = [job.timeLeft?.slowdown].compactMap(\.self) + (job.details?.warnings ?? [])
         if let older = job.details?.scene?.olderFrames {
             notes.append("The scene has changed since these frames were rendered: \(older)")
@@ -150,8 +151,10 @@ struct JobScreen: View {
         return notes
     }
 
+    /// About the test on screen, because its buttons are beside its image.
     private var head: some View {
-        HStack(alignment: .center, spacing: 14) {
+        let job = current
+        return HStack(alignment: .center, spacing: 14) {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 9) {
                     AppIcon(path: AppIcon.path(of: job.program), size: 22)
@@ -159,7 +162,7 @@ struct JobScreen: View {
                     if let words = Wording.rerenders(job) { Chip(text: words) }
                 }
                 HStack(spacing: 6) {
-                    Text("\(state), submitted by")
+                    Text("\(Self.state(of: job)), submitted by")
                     AppIcon(path: AppIcon.path(of: job.submittedBy), size: 14)
                     Text(job.submittedBy)
                 }
@@ -171,7 +174,7 @@ struct JobScreen: View {
             HStack(spacing: 10) {
                 Button("Log") { queue.logOf = Queue.OpenLog(job: job) }.buttonStyle(PlainButton())
                 if hasStageButtons { StageButtons(tests: queue.tests) }
-                buttons
+                buttons(for: job)
                 if job.hasEnded, !Reading.isTurn(job) {
                     Button("Submit again…") { Task { await queue.submitAgain(job.job) } }
                         .buttonStyle(PlainButton())
@@ -181,7 +184,7 @@ struct JobScreen: View {
         }
     }
 
-    private var state: String {
+    static func state(of job: JobReport) -> String {
         guard job.hasEnded else { return Wording.activity(job) }
         let words = Reading.state(job)
         let ended = words.prefix(1).uppercased() + words.dropFirst()
@@ -189,7 +192,7 @@ struct JobScreen: View {
         return job.endedAt.map { "\(ended) \(Reading.day($0))" } ?? ended
     }
 
-    private var buttons: some View {
+    private func buttons(for job: JobReport) -> some View {
         ForEach(Self.actions(for: job), id: \.title) { title, action in
             Button(title) {
                 Task {

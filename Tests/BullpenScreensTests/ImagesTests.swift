@@ -355,6 +355,50 @@ final class ImagesTests {
         #expect(!queue.tests.isFull && queue.current == JobID(42))
     }
 
+    @Test("What stands above an older test is about that one, and its button submits that one again")
+    func olderTest() async throws {
+        let service = try testQueue(images: folder)
+        service.state.withLock { state in
+            // Jobs that Bullpen runs can be submitted again, and scripts in a terminal of their own can't.
+            for place in state.status.ended.indices { state.status.ended[place].log = "/bullpen.log" }
+            for place in state.older.indices { state.older[place].log = "/bullpen.log" }
+        }
+        let queue = Queue(service)
+        queue.pick(JobID(42))
+        await queue.look()
+        queue.tests.choose(JobID(41))
+        await queue.look()
+        let (new, old) = (
+            try #require(queue.shown), queue.tests.current(for: try #require(queue.shown))
+        )
+        #expect(old.job == JobID(41) && JobScreen.state(of: new) != JobScreen.state(of: old))
+        try await show(JobScreen(job: new, queue: queue).modifier(Looks())) { window, settle in
+            _ = (NSApplication.shared as NSObject).perform(
+                Selector(("accessibilitySetValue:forAttribute:")), with: true as NSNumber,
+                with: "AXEnhancedUserInterface" as NSString)
+            try await settle()
+            func ask(_ one: NSObject, _ name: String) -> Any? {
+                let question = Selector((name))
+                return one.responds(to: question) ? one.perform(question)?.takeUnretainedValue() : nil
+            }
+            func all(_ one: NSObject, _ depth: Int = 0) -> [NSObject] {
+                let children = ask(one, "accessibilityChildren") as? [NSObject] ?? []
+                return [one] + (depth < 30 ? children.flatMap { all($0, depth + 1) } : [])
+            }
+            func words(_ one: NSObject) -> String {
+                ["Label", "Title", "Value"].compactMap { ask(one, "accessibility\($0)") }
+                    .map { ($0 as? NSAttributedString)?.string ?? "\($0)" }.joined(separator: " ")
+            }
+            let parts = all(try #require(window.contentView))
+            #expect(parts.contains { words($0).contains(JobScreen.state(of: old)) })
+            #expect(!parts.contains { words($0).contains(JobScreen.state(of: new)) })
+            let button = try #require(parts.first { words($0).contains("Submit again") })
+            _ = button.perform(Selector(("accessibilityPerformPress")))
+            try await settle()
+        }
+        #expect(queue.screen == .new && queue.draft.origin?.job.job == JobID(41))
+    }
+
     private func show(
         _ content: some View, _ work: (NSWindow, () async throws -> Void) async throws -> Void
     ) async throws {
