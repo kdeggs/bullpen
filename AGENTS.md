@@ -69,7 +69,18 @@ The Makefile finds Xcode by itself. Don't run `xcode-select`.
   | `maintenance` | Tests, checks, builds and releases |
   | `idea` | Worth thinking about, and not decided |
 
-- Maintainers set labels and milestones. The forms suggest a label.
+- Keep the status of an issue up to date while you work on it, not only at the end. `scripts/issue-status.sh "in progress" 12` sets it, and several numbers can follow.
+
+  | Status | When |
+  | --- | --- |
+  | Backlog | It has no version yet |
+  | Todo | It has a milestone, and nobody has started |
+  | In progress | Work begins. Set it before the first change, and again if a review sends the work back |
+  | In review | The change is ready, and someone else looks at it. It stays here until it is merged |
+  | Done | The pull request is merged. `Closes #12` in its text does this, so don't set it by hand |
+
+  If you stop before it is done, move it back to Todo and leave a comment that says how far it is.
+- Maintainers set labels, milestones and statuses, and so do agents that work for them. The forms suggest a label.
 - An agent that uses Bullpen for someone doesn't open issues here on its own. It saves a draft with `bullpen feedback`, and that person decides.
 
 ## Milestones
