@@ -13,13 +13,18 @@ struct Circle {
 
     /// - Parameter isForScript: Whether the job is printed as JSON, as it is after any other wait.
     mutating func check(_ report: JobReport, isForScript: Bool) throws {
-        guard let own, isClosed(report) else { return }
+        guard isClosed(report) else { return }
+        explain(report)
+        if isForScript { try printJSON(report) }
+        throw Ended(.needsSomeone)
+    }
+
+    func explain(_ report: JobReport) {
+        guard let own else { return }
         Out.aside(
             "Job \(report.job) can only start after job \(own), and this script is part of job \(own), so it would wait forever.\n"
                 + "Job \(report.job) is still in the queue. Inside a job, start the command directly or with bullpen turn."
         )
-        if isForScript { try printJSON(report) }
-        throw Ended(.needsSomeone)
     }
 
     /// Whether the job has waited for the one around this script for so long that nothing else will end it.

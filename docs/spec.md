@@ -341,7 +341,7 @@ The `bullpen` command is an equal way in, for people, scripts and AI agents. It 
 | `bullpen status` | What is running, next, waiting and finished |
 | `bullpen show <job>` | Everything about one job, for picking up where someone left off |
 | `bullpen log <job>` | Read or follow its log |
-| `bullpen wait <job>` | Return when it finishes, fails, or needs somebody |
+| `bullpen wait <job>` | Return when it finishes, fails, or needs somebody. With several jobs, return when all of them have, or with `--next` the first |
 | `bullpen priority <job> <level>` | Set a job to first, background or a fixed place in line, or give it back to Automatic |
 | `bullpen pause`, `resume`, `stop`, `cancel` | Control a job |
 | `bullpen note <job> <text>` | Leave a note for whoever picks it up next |

@@ -4,6 +4,10 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+### Added
+
+- `bullpen wait` takes several jobs. With `--next`, it returns as soon as one of them ends or needs attention.
+
 ### Changed
 
 - The guide for AI agents is updated together with Bullpen, unless you've edited it. Before, it stayed the old one until you clicked Update in Settings.

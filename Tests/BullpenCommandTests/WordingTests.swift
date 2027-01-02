@@ -318,6 +318,56 @@ struct WordingTests {
         ] { #expect(text.split(separator: "\n").contains(Substring(line)), "\(line)") }
     }
 
+    @Test("The exit code of a wait for several jobs is the one that needs someone most")
+    func severalCodes() {
+        func code(_ states: JobReport.State..., next: Bool = false) -> ExitCode? {
+            WaitCommand.code(for: states.map { job($0) { $0.needsAnswer = $0.state == .paused } }, next: next)
+        }
+        #expect(code(.finished, .finished) == .done)
+        #expect(code(.finished, .cancelled) == .cancelled)
+        #expect(code(.cancelled, .failed) == .failed)
+        #expect(code(.failed, .needsApproval) == .needsApproval)
+        #expect(code(.needsApproval, .paused) == .needsSomeone)
+        #expect(code(.failed, .rendering) == nil)
+        #expect(code(.rendering, .cancelled, .failed, next: true) == .cancelled)
+        #expect(code(.rendering, .waiting, next: true) == nil)
+    }
+
+    @Test("With --next, every job that isn't shown is still to wait for, even if it has ended")
+    func severalLeft() {
+        let jobs = [(12, .finished), (13, .failed), (14, .rendering)].map { number, state in
+            job(state) { $0.job = JobID(number) }
+        }
+        #expect(WaitCommand.several(jobs).waiting == [JobID(14)])
+        let next = WaitCommand.several(jobs, only: jobs[0])
+        #expect(next.jobs.map(\.job) == [JobID(12)] && next.waiting == [JobID(13), JobID(14)])
+    }
+
+    @Test("When the time is up, a job that needs someone counts more than the ones that go on")
+    func severalTimeout() {
+        #expect(WaitCommand.codeAfterTimeout(for: [job(.needsApproval), job(.rendering)]) == .needsApproval)
+        #expect(WaitCommand.codeAfterTimeout(for: [job(.failed), job(.rendering)]) == .stillRunning)
+    }
+
+    @Test("A wait for several jobs says what each one is doing, and how to go on")
+    func several() {
+        let title = job(.finished) { ($0.job, $0.name) = (JobID(13), "Title card") }
+        let opening = job(.rendering) { ($0.framesDone, $0.framesTotal) = (96, 240) }
+        let late = WaitCommand.stillRunning([title, opening], after: "9m", 540, next: false, plain)
+        #expect(
+            late == """
+                Timed out after 9 min. 1 of 2 jobs has ended or needs attention.
+                Job 13.  Completed. Title card.
+                Job 12 is rendering. Opening shot.
+                  Progress      96 of 240 frames
+                  Keep waiting  bullpen wait 13 12 --timeout 9m
+                """)
+        let all = [13, 12, 14].map { JobID($0) }
+        #expect(
+            WaitCommand.text([title], of: all, after: nil, plain)
+                == "Job 13.  Completed. Title card.\nWait for the rest:  bullpen wait 12 14 --next")
+    }
+
     @Test("What usually comes next is there to copy, for every state")
     func next() {
         func next(_ state: JobReport.State) -> [String] { ShowCommand.next(for: job(state)).map(\.1) }
