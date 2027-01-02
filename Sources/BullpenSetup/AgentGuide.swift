@@ -47,6 +47,11 @@ public struct AgentGuide: Sendable {
         self.user = user
     }
 
+    /// The home folder of the owner, or another one, so that tests leave the real one alone.
+    public static var userFolder: URL {
+        ProcessInfo.processInfo.environment["BULLPEN_USER_FOLDER"].map { URL(filePath: $0) } ?? .homeDirectory
+    }
+
     public func file(for agent: Agent) -> URL {
         agent.path.reduce(user) { $0.appending(path: $1, directoryHint: .isDirectory) }.appending(
             path: "SKILL.md")
@@ -63,6 +68,31 @@ public struct AgentGuide: Sendable {
 
     /// Whether the guide there came from this Bullpen, and not by hand or from a second one.
     public func hasAdded(_ agent: Agent) -> Bool { records()[agent.rawValue] != nil }
+
+    /// Whether the text of this version was never written there, so that a guide with changes comes from another one.
+    public func isFromAnotherVersion(_ agent: Agent) -> Bool {
+        records()[agent.rawValue].map { !$0.digests.contains(Self.digest(Self.text)) } ?? false
+    }
+
+    /// Brings every guide up to date that this Bullpen wrote and nobody has changed since. All others stay as they are.
+    ///
+    /// One that can't be written stays outdated, so that the next try finds it again. So does one that the owner has moved
+    /// somewhere else and linked to, because nobody asked about that place. The button in Settings still updates it.
+    ///
+    /// - Returns: The agents whose guide is a new one now.
+    public func updateOutdated() -> [Agent] {
+        Agent.allCases.filter {
+            state(of: $0) == .outdated && !isLinked($0) && (try? turnOn($0)) != nil
+        }
+    }
+
+    /// Whether the guide or its own folder is a link, which Bullpen never makes.
+    private func isLinked(_ agent: Agent) -> Bool {
+        let file = file(for: agent)
+        return [file, file.deletingLastPathComponent()].contains {
+            (try? FileManager.default.destinationOfSymbolicLink(atPath: $0.path)) != nil
+        }
+    }
 
     /// Adds the guide, or brings it up to date.
     ///

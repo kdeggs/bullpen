@@ -32,18 +32,14 @@ struct AgentsCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "agents", abstract: "Show, install or remove agent guides.",
         discussion: """
-            The guide tells an agent how to use Bullpen. It's one file in your home folder that new sessions can read, \
-            and turning it off removes that file again.
+            The guide tells an agent how to use Bullpen. It's one file in your home folder that new sessions can read. \
+            Bullpen updates it automatically unless you edit it, and turning it off removes that file again.
 
               bullpen agents on claude-code
               bullpen agents off codex
             """, subcommands: [List.self, On.self, Off.self], defaultSubcommand: List.self)
 
-    static var guide: AgentGuide { AgentGuide(home: Service.home, user: user) }
-    /// Another home folder, so that tests leave the real one alone.
-    private static var user: URL {
-        ProcessInfo.processInfo.environment["BULLPEN_USER_FOLDER"].map { URL(filePath: $0) } ?? .homeDirectory
-    }
+    static var guide: AgentGuide { AgentGuide(home: Service.home, user: AgentGuide.userFolder) }
 
     struct Entry: Codable, Sendable {
         var agent: String

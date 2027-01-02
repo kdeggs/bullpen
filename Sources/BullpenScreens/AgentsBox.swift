@@ -27,7 +27,10 @@ struct AgentsBox: View {
         SettingsBox(title: "AI agents") {
             ForEach(AgentGuide.Agent.allCases, id: \.self) { agent in
                 let state = states[agent] ?? guide.state(of: agent)
-                SettingsLine(title: agent.title, detail: Self.words(state)) {
+                SettingsLine(
+                    title: agent.title,
+                    detail: Self.words(state, isFromAnotherVersion: guide.isFromAnotherVersion(agent))
+                ) {
                     HStack(spacing: 8) {
                         if state == .outdated {
                             Button("Update") { asks = Ask(agent: agent, turnsOn: true, state: state) }
@@ -61,13 +64,14 @@ struct AgentsBox: View {
         }
     }
 
-    static func words(_ state: AgentGuide.State) -> String {
+    static func words(_ state: AgentGuide.State, isFromAnotherVersion: Bool) -> String {
         switch state {
         case .off: "Guide not installed"
         case .on: "Guide installed"
         case .byHand: "Guide added by hand"
         case .outdated: "Guide from another version of Bullpen"
-        case .edited: "Guide edited"
+        case .edited:
+            isFromAnotherVersion ? "Guide edited, from another version of Bullpen" : "Guide edited"
         case .foreign: "Another guide already exists at this path"
         }
     }
@@ -140,7 +144,7 @@ struct GuideSheet: View {
         guard ask.turnsOn else { return "Removing the guide also deletes your changes." }
         return replaces
             ? "This replaces the file that's there now, and the old one won't be kept."
-            : "This adds one file that new sessions can read, and turning the switch off removes it again."
+            : "This adds one file that new sessions can read. Bullpen updates it automatically unless you edit it, and turning the switch off removes it again."
     }
     private var action: String {
         ask.turnsOn

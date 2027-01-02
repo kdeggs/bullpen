@@ -107,6 +107,13 @@ do {
             try? await Task.sleep(for: .seconds(5))
         }
     }
+    Task(priority: .utility) {
+        // A version on trial may still go, and the guide has to fit the one that stays.
+        while isOnTrial && versions.isOnTrial { try? await Task.sleep(for: .seconds(1)) }
+        for agent in AgentGuide(home: home, user: AgentGuide.userFolder).updateOutdated() {
+            say("Updated the guide for \(agent.title)")
+        }
+    }
     let afterwards = Afterwards(store: store, workshop: workshop, engine: engine)
     Task(priority: .utility) {
         while true {
