@@ -2,8 +2,10 @@ import BullpenCore
 import BullpenFrames
 import BullpenMac
 import BullpenPrograms
+import CoreGraphics
 import Darwin
 import Foundation
+import ImageIO
 import Testing
 
 @testable import BullpenProtocol
@@ -158,6 +160,203 @@ struct DeskTests {
         }
         #expect(
             try await client.ask(ControlAsk(job: job, action: .cancel, sender: person)).state == .cancelled)
+        try await close()
+    }
+
+    private func copies() throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: home.images.path(percentEncoded: false))
+    }
+
+    @Test("A job shows the newest image that was named for it, and keeps the last 20")
+    func images() async throws {
+        let client = try client()
+        let job = try await client.ask(add("opening")).job
+        #expect(try await client.ask(ShowAsk(job: job)).image == nil)
+        let first = try #require(try await client.ask(ImageAsk.pretend(job, from: me)).image)
+        #expect(first.file == "/projects/one/look.png" && first.width == 3840 && first.height == 2160)
+        #expect(first.bytes == 9_000_000 && first.modifiedAt == Date(timeIntervalSince1970: 1_800_000_000))
+        #expect(first.copyFile.hasPrefix(home.path + "/images/job-\(job)-"))
+        #expect(FileManager.default.contents(atPath: first.copyFile) == tinyPNG)
+        #expect(try await client.ask(StatusAsk()).rendering.first?.image == first)
+        // A time that hasn't come yet would keep it for too long.
+        let later = ImageAsk.pretend(job, from: me, at: Date() + 90 * 86400)
+        #expect(try #require(try await client.ask(later).image).at <= Date() + 1)
+
+        _ = try await client.ask(ControlAsk(job: job, action: .cancel, sender: me))
+        let before = try await client.ask(HistoryAsk()).version
+        for number in 1...20 {
+            _ = try await client.ask(ImageAsk.pretend(job, file: "/look \(number).png", from: me))
+        }
+        let history = try await client.ask(HistoryAsk(since: before))
+        #expect(history.jobs?.first?.image?.file == "/look 20.png", "also after the job has ended")
+        let all = try #require(try await client.ask(ShowAsk(job: job)).details?.images)
+        #expect(all.map(\.file) == (1...20).reversed().map { "/look \($0).png" })
+        #expect(try copies().count == 20 && !FileManager.default.fileExists(atPath: first.copyFile))
+
+        // They leave with their job.
+        #expect(try await client.ask(RemoveAsk(job: job, sender: person)).jobs == 1)
+        #expect(try copies().isEmpty)
+        #expect(try await client.ask(ShowAsk(job: job)).image == nil)
+        let problem = await #expect(throws: Problem.self) {
+            try await client.ask(ImageAsk.pretend(job, from: me))
+        }
+        #expect(problem?.code == .notPossibleNow)
+        try await close()
+    }
+
+    @Test("A list asks once for the images of all its jobs, and reads one for each")
+    func imagesInLists() async throws {
+        let client = try client()
+        mac.state.withLock { $0.hold = .queuePaused }
+        var jobs: [JobID] = []
+        for number in 1...12 {
+            let job = try await client.ask(add("shot \(number)")).job
+            for image in 1...20 {
+                try store.add(.pretend(job, file: "/\(number)-\(image).png"), type: "png", at: Date())
+            }
+            jobs.append(job)
+        }
+        let asked = Shared<[Int]>([])
+        store.watchQuestions { sql, rows in
+            if sql.contains("image") { asked.withLock { $0.append(rows) } }
+        }
+        func rows(_ work: () async throws -> [JobReport]) async throws -> [Int] {
+            asked.withLock { $0 = [] }
+            let images = try await work().map { $0.image?.file }
+            #expect(images.count == 12 && images.allSatisfy { $0?.hasSuffix("-20.png") == true })
+            return asked.withLock { $0 }
+        }
+        #expect(try await rows { try await client.ask(StatusAsk()).line } == [12])
+        #expect(try await rows { try await client.ask(FindAsk(text: "shot")).jobs } == [12])
+        for job in jobs { _ = try await client.ask(ControlAsk(job: job, action: .cancel, sender: me)) }
+        #expect(try await rows { try await client.ask(HistoryAsk()).jobs ?? [] } == [12])
+        // Without the copies, one more question finds what is left of them.
+        try FileManager.default.removeItem(at: home.images)
+        asked.withLock { $0 = [] }
+        #expect(try await client.ask(HistoryAsk()).jobs?.allSatisfy { $0.image == nil } == true)
+        #expect(asked.withLock { $0.count } == 2)
+        try await close()
+    }
+
+    @Test("Whoever may change a job may name its image, and so may the script of the job itself")
+    func rightsToImages() async throws {
+        let client = try client()
+        let job = try await client.ask(add("opening")).job
+        let problem = await #expect(throws: Problem.self) {
+            try await client.ask(ImageAsk.pretend(job, from: codex))
+        }
+        #expect(problem?.code == .needsApproval)
+        #expect(try store.images(of: job).isEmpty)
+        #expect(try await client.ask(ImageAsk.pretend(job, from: person)).image != nil)
+        let missing = await #expect(throws: Problem.self) {
+            try await client.ask(ImageAsk.pretend(JobID(99), from: me))
+        }
+        #expect(missing?.code == .noSuchJob)
+        // This program holds the turn, whatever it calls itself.
+        var ask = TurnAsk(command: ["./look.sh"], directory: "/projects/one", sender: me)
+        (ask.workload, ask.memoryBytes) = (.cpu, 1 << 20)
+        let turn = try await client.ask(ask).job
+        #expect(try await client.ask(ImageAsk.pretend(turn, from: codex)).image != nil)
+        _ = try await client.ask(TurnEndAsk(job: turn, exitCode: 0))
+        await #expect(throws: Problem.self) { try await client.ask(ImageAsk.pretend(turn, from: codex)) }
+        try await close()
+    }
+
+    @Test("Only a small and whole image is kept, and a client can't say where")
+    func imageLimits() async throws {
+        func picture(_ width: Int, _ type: String) throws -> Data {
+            let context = try #require(
+                CGContext(
+                    data: nil, width: width, height: 8, bitsPerComponent: 8, bytesPerRow: 0,
+                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+            let data = NSMutableData()
+            let file = try #require(CGImageDestinationCreateWithData(data, type as CFString, 1, nil))
+            CGImageDestinationAddImage(file, try #require(context.makeImage()), nil)
+            #expect(CGImageDestinationFinalize(file))
+            return data as Data
+        }
+        let client = try client()
+        let job = try await client.ask(add("opening")).job
+        let good = try picture(1600, "public.jpeg")
+        #expect(
+            try await client.ask(ImageAsk.pretend(job, copy: good, from: me)).image?.copyFile.hasSuffix(
+                ".jpg")
+                == true)
+        var padded = good
+        padded.append(Data(count: ImageAsk.mostBytes))
+        for copy in [
+            Data(), Data("#!/bin/sh".utf8), try picture(1601, "public.jpeg"), try picture(8, "public.tiff"),
+            good.prefix(good.count / 2), padded,
+        ] {
+            let problem = await #expect(throws: Problem.self) {
+                try await client.ask(ImageAsk.pretend(job, copy: copy, from: me))
+            }
+            #expect(problem?.code == .badRequest, "\(copy)")
+        }
+        for file in ["look.png", "../look.png", "", "/" + String(repeating: "x", count: 5000)] {
+            await #expect(throws: Problem.self) {
+                try await client.ask(ImageAsk.pretend(job, file: file, from: me))
+            }
+        }
+        #expect(try copies().count == 1)
+        try await close()
+    }
+
+    @Test("Tests of the same thing are found by their name and sender, if there is something to see")
+    func series() async throws {
+        let client = try client()
+        mac.state.withLock { $0.hold = .queuePaused }
+        func job(
+            _ name: String, _ sender: Sender, in folder: String = "/projects/one", frames: Int? = nil,
+            rendered: Int = 0, named: Bool = true
+        ) async throws -> JobID {
+            var ask = add("shot", from: sender)
+            (ask.name, ask.directory, ask.folder) = (name, folder, "/out")
+            ask.frames = frames.map { FrameSet(1...$0) }
+            let id = try await client.ask(ask).job
+            for frame in 0..<rendered {
+                try store.record(
+                    FrameRecord(
+                        job: id, frame: frame + 1, state: .done, files: ["\(frame + 1).png"], attempts: 1,
+                        at: Date()))
+            }
+            if named { _ = try await client.ask(ImageAsk.pretend(id, from: person)) }
+            return id
+        }
+        func series(_ job: JobID) async throws -> [JobID] {
+            try await client.ask(SeriesAsk(job: job)).jobs.map(\.job)
+        }
+        let later = Sender(name: me.name, project: me.project, session: "later")
+        let first = try await job("Look test", me)
+        let second = try await job("look TEST", later)
+        let still = try await job("Look test", me, frames: 1, rendered: 1, named: false)
+        let empty = try await job("Look test", me, named: false)
+        _ = try await job("Look test", me, frames: 5, rendered: 1, named: false)
+        _ = try await job("Look test", me, frames: 5, rendered: 2, named: false)
+        _ = try await job("Another test", me)
+        let others = try await job("Look test", codex)
+        _ = try await job("Look test", Sender(name: me.name, project: "/projects/two"))
+        #expect(try await series(first) == [still, second, first])
+        #expect(try await series(empty) == [still, second, first], "its own image may still come")
+        #expect(try await series(others) == [others])
+        #expect(try await client.ask(SeriesAsk(job: first)).jobs.last?.image != nil)
+
+        let mine = try await job("Look test", person)
+        _ = try await job("Look test", person, in: "/projects/two")
+        let again = try await job("Look test", person)
+        #expect(try await series(mine) == [again, mine])
+
+        _ = try await client.ask(ControlAsk(job: second, action: .cancel, sender: me))
+        _ = try await client.ask(RemoveAsk(job: second, sender: person))
+        #expect(try await series(first) == [still, first])
+        // More than anybody looks through.
+        for _ in 0..<200 {
+            try store.add(
+                .pretend(try store.add(store.job(first)!.request, at: Date()).id), type: "png", at: Date())
+        }
+        let all = try await series(first)
+        #expect(all.count == 200 && !all.contains(first) && all == all.sorted(by: >))
         try await close()
     }
 

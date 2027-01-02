@@ -8,6 +8,7 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 
 - `bullpen wait` takes several jobs. With `--next`, it returns as soon as one of them ends or needs attention.
 - Adding a job warns if the program for its end can't be found or run.
+- Scripts can show an image with their job, whatever renderer they use: `bullpen image look.jpg`.
 
 ### Changed
 

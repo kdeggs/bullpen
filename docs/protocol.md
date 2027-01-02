@@ -48,6 +48,8 @@ Check `code` in programs and show `message` to people. If the service couldn't r
 | `requests` | What waits for the owner of the Mac to decide, and how the last requests were answered. `owned_by` names whoever submitted the job, if it isn't the one who asks |
 | `answer_request` | The owner's answer: `"allows": true` does what was asked for, once |
 | `note` | Change the note a job carries |
+| `image` | Name an image for a job, also after it has ended. See [Images](#images) |
+| `series` | The jobs that are tests of the same thing as `job`, newest first and 200 at most: the same name, whatever its case, from the same sender, or for the owner of the Mac from the same folder. Only those with an `image`, or with one rendered frame to show |
 | `updates` | New versions of Bullpen: this one, the `newest` if it is newer, and how far an update is. `moved_from` and `app_version` say that the app isn't where the service was installed from, or is another version by now. `looks` asks GitHub first. `installs` names the version to install and `calls_off` stops an update that still waits. Both need the owner as `sender`, and `installs` from anybody else becomes a request, with `why` |
 | `settings` | List the settings, or change one with `name` and `value`. Only the owner as `sender` turns on `look-for-updates` or raises `gpu-jobs`. `most` is the highest value that this Mac allows |
 | `prepare_update` | Makes room for another version of the service: nothing starts, renders pause after their frame, and the answer lists in `waits_for` what still has to end. It holds for 15 seconds, so keep asking until the list is empty. `is_called_off` ends it at once |
@@ -71,9 +73,15 @@ The turn belongs to the connection that asked for it, and only that one can use 
 
 A script keeps running while the service restarts, and it keeps its place. Connect again from the same program, name the script again with `turn_started` before you ask for anything else, and send `turn_end` when it has ended. `show` tells you if someone cancelled it meanwhile. If the connection breaks while `turn_checkpoint` waits, connect and ask it again before the script goes on, because another job may have the place by then. If you asked for a turn, or for a step inside a job, and the connection broke before the answer, ask for it again.
 
+### Images
+
+`image` carries the `job`, the absolute path of the `file`, its `width` and `height` in pixels, its size in `bytes`, when it was last saved as `modified_at`, and the time `at` which you name it. The service may not be allowed to open your folder, so send a small copy along in `copy_data`: a JPEG or PNG file in Base64, up to 1,600 pixels on its longer side and 2 MB before encoding.
+
+The service keeps the last 20 images of each job, and 2 GB of small copies for all jobs together. Beyond that, the oldest ones go first, but never the newest one of a job that hasn't ended. If `file`, `bytes` and `modified_at` are those of the newest image of the job, the new one replaces it, so it is safe to ask again when an answer was lost. In every report of a job, `image` is the newest one, with the same fields, except that `copy_file` is the path of the small copy and takes the place of `copy_data`. `details` has all of them in `images`, newest first. To find out whether the file is still the one that was named, compare its size and time with `bytes` and `modified_at`.
+
 ### Who is asking
 
-`add`, `control`, `priority`, `note` and `turn` carry a `sender`: a `name`, and the `project` folder if there is one. The same name in the same project counts as the same sender. Without a project, only the same `session` does. `"is_person": true` stands for the owner of the Mac, who may change every job. This prevents mistakes between agents of one person. It isn't a security barrier.
+`add`, `control`, `priority`, `note`, `image` and `turn` carry a `sender`: a `name`, and the `project` folder if there is one. The same name in the same project counts as the same sender. Without a project, only the same `session` does. `"is_person": true` stands for the owner of the Mac, who may change every job. This prevents mistakes between agents of one person. It isn't a security barrier. A program that runs inside a job can always name an image for that job, whoever its `sender` is.
 
 `control` and `priority` about someone else's job, or going ahead of one, are kept as a request. The service refuses with `needs_approval`, and `request` in the problem is its number. `why` tells the owner the reason. `add` puts the job in its usual place and names the request in the answer. A request ends when its job does, or the job it would go ahead of or stand behind. `status` lists the open ones in `requests`.
 

@@ -285,6 +285,96 @@ final class EndToEndTests: Sendable {
         #expect(result.output == "alive\n" && result.code == 0)
     }
 
+    @Test("A script names an image for its job, and another one after its turn is over")
+    func images() async throws {
+        let bullpen = products.appending(path: "bullpen").path
+        let turn = try await self.bullpen(
+            "turn", "--cpu", "--", "/bin/sh", "-c", "cp one.png look.png && '\(bullpen)' image look.png")
+        #expect(turn.code == 0 && turn.output.hasSuffix("/look.png is now the image of sh.\n"), "\(turn)")
+        let look = try #require(try await self.bullpen("status", "1", "--json").json(JobReport.self).image)
+        #expect(look.file.hasSuffix("/look.png") && look.width == 1 && look.height == 1)
+        #expect(look.original() == .same && FileManager.default.fileExists(atPath: look.copyFile))
+
+        try FileManager.default.copyItem(
+            at: folder.appending(path: "one.png"), to: folder.appending(path: "graded.png"))
+        let after = try await self.bullpen("image", "graded.png", "--job", "1", "--json")
+        #expect(try after.json(JobReport.self).image?.file.hasSuffix("/graded.png") == true)
+        #expect(
+            try await self.bullpen("show", "1", "--json").json(JobReport.self).details?.images?.count == 2)
+        let wait = try await self.bullpen("wait", "1")
+        #expect(
+            wait.code == 0 && wait.output.contains("  Image         ") && wait.output.contains("/graded.png"))
+
+        // A command that Bullpen runs itself doesn't know who submitted it.
+        let run = try await self.bullpen(
+            "run", "--cpu", "--as", "Somebody", "--", "/bin/sh", "-c", "'\(bullpen)' image look.png")
+        #expect(run.code == 0 && run.output.contains("  Image         "), "\(run)")
+    }
+
+    @Test("An image that can't be shown fails for someone who names the job, and never for a script")
+    func notAnImage() async throws {
+        #expect(try await bullpen("turn", "--cpu", "--", "/bin/echo").code == 0)
+        try Data("moov".utf8).write(to: folder.appending(path: "shot.mov"))
+        func isOneLine(_ result: Result, _ words: String) -> Bool {
+            result.code == 0 && result.output.isEmpty && result.aside.contains(words)
+                && result.aside.hasPrefix("Bullpen can't show ") && result.aside.hasSuffix("\n")
+                && result.aside.count(where: \.isNewline) == 1
+        }
+        for (file, words) in [
+            ("render.sh", "can't be read as an image"), ("shot.mov", "is a video"), ("none.png", "no file"),
+        ] {
+            let result = try await bullpen("image", file, "--job", "1")
+            #expect(result.code == 1 && result.aside.contains(words), "\(result)")
+            for more in [[], ["--job", "1"], ["--json"]] {
+                let own = try await bullpen(all: ["image", file] + more, variables: ["BULLPEN_JOB": "1"])
+                #expect(isOneLine(own, words), "\(own)")
+            }
+        }
+        #expect(try await bullpen("image", "one.png", "--job", "99").code == 2)
+        let gone = try await bullpen("image", "one.png", variables: ["BULLPEN_JOB": "99"])
+        #expect(isOneLine(gone, "no job 99"), "\(gone)")
+        #expect(try await bullpen("status", "1", "--json").json(JobReport.self).image == nil)
+
+        // The same script also runs without Bullpen.
+        let nowhere = try await bullpen("image", "one.png")
+        #expect(isOneLine(nowhere, "--job"), "\(nowhere)")
+        let none = ["BULLPEN_HOME": folder.appending(path: "none").path]
+        #expect(try await bullpen("image", "one.png", "--job", "1", variables: none).code == 3)
+        let alone = try await bullpen(
+            "image", "one.png", variables: none.merging(["BULLPEN_JOB": "1"]) { $1 })
+        #expect(isOneLine(alone, "service isn't installed"), "\(alone)")
+    }
+
+    @Test("A turn says its number when it starts the script, and only on standard error")
+    func turnNumber() async throws {
+        let turn = try await bullpen("turn", "--cpu", "--", "/bin/echo", "hello")
+        #expect(turn.code == 0 && turn.output == "hello\n")
+        #expect(turn.aside.contains("Starting job 1: /bin/echo hello\n"), "\(turn)")
+    }
+
+    @Test("A service that doesn't know images yet is called too old")
+    func olderService() async throws {
+        let home = folder.appending(path: "older")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        let listener = try Listener(home.appending(path: "bullpend.sock").path)
+        defer { listener.close() }
+        let answering = Task {
+            for await connection in listener.connections {
+                for try await line in connection.lines {
+                    try await connection.send(
+                        Wire.line(refusing: Wire.id(of: line), because: Problem(.unknownAsk, "What?")))
+                }
+            }
+        }
+        defer { answering.cancel() }
+        let result = try await bullpen(
+            "image", "one.png", "--job", "1", variables: ["BULLPEN_HOME": home.path])
+        #expect(result.code == 1 && result.aside.contains("service is too old"), "\(result)")
+        let own = try await bullpen(
+            "image", "one.png", variables: ["BULLPEN_HOME": home.path, "BULLPEN_JOB": "1"])
+        #expect(own.code == 0 && own.aside.contains("service is too old"), "\(own)")
+    }
+
     @Test("A stale job number doesn't let anything run, with or without the service")
     func staleJob() async throws {
         #expect(try await bullpen("settings", "in-use", "no-limits").code == 0)

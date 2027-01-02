@@ -15,7 +15,8 @@ public struct BullpenCommand: AsyncParsableCommand {
             ShowCommand.self, LogCommand.self, WaitCommand.self, PriorityCommand.self, NoteCommand.self,
             PauseCommand.self, ResumeCommand.self, StopCommand.self, CancelCommand.self, ApproveCommand.self,
             RequestsCommand.self, PresetsCommand.self, PluginsCommand.self,
-            CheckpointCommand.self, MacCommand.self, SettingsCommand.self, FindCommand.self,
+            CheckpointCommand.self, ImageCommand.self, MacCommand.self, SettingsCommand.self,
+            FindCommand.self,
             HistoryCommand.self,
             CheckCommand.self, RerenderCommand.self, MarkCommand.self, SpaceCommand.self, TrashCommand.self,
             ExportCommand.self,
@@ -134,15 +135,18 @@ struct Patience {
     private let least: Int
     /// Whether it waits for as long as the service is installed. macOS starts that one again.
     private let isEndless: Bool
+    /// The most tries, whatever there was.
+    private let limit: Int
 
-    init(least: Int = 0, isEndless: Bool = false) {
+    init(least: Int = 0, isEndless: Bool = false, limit: Int = .max) {
         self.least = least
+        self.limit = limit
         self.isEndless = isEndless
     }
 
     /// How often to try, at one try a second.
     func most(isInstalled: Bool, wasThere: Bool) -> Int {
-        isEndless && isInstalled ? .max : isInstalled || wasThere ? 60 : least
+        min(limit, isEndless && isInstalled ? .max : isInstalled || wasThere ? 60 : least)
     }
 
     mutating func wait(after error: Client.Unreachable, _ style: Style) async throws {
@@ -175,9 +179,11 @@ enum Service {
 
     static func ask<A: Ask>(_ ask: A) async throws -> A.Answer { try await connect().ask(ask) }
 
-    /// Asks again while the service restarts. For questions that change nothing.
-    static func askPatiently<A: Ask>(_ ask: A) async throws -> A.Answer {
-        var patience = Patience()
+    /// Asks again while the service restarts. For questions that change nothing, or nothing more the second time.
+    ///
+    /// - Parameter tries: The most times to ask again, at one a second.
+    static func askPatiently<A: Ask>(_ ask: A, tries: Int = .max) async throws -> A.Answer {
+        var patience = Patience(limit: tries)
         while true {
             do { return try await self.ask(ask) } catch let gone as Client.Unreachable {
                 try await patience.wait(after: gone, .usual(for: STDERR_FILENO))

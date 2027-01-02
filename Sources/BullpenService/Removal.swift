@@ -147,6 +147,7 @@ public enum Removal {
         try deletePlugins(home.plugins)
         try deleteUpdates(home.updates)
         try clear(home.looks) { $0.wholeMatch(of: /[\da-z_.\-]+\.png/) != nil }
+        try deleteImages(home.images)
         try clear(home.feedback) { $0.wholeMatch(of: /\d+\.json/) != nil }
         // The service may run from here, so that it can come back if anything before this fails.
         for name in Versions.folders {
@@ -173,6 +174,15 @@ public enum Removal {
         }
         // Does nothing if something is left in it.
         rmdir(folder.path(percentEncoded: false))
+    }
+
+    /// Leaves the folder alone if it is a link, or something else.
+    private static func deleteImages(_ url: URL) throws {
+        guard let folder = try? ImageFolder(url) else { return }
+        do { for name in try folder.names() { try folder.delete(name) } } catch {
+            throw Database.Failure(message: "The copies of images can't be deleted: \(error)")
+        }
+        try clear(url) { _ in false }
     }
 
     /// A download that was cut short is a folder of its own.

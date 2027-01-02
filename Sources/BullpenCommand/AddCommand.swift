@@ -228,7 +228,11 @@ struct RunCommand: AsyncParsableCommand {
             announce(job)
         }
         let end = try await Follow(job: job.job, sender: new.who.sender, isQuiet: common.json).untilItEnds()
-        if common.json { try printJSON(end) }
+        if common.json {
+            try printJSON(end)
+        } else if end.hasEnded {
+            for line in WaitCommand.image(of: end, .usual()) { Out.line(line) }
+        }
         throw Ended(ExitCode(for: end) ?? .failed)
     }
 }

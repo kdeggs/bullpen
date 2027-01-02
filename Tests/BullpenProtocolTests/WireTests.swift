@@ -10,6 +10,38 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
 /// may break: add fields freely, but never rename or remove one within version 1.
 @Suite("Messages on the wire")
 struct WireTests {
+    @Test("The largest copy of an image fits into a question, however its path is written")
+    func largestImage() throws {
+        let ask = ImageAsk(
+            job: JobID(12), file: "/" + String(repeating: "\u{1}", count: 4095), width: 1, height: 1,
+            bytes: 1, modifiedAt: Date(), at: Date(),
+            copyData: Data(repeating: 0xFF, count: ImageAsk.mostBytes),
+            sender: Sender(name: "Script", project: "/" + String(repeating: "\u{1}", count: 4095)))
+        let line = try Wire.line(asking: ask, id: 1)
+        #expect(line.count < Wire.longestLine)
+        #expect(try Wire.ask(ImageAsk.self, from: line).copyData == ask.copyData)
+    }
+
+    @Test("The copy of an image travels as its contents, and comes back as a path")
+    func image() throws {
+        let added = Date(timeIntervalSince1970: 1_800_000_000)
+        let ask = ImageAsk(
+            job: JobID(12), file: "/a.png", width: 4, height: 2, bytes: 9, modifiedAt: added, at: added,
+            copyData: Data("x".utf8), sender: Sender(name: "Script"))
+        let time = #""2027-01-15T08:00:00Z""#
+        #expect(
+            text(try Wire.line(asking: ask, id: 1))
+                == #"{"ask":"image","id":1,"v":"1.2","with":{"at":\#(time),"bytes":9,"copy_data":"eA==","#
+                + #""file":"/a.png","height":2,"job":12,"modified_at":\#(time),"sender":{"name":"Script"},"width":4}}"#
+        )
+        let image = JobImage(
+            file: "/a.png", copyFile: "/b.png", width: 4, height: 2, at: added, bytes: 9, modifiedAt: added)
+        #expect(
+            text(try Wire.line(answering: 1, with: image))
+                == #"{"answer":{"at":\#(time),"bytes":9,"copy_file":"/b.png","file":"/a.png","height":2,"#
+                + #""modified_at":\#(time),"width":4},"id":1,"v":"1.2"}"#)
+    }
+
     private let added = Date(timeIntervalSince1970: 1_800_000_000)
 
     private func job(_ state: JobReport.State, ended: Bool = false) -> JobReport {

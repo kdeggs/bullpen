@@ -61,6 +61,9 @@ final class Database {
 
     deinit { sqlite3_close(handle) }
 
+    /// For tests: every question, and how many rows came back.
+    var onAnswer: ((_ sql: String, _ rows: Int) -> Void)?
+
     var lastID: Int { Int(sqlite3_last_insert_rowid(handle)) }
 
     @discardableResult
@@ -83,7 +86,9 @@ final class Database {
         while true {
             switch sqlite3_step(prepared) {
             case SQLITE_ROW: rows.append(row(prepared))
-            case SQLITE_DONE: return rows
+            case SQLITE_DONE:
+                onAnswer?(sql, rows.count)
+                return rows
             default: throw failure()
             }
         }

@@ -172,6 +172,18 @@ func waitUntil(_ what: String, _ condition: () async throws -> Bool) async throw
 /// Long enough for anything wrong to happen.
 func settle() async throws { try await Task.sleep(for: .milliseconds(100)) }
 
+extension ImageAsk {
+    /// - Parameter copy: Without one, it is a whole PNG image.
+    static func pretend(
+        _ job: JobID, file: String = "/projects/one/look.png", copy: Data = tinyPNG,
+        from sender: Sender = Sender(name: "Script", project: "/projects/one"), at: Date = Date()
+    ) -> ImageAsk {
+        ImageAsk(
+            job: job, file: file, width: 3840, height: 2160, bytes: 9_000_000,
+            modifiedAt: Date(timeIntervalSince1970: 1_800_000_000), at: at, copyData: copy, sender: sender)
+    }
+}
+
 /// The smallest valid PNG: one gray pixel.
 let tinyPNG = Data(
     base64Encoded:

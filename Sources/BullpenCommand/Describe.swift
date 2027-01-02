@@ -39,6 +39,16 @@ enum Describe {
         }
     }
 
+    /// Where the image of a job is, and the small copy if the file isn't the one any more that was named.
+    static func image(_ image: JobImage) -> String {
+        let small = "Small copy: \(image.copyFile.tilde)"
+        return switch image.original() {
+        case .same, .unknown: image.file.tilde
+        case .replaced: "\(image.file.tilde), replaced since then. \(small)"
+        case .gone: "\(image.file.tilde), no longer there. \(small)"
+        }
+    }
+
     /// How a job ended, as one line.
     static func end(_ job: JobReport, _ style: Style) -> String {
         let took = job.took.map { " in \(Words.length($0))" } ?? ""

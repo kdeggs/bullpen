@@ -26,7 +26,7 @@ struct StoreTests {
 
     @Test(
         "A queue file from any version before keeps its jobs, and learns what is new",
-        arguments: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+        arguments: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
     func olderFile(version: Int) throws {
         let file = folder.appending(path: "bullpen.sqlite").path
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -35,15 +35,19 @@ struct StoreTests {
         }
         do {
             let old = try Database(path: file)
-            try old.run("DROP TABLE request")
-            try old.run(
-                """
-                CREATE TABLE request (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT, state TEXT NOT NULL, kind TEXT NOT NULL,
-                    job INTEGER NOT NULL REFERENCES job (id) ON DELETE CASCADE, placement TEXT,
-                    ahead INTEGER, sender TEXT NOT NULL, why TEXT, at REAL NOT NULL, answeredAt REAL, frames TEXT)
-                """)
-            try old.run("CREATE INDEX requestState ON request (state, id)")
+            try old.run("DROP TABLE image")
+            if version < 11 {
+                try old.run("DROP TABLE request")
+                try old.run(
+                    """
+                    CREATE TABLE request (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT, state TEXT NOT NULL, kind TEXT NOT NULL,
+                        job INTEGER NOT NULL REFERENCES job (id) ON DELETE CASCADE, placement TEXT,
+                        ahead INTEGER, sender TEXT NOT NULL, why TEXT, at REAL NOT NULL, answeredAt REAL,
+                        frames TEXT)
+                    """)
+                try old.run("CREATE INDEX requestState ON request (state, id)")
+            }
             if version >= 7 {
                 try old.run(
                     "INSERT INTO request (id, state, kind, job, sender, at, frames) VALUES (7, 'open', 'rerender', 1, ?, 5, '1-3')",
@@ -71,6 +75,9 @@ struct StoreTests {
         }
         let store = try Store(folder: folder)
         #expect(try store.queue().count == 1)
+        #expect(try store.image(of: JobID(1)) == nil)
+        try store.add(.pretend(JobID(1)), type: "png", at: now)
+        #expect(try store.image(of: JobID(1))?.file == "/projects/one/look.png")
         try store.record(gpuReset: now)
         try store.record(gpuReset: now)
         #expect(try store.gpuResets() == [now] && store.presets().isEmpty)

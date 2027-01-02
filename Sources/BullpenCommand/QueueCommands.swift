@@ -130,6 +130,7 @@ struct ShowCommand: AsyncParsableCommand {
         field("Note", job.note)
         field("Command", quoted(job.command))
         field("Output folder", job.folder?.tilde)
+        field("Image", job.image.map(Describe.image))
         if let details = job.details {
             let left = details.bytesLeft.flatMap { $0 > 0 ? ", about \(Words.disk($0)) to come" : nil }
             field("Size", details.bytes.map { Words.disk($0) + (left ?? "") })
@@ -448,6 +449,7 @@ struct WaitCommand: AsyncParsableCommand {
         if let folder = job.folder {
             lines.append("  \(style.dim("Output folder".padded(14)))\(folder.tilde)")
         }
+        if job.hasEnded { lines += image(of: job, style) }
         if job.state == .needsApproval {
             lines.append("  \(style.dim("Approve".padded(14)))bullpen approve \(job.job)")
         }
@@ -456,6 +458,10 @@ struct WaitCommand: AsyncParsableCommand {
         }
         if job.state == .failed { lines.append("  \(style.dim("Log".padded(14)))bullpen log \(job.job)") }
         return lines.joined(separator: "\n")
+    }
+
+    static func image(of job: JobReport, _ style: Style) -> [String] {
+        job.image.map { ["  \(style.dim("Image".padded(14)))\(Describe.image($0))"] } ?? []
     }
 
     static func stillRunning(

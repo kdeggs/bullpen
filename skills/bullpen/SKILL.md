@@ -56,6 +56,10 @@ The service runs the job, so it continues even after your session ends.
 
 If your script runs with `bullpen turn` and renders several frames, call `bullpen checkpoint` between them. It returns right away, unless a quick job is waiting to run in between. If it returns 6, the job was cancelled and your script should stop.
 
+## A script that makes an image
+
+Once your script has saved an image, such as a look test, it can call `bullpen image look.jpg` to show it with the job. If that isn't possible, the command says why and still returns 0, so it never makes the script fail. After `bullpen turn` has returned, add the number of the job, as in `bullpen image graded.jpg --job 12`. `bullpen turn` prints that number on standard error when it starts the script, as in `Starting job 12: ./render.sh`, and the script has it in the variable `BULLPEN_JOB`.
+
 ## Picking up work
 
 1. **Find the job.** `bullpen status` lists the queue, and `bullpen show <job>` has the note, command, folder and progress of one job. `bullpen history` finds older ones, as in `bullpen history opening --failed`.

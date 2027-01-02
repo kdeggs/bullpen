@@ -368,6 +368,34 @@ struct WordingTests {
                 == "Job 13.  Completed. Title card.\nWait for the rest:  bullpen wait 12 14 --next")
     }
 
+    @Test("The image of a job is its file, or the small copy once that isn't the same any more")
+    func image() throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "bullpen-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data("first".utf8).write(to: file)
+        let facts = try #require(JobImage.look(at: file.path))
+        // The way it arrives in a message, to the second.
+        let saved = Date(timeIntervalSince1970: facts.modifiedAt.timeIntervalSince1970.rounded(.down))
+        let image = JobImage(
+            file: file.path, copyFile: "/copies/job-12-1.jpg", width: 1, height: 1, at: added,
+            bytes: facts.bytes,
+            modifiedAt: saved)
+        let done = job(.finished) { $0.image = image }
+        func line(_ text: String) -> Substring? {
+            text.split(separator: "\n").first { $0.hasPrefix("  Image") }
+        }
+        let path = file.path.tilde
+        #expect(line(ShowCommand.text(done, plain)) == "  Image         \(path)")
+        #expect(line(WaitCommand.text(done, plain)) == "  Image         \(path)")
+        #expect(line(WaitCommand.text(job(.paused) { $0.image = image }, plain)) == nil)
+        let small = "Small copy: /copies/job-12-1.jpg"
+        try Data("second".utf8).write(to: file)
+        #expect(
+            line(ShowCommand.text(done, plain)) == "  Image         \(path), replaced since then. \(small)")
+        try FileManager.default.removeItem(at: file)
+        #expect(line(ShowCommand.text(done, plain)) == "  Image         \(path), no longer there. \(small)")
+    }
+
     @Test("What usually comes next is there to copy, for every state")
     func next() {
         func next(_ state: JobReport.State) -> [String] { ShowCommand.next(for: job(state)).map(\.1) }
@@ -908,5 +936,6 @@ struct PatienceTests {
         #expect(standing.most(isInstalled: false, wasThere: true) == 60)
         #expect(Patience().most(isInstalled: true, wasThere: true) == 60)
         #expect(Patience(least: 10).most(isInstalled: false, wasThere: false) == 10)
+        #expect(Patience(limit: 2).most(isInstalled: true, wasThere: true) == 2)
     }
 }

@@ -135,7 +135,10 @@ do {
     Task(priority: .utility) {
         while true {
             try? await Task.sleep(for: .seconds(3600))
-            if !(isOnTrial && versions.isOnTrial) { await engine.clearReplaced() }
+            if !(isOnTrial && versions.isOnTrial) {
+                await engine.clearReplaced()
+                await engine.tidyImages()
+            }
         }
     }
     Task {

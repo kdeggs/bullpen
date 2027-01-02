@@ -315,6 +315,7 @@ A crash at any point leaves either a finished frame or none. After a restart, Bu
 | Queue, history and settings | `~/Library/Application Support/Bullpen`, open only to the owner. It stops growing with old jobs: two weeks after one has ended, the small pictures go that the checks compare. Opening the job makes them again from its frames, as long as those are still there. Render times and logs stay |
 | A job's log, and what its program printed | With the queue. A drive that is full or gone can't hold up a log, and no file of yours is touched |
 | Frames being rendered, and replaced frames | A hidden `.bullpen` folder in the output folder |
+| Small copies of the images that scripts named for their jobs | `~/Library/Application Support/Bullpen/images`, the last 20 of each job and up to 2 GB for all jobs together. Beyond that, the oldest go first, but never the newest one of a job that hasn't ended. They also go when their job is removed from the history |
 | Job settings kept with a project | `bullpen.json`, only if someone makes one |
 | Feedback drafts | `~/Library/Application Support/Bullpen/feedback` |
 | The service, and the version before while a new one is tried | With the queue |
@@ -323,7 +324,7 @@ A crash at any point leaves either a finished frame or none. After a restart, Bu
 | Plug-ins, copied from the folder they were added from | With the queue |
 | A copy of the queue | With the queue, while a new version is tried |
 
-**Uninstalling** removes all of it: the service, the app, the command, the queue with its history and logs, the plug-ins, the settings and the drafts. It refuses while jobs haven't ended, unless the owner says that they may be cancelled. Rendered frames stay, and so do replaced frames and ones that never got into place, with a note where they are. Files that aren't from Bullpen are never touched.
+**Uninstalling** removes all of it: the service, the app, the command, the queue with its history and logs, the copies of images, the plug-ins, the settings and the drafts. It refuses while jobs haven't ended, unless the owner says that they may be cancelled. Rendered frames stay, and so do replaced frames and ones that never got into place, with a note where they are. Files that aren't from Bullpen are never touched.
 
 A job saves its command, its folder, `PATH` and the variables its sender names. It never saves the sender's whole environment, which often holds passwords and keys.
 
@@ -364,6 +365,7 @@ The `bullpen` command is an equal way in, for people, scripts and AI agents. It 
 | `bullpen history` | Every job that has ended, by result, sender or words. `--remove` and `--remove-before` take jobs off the lists, and their frames stay |
 | `bullpen agents` | Which AI agents know the guide. `on` and `off` add and remove it |
 | `bullpen checkpoint` | Called by a script between its frames, to allow a break there |
+| `bullpen image <file>` | Called by a script to show an image with its job. If that fails, it says why and returns 0, so that a good render doesn't count as failed. With `--job` it also works from outside the job or after it has ended, and returns the usual codes there |
 | `bullpen feedback` | Save a draft about a missing feature, for the owner to review and post. Without options, it lists the drafts |
 
 - **Readable by default, JSON on request.** Add `--json` to any command that reports something.

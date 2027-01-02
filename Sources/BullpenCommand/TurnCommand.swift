@@ -101,7 +101,7 @@ struct TurnCommand: AsyncParsableCommand {
     }
 
     private static func perform(_ command: [String], in turn: Turn, _ style: Style) async throws {
-        Out.aside("\(style.good("Starting")) \(style.dim(ShowCommand.quoted(command)))")
+        Out.aside("\(style.good("Starting job \(turn.job):")) \(style.dim(ShowCommand.quoted(command)))")
         let began = Date()
         let script: Script
         do { script = try Script(command, job: turn.job) } catch let failure as Script.Failure {

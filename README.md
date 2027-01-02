@@ -74,6 +74,8 @@ If you already have a render script, put `bullpen turn --` in front of it. Bullp
 bullpen turn -- ./render.sh
 ```
 
+To show an image with its job, the script can call `bullpen image look.jpg` after it has saved one.
+
 The first time a job needs a folder such as Documents, macOS asks you whether Bullpen may open it.
 
 If Bullpen knows how to render a single frame, it can pause between frames, resume later and retry just the frames that failed. Blender works this way without any setup. For any other renderer, tell it the frame range and the command for one frame:

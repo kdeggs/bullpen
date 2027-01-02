@@ -54,6 +54,8 @@ public struct JobReport: Codable, Hashable, Sendable {
     /// Of all finished frames.
     public var secondsPerFrame: Double?
     public var latestFrame: LatestFrame?
+    /// The newest one that its script has named.
+    public var image: JobImage?
     /// Where it stands in line, unless Bullpen decides.
     public var placement: Placement?
     /// It goes on only when somebody does something: approves it, or resumes it. Anything else it waits for, such as
@@ -213,6 +215,8 @@ extension JobReport {
             }
         }
 
+        /// All that its script has named, the newest first. The service keeps the last 20.
+        public var images: [JobImage]?
         public var current: Current?
         /// Finished frames that render again. Until then, the version before is there.
         public var framesAgain: FrameSet?
