@@ -6,10 +6,12 @@ public enum ExitCode: Int32, Sendable, CaseIterable {
     case serviceUnreachable = 3
     case needsApproval = 4
     case stillRunning = 5
+    /// Also from `bullpen turn`, if the job was cancelled before the script could start.
     case cancelled = 6
     /// It goes on only when somebody does something, such as resuming it.
     case needsSomeone = 7
-    /// Only from `bullpen turn`, which otherwise returns whatever the caller's own command returned.
+    /// Only from `bullpen turn`, if Bullpen itself is the problem. A caller may go on without Bullpen then, so a
+    /// cancelled job never ends with this. Otherwise `turn` returns whatever the caller's own command returned.
     case turnFailed = 125
 
     /// How `bullpen wait` ends for a job like this, or `nil` if it should keep waiting.

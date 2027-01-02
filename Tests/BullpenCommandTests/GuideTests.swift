@@ -71,6 +71,10 @@ struct GuideTests {
         #expect(
             GuideCommand.file.contains(
                 "exit code \(ExitCode.serviceUnreachable.rawValue), or \(ExitCode.turnFailed.rawValue)"))
+        #expect(
+            GuideCommand.file.contains(
+                "returns \(ExitCode.cancelled.rawValue) and says that the job was cancelled before it started"
+            ))
     }
 }
 
