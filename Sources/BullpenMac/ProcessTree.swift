@@ -8,7 +8,7 @@ public struct ProcessTree: Sendable {
 
     /// Who of them is running now. Look now and then, because a program that starts another one and ends in between two
     /// looks takes the trace with it.
-    public mutating func alive() -> Set<ProcessIdentity> { alive(in: ProcessTable.now()) }
+    public mutating func alive() -> Set<ProcessIdentity> { alive(in: ProcessTable.family()) }
 
     mutating func alive(in table: ProcessTable?) -> Set<ProcessIdentity> {
         // Without an answer, everybody known counts as running.

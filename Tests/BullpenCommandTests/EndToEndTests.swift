@@ -53,6 +53,7 @@ final class EndToEndTests: Sendable {
             "BULLPEN_TEST_FEED": folder.appending(path: "feed").absoluteString,
             // Room for several, whatever Mac this is.
             "BULLPEN_TEST_GPU_JOBS": "8", "BULLPEN_TEST_LEAST_MEMORY": "0",
+            "BULLPEN_TEST_GRACE": "1",
         ].merging(more) { $1 }
     }
     private func start(
@@ -476,6 +477,157 @@ final class EndToEndTests: Sendable {
         #expect(result.code != 0 && result.output.isEmpty)
         #expect(!renderer())
         #expect(try await bullpen("status", "1", "--json").json(JobReport.self).state == .cancelled)
+    }
+
+    /// Starts a turn in the background, at the head of a process group of its own. What it prints goes to `<name>.out`,
+    /// and what it says itself to `<name>.aside`.
+    private func startTurn(
+        _ name: String, _ options: [String], _ script: String, variables: [String: String] = [:]
+    ) throws -> Process {
+        let turn = Process()
+        turn.executableURL = products.appending(path: "bullpen")
+        turn.arguments = ["turn", "--memory", "1MB"] + options + ["--", "/bin/sh", "-c", script]
+        turn.environment = environment(variables)
+        turn.currentDirectoryURL = folder
+        for end in ["out", "aside"] {
+            FileManager.default.createFile(
+                atPath: folder.appending(path: "\(name).\(end)").path, contents: nil)
+        }
+        turn.standardOutput = FileHandle(forWritingAtPath: folder.appending(path: "\(name).out").path)
+        turn.standardError = FileHandle(forWritingAtPath: folder.appending(path: "\(name).aside").path)
+        try turn.run()
+        return turn
+    }
+
+    private func text(_ file: String) -> String {
+        (try? String(contentsOf: folder.appending(path: file), encoding: .utf8)) ?? ""
+    }
+
+    private func wait(
+        _ what: Comment, seconds: Double = 20, until isSo: () async throws -> Bool
+    ) async throws {
+        let end = ContinuousClock.now + .seconds(seconds)
+        while try await !isSo() {
+            try #require(ContinuousClock.now < end, what)
+            try await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    /// A program that only SIGINT and SIGKILL end. It writes its number to the file `helper`.
+    private static let helper = """
+        /usr/bin/perl -e '$SIG{TERM} = $SIG{HUP} = "IGNORE"; $SIG{INT} = "DEFAULT"; open(F, ">", "helper.new"); \
+        print F $$; close(F); rename("helper.new", "helper"); exec("/bin/sleep", "100")'
+        """
+    private func helper() async throws -> ProcessIdentity {
+        try await wait("The helper didn't start") { !text("helper").isEmpty }
+        return try #require(Int32(text("helper")).flatMap { ProcessTable.identity(of: $0) })
+    }
+    private func isRunning(_ program: ProcessIdentity) -> Bool {
+        ProcessTable.identity(of: program.pid) == program
+    }
+
+    enum Target: CaseIterable { case turn, step, groupWithStep }
+
+    @Test("A turn that is told to end stops what its script leaves behind, and only then its place is free")
+    func toldToEnd() async throws {
+        // At the same time, each with a service of its own, because most of it is waiting.
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for target in Target.allCases {
+                group.addTask { try await EndToEndTests().tellToEnd(target) }
+            }
+            group.addTask { try await EndToEndTests().tellTwice() }
+            group.addTask { try await EndToEndTests().leaveInPeace() }
+            try await group.waitForAll()
+        }
+    }
+
+    /// The next GPU job starts only once the helper is gone.
+    private func tellToEnd(_ target: Target) async throws {
+        let bullpen = products.appending(path: "bullpen").path
+        try Data("\(Self.helper) & wait\n".utf8).write(to: folder.appending(path: "leave.sh"))
+        // The service looks every 3 seconds who still runs. For the step it has to find this `turn` then.
+        let grace = target == .groupWithStep ? 6 : 1
+        let first = try startTurn(
+            "first", [target == .turn ? "--gpu" : "--cpu"],
+            target == .turn
+                ? ". ./leave.sh"
+                : """
+                '\(bullpen)' turn --gpu -- /bin/sh leave.sh & echo $! > step; wait $!; echo "code $?"
+                '\(bullpen)' turn --gpu -- /bin/echo later
+                """, variables: ["BULLPEN_TEST_GRACE": "\(grace)"])
+        let helper = try await helper()
+        defer { if isRunning(helper) { kill(helper.pid, SIGKILL) } }
+        let next = try startTurn(
+            "next", ["--gpu"], "kill -0 \(helper.pid) 2>/dev/null && echo beside || echo alone")
+        // A signal to the group can end the script first, so the helper has to be seen before.
+        try await Task.sleep(for: .seconds(target == .groupWithStep ? 2.5 : 1))
+        #expect(next.isRunning && text("next.out").isEmpty)
+        switch target {
+        case .turn: for signal in [SIGTERM, SIGHUP] { kill(first.processIdentifier, signal) }
+        case .step: kill(try #require(Int32(text("step").dropLast())), SIGTERM)
+        case .groupWithStep:
+            try #require(getpgid(first.processIdentifier) == first.processIdentifier)
+            kill(-first.processIdentifier, SIGTERM)
+        }
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(isRunning(helper) && first.isRunning, "\(target): it has a moment to end on its own")
+        try await wait("The turns didn't end") { !first.isRunning && !next.isRunning }
+        #expect(!isRunning(helper), "\(target)")
+        #expect(text("next.out") == "alone\n", "\(target)")
+        #expect(text("first.aside").contains("Bullpen stops them in \(grace) s"), "\(text("first.aside"))")
+        if target == .step {
+            #expect(first.terminationStatus == 0 && text("first.out") == "code 143\nlater\n")
+        } else {
+            #expect(first.terminationReason == .uncaughtSignal)
+            #expect([SIGTERM, SIGHUP].contains(first.terminationStatus))
+        }
+    }
+
+    /// The place outlasts a restart of the service. A cancellation or another signal cuts the wait for a helper short.
+    private func tellTwice() async throws {
+        let first = try startTurn(
+            "first", ["--cpu"], "\(Self.helper) & wait", variables: ["BULLPEN_TEST_GRACE": "60"])
+        let helper = try await helper()
+        defer { if isRunning(helper) { kill(helper.pid, SIGKILL) } }
+        try FileManager.default.removeItem(at: folder.appending(path: "helper"))
+        let second = try startTurn(
+            "second", ["--cpu"], "\(Self.helper) & wait", variables: ["BULLPEN_TEST_GRACE": "60"])
+        let other = try await self.helper()
+        defer { if isRunning(other) { kill(other.pid, SIGKILL) } }
+        try await Task.sleep(for: .milliseconds(500))
+        for turn in [first, second] { kill(turn.processIdentifier, SIGTERM) }
+        try await Task.sleep(for: .seconds(1))
+        kill(service.processIdentifier, SIGKILL)
+        let next = Process()
+        try start(next)
+        defer { next.terminate() }
+        // Longer than a service waits for word about a script that is gone.
+        try await Task.sleep(for: .seconds(7))
+        for job in ["1", "2"] {
+            #expect(try await bullpen("status", job, "--json").json(JobReport.self).state == .rendering)
+        }
+        #expect(isRunning(helper) && isRunning(other))
+        #expect(try await bullpen("cancel", "1", "--as", "Script").code == 0)
+        kill(second.processIdentifier, SIGTERM)
+        try await wait("The turns didn't end", seconds: 8) { !first.isRunning && !second.isRunning }
+        #expect(!isRunning(helper) && !isRunning(other))
+        #expect(try await bullpen("status", "1", "--json").json(JobReport.self).state == .cancelled)
+        #expect(try await bullpen("status", "2", "--json").json(JobReport.self).state == .failed)
+    }
+
+    /// A script may take its time after the signal, and one whose turn wasn't told to end may leave something running.
+    private func leaveInPeace() async throws {
+        let patient = try startTurn(
+            "patient", ["--cpu"], "trap 'echo told' TERM; (sleep 3; echo rendered) & wait; wait; exit 3")
+        let generous = try startTurn("generous", ["--cpu"], "\(Self.helper) & sleep 1; exit 4")
+        let helper = try await helper()
+        defer { kill(helper.pid, SIGKILL) }
+        try await Task.sleep(for: .milliseconds(500))
+        kill(patient.processIdentifier, SIGTERM)
+        try await wait("The turns didn't end") { !patient.isRunning && !generous.isRunning }
+        #expect(patient.terminationStatus == 3 && text("patient.out") == "told\nrendered\n")
+        #expect(generous.terminationStatus == 4 && isRunning(helper))
+        #expect(!(text("patient.aside") + text("generous.aside")).contains("still running"))
     }
 
     @Test("A script goes on while the service restarts, and its end is still on record")

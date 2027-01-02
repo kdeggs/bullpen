@@ -30,7 +30,9 @@ struct Steps {
     private var unheard: Set<ProcessIdentity> = []
 
     var isEmpty: Bool { running.isEmpty && waiting.isEmpty }
-    var programs: Set<ProcessIdentity> { Set(running.values.joined().map(\.program)) }
+    /// Everybody who shows that a step still runs: its program, and the `bullpen turn` around it, which may still have to
+    /// stop what that program left behind.
+    var programs: Set<ProcessIdentity> { Set(running.values.joined().flatMap { [$0.program, $0.caller] }) }
 
     mutating func wait(_ step: Waiting, for job: JobID) { waiting[job, default: []].append(step) }
 

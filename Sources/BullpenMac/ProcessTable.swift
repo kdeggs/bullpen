@@ -152,6 +152,17 @@ extension ProcessTable {
         return ProcessTable(list.compactMap { read($0, buffer: buffer) })
     }
 
+    /// Only who runs and who started whom, which takes a small part of the time that `now()` does.
+    static func family() -> ProcessTable? {
+        list().map { list in
+            ProcessTable(
+                list.filter { Int32($0.kp_proc.p_stat) != SZOMB }.map {
+                    RunningProcess(
+                        identity: identity($0), parent: $0.kp_eproc.e_ppid, group: $0.kp_eproc.e_pgid)
+                })
+        }
+    }
+
     /// Which run of a program has this number right now. Nil if there is none, or if it has exited.
     public static func identity(of pid: Int32) -> ProcessIdentity? { entry(of: pid).map(identity) }
 

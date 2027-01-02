@@ -416,7 +416,7 @@ public actor Engine {
     /// Forgets the left-over programs that are gone.
     private func letGo(_ reading: MacReading, askedAbout before: Set<ProcessIdentity>) {
         let gone = before.subtracting(reading.stillRunning)
-        for id in steps.end({ gone.contains($0.program) }) { record(id) }
+        for id in steps.end({ gone.contains($0.program) && gone.contains($0.caller) }) { record(id) }
         for (id, left) in leftOver where left.goneSince != nil && reading.stillRunning.contains(left.program)
         {
             leftOver[id]!.goneSince = nil
