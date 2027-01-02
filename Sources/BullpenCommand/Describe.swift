@@ -15,7 +15,7 @@ enum Describe {
         switch job.state {
         case .rendering: sentences.append("It is starting now.")
         case .waiting: sentences.append((job.reason ?? "It is waiting") + ".")
-        case .held: sentences.append("It's on hold. To start it:  bullpen resume \(job.job)")
+        case .held: sentences.append("It's on hold.")
         default: break
         }
         if let request = job.request {
@@ -26,6 +26,8 @@ enum Describe {
         if let left = job.timeLeft {
             sentences.append("Estimated \(Reading.timeLeft(left)), \(Reading.basis(left.basedOn)).")
         }
+        // At the end, so that nothing runs into the command.
+        if job.state == .held { sentences.append("To start it:  bullpen resume \(job.job)") }
         return sentences.joined(separator: " ")
     }
 

@@ -22,7 +22,14 @@ struct TurnCommand: AsyncParsableCommand {
             \(Script.grace.components.seconds) seconds after it ends, they are stopped before this command returns.
             """)
 
-    @Option(name: .long, help: "Name of the job. Defaults to the name of the script.") var name: String?
+    @Option(
+        name: .long,
+        help:
+            "Name of the job. Defaults to the name of the script. Versions of one image with the same name can be compared in the app."
+    )
+    var name: String?
+    @Option(name: .long, help: "A note on the job, such as what is different in this version.") var note:
+        String?
     @Option(name: .long, help: "Estimated duration, such as 40s or 2h, if you know it.") var estimate: String?
     @Option(name: .long, help: "Memory the job needs, such as 18GB, if you know it.") var memory: String?
     @Option(name: .long, help: "Start only after this job has ended. Repeat for multiple jobs.") var after:
@@ -49,7 +56,7 @@ struct TurnCommand: AsyncParsableCommand {
         let command = CommandLineText.found(command, path: ProcessInfo.processInfo.environment["PATH"] ?? "")
         var ask = TurnAsk(
             command: command, directory: FileManager.default.currentDirectoryPath, sender: who.sender)
-        ask.name = name
+        (ask.name, ask.note) = (name, note)
         ask.expectedSeconds = try estimate.map(seconds)
         ask.memoryBytes = try typed { try memory.map(JobOptions.memory) }
         ask.waitsFor = after.isEmpty ? nil : after.map { JobID($0) }

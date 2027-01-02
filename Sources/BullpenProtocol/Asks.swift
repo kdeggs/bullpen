@@ -79,6 +79,13 @@ public struct Sender: Codable, Hashable, Sendable {
         guard name == other.name, project == other.project else { return false }
         return project != nil || (session != nil && session == other.session)
     }
+    /// What to call the sender of another job. Someone with the same name hears where that one works.
+    public func words(for other: Sender) -> String {
+        guard name == other.name, project != other.project, let project = other.project else {
+            return other.name
+        }
+        return "\(other.name) in \(project)"
+    }
 }
 
 public struct AddAsk: Ask {
@@ -370,6 +377,7 @@ public struct TurnAsk: Ask {
     public var directory: String
     public var sender: Sender
     public var name: String?
+    public var note: String?
     public var workload: Workload?
     public var memoryBytes: Int64?
     public var expectedSeconds: Double?

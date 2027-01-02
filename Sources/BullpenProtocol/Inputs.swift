@@ -61,8 +61,11 @@ extension Reading {
         }
         return lines(job.details?.filesChanged ?? [], since: job.addedAt, start: start) { change in
             guard let saved = change.savedAt else { return gone(change) }
+            let (again, added) = (at(saved), at(job.addedAt))
             return saved > job.addedAt
-                ? "\(change.name) was saved \(at(saved)), after the job was added \(at(job.addedAt))"
+                ? again == added
+                    ? "\(change.name) was saved again after the job was added \(added)"
+                    : "\(change.name) was saved \(again), after the job was added \(added)"
                 : "\(isOther(change)). It was last saved \(at(saved))"
         }
     }

@@ -59,7 +59,7 @@ public enum Reading {
     }
 
     public static func timeLeft(_ left: TimeLeft) -> String {
-        Words.range(left.leastSeconds, left.mostSeconds)
+        left.mostSeconds < 0.5 ? "under 1 s" : Words.range(left.leastSeconds, left.mostSeconds)
     }
 
     /// Render engines the way their own program spells them, and not the way its scripts do.

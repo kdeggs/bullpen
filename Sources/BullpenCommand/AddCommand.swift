@@ -94,8 +94,11 @@ struct InputOption: ParsableArguments {
 
 /// What `add` and `run` have in common.
 struct NewJob: ParsableArguments {
-    @Option(name: .long, help: "Name of the job. Defaults to the name of the scene or script.") var name:
-        String?
+    @Option(
+        name: .long,
+        help:
+            "Name of the job. Defaults to the name of the scene or script. Versions of one image with the same name can be compared in the app."
+    ) var name: String?
     @OptionGroup var render: RenderOptions
     @OptionGroup var inputs: InputOption
     @Option(name: .long, help: "Start with the options of this preset. See: bullpen presets") var preset:
