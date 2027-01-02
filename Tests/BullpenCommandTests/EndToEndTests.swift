@@ -185,6 +185,59 @@ final class EndToEndTests: Sendable {
         #expect(try await bullpen("status", variables: ["BULLPEN_HOME": "/tmp/bullpen-none"]).code == 3)
     }
 
+    @Test("A wait for several jobs returns once all of them are over, or with --next after the first")
+    func waitForSeveral() async throws {
+        func add(_ name: String, _ frames: String, _ more: String...) async throws -> String {
+            let add = ["add", "--cpu", "--memory", "1MB", "--name", name, "--to", name, "--frames", frames]
+            let result = try await bullpen(
+                all: add + more + ["--json", "--", "./render.sh", "{frame}", "{into}", "0.3"])
+            return "\(try result.json(JobReport.self).job)"
+        }
+        let (long, short) = (try await add("long", "1-200"), try await add("short", "1"))
+        let first = try await bullpen("wait", long, short, long, "--next", "--timeout", "30s")
+        #expect(first.code == 0 && first.output.contains("short, 1 frame"), "\(first)")
+        #expect(!first.output.contains("long") && first.output.contains("bullpen wait \(long) --timeout 30s"))
+        let object = try await bullpen("wait", long, short, "--next", "--json").json(WaitCommand.Several.self)
+        #expect(object.jobs.map(\.name) == ["short"] && object.waiting.map(\.description) == [long])
+
+        let late = try await bullpen("wait", short, long, "--timeout", "1s")
+        #expect(late.code == 5 && late.output.contains("1 of 2 jobs has ended"), "\(late)")
+        #expect(late.output.contains("Job \(long) is rendering"))
+        #expect(late.output.contains("bullpen wait \(short) \(long) --timeout 1s"))
+
+        let failing = try await add("failing", "13")
+        #expect(try await bullpen("wait", failing, short, "--timeout", "30s").code == 1)
+        let testing = try await add("testing", "1-3", "--test-frames", "2")
+        #expect(try await bullpen("cancel", long).code == 0)
+        let all = try await bullpen("wait", long, failing, testing, short, "--timeout", "30s", "--json")
+        let reports = try all.json(WaitCommand.Several.self)
+        #expect(all.code == 4 && reports.waiting.isEmpty)
+        #expect(reports.jobs.map(\.state) == [.cancelled, .failed, .needsApproval, .finished])
+
+        let unknown = try await bullpen("wait", testing, "999")
+        #expect(unknown.code == 2 && unknown.aside.contains("999") && unknown.output.isEmpty)
+    }
+
+    @Test("A wait for several jobs goes on while the service restarts")
+    func waitAroundRestart() async throws {
+        for name in ["one", "two"] {
+            let added = try await bullpen(
+                "add", "--cpu", "--memory", "1MB", "--to", name, "--frames", "1-6", "--", "./render.sh",
+                "{frame}", "{into}", "0.5")
+            #expect(added.code == 0)
+        }
+        async let waited = bullpen("wait", "1", "2", "--timeout", "60s")
+        try await Task.sleep(for: .seconds(1))
+        service.terminate()
+        service.waitUntilExit()
+        try await Task.sleep(for: .seconds(3))
+        let second = Process()
+        try start(second)
+        defer { second.terminate() }
+        let end = try await waited
+        #expect(end.code == 0, "\(end)")
+    }
+
     @Test("A turn leaves the script its input, output, variables, folder and exit code")
     func turn() async throws {
         let script = "read line; echo \"$line $COLOR $(basename \"$PWD\")\"; echo oops >&2; exit 42"

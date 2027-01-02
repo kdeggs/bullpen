@@ -287,49 +287,160 @@ struct LogCommand: AsyncParsableCommand {
 
 struct WaitCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "wait", abstract: "Wait until a job ends or needs attention.",
+        commandName: "wait", abstract: "Wait until jobs end or need attention.",
         discussion: """
             Exit codes: 0 completed, 1 failed, 4 test frames need approval, 5 the wait timed out, \
             6 cancelled, 7 needs attention.
 
               bullpen wait 12 --timeout 9m
+
+            With several jobs, it waits for all of them and returns 0 only if each one completed. Otherwise, the exit \
+            code is the first of 7, 4, 1 and 6 that applies to any of them. With --next, it returns as soon as one job \
+            ends or needs attention, with the exit code of that job.
+
+              bullpen wait 12 13 14 --next
+
+            If the time is up, it returns 5, or 7 or 4 if one of the jobs already needs attention.
+
+            For several jobs, --json prints an object. Its "jobs" are the reports in the order you typed, and its \
+            "waiting" has the numbers of the jobs that haven't ended and don't need attention. With --next, "jobs" has \
+            only one report, and "waiting" has all the other numbers, because some of them may have ended too.
             """)
 
-    @OptionGroup var job: JobArgument
-    @Option(name: .long, help: "Stop waiting after this time, such as 9m. The job isn't affected.")
+    @Argument(help: ArgumentHelp("The number of the job, or of several.", valueName: "job")) var jobs: [Int]
+    @Flag(name: .long, help: "Return as soon as one of the jobs ends or needs attention.") var next = false
+    @Option(name: .long, help: "Stop waiting after this time, such as 9m. The jobs aren't affected.")
     var timeout: String?
     @OptionGroup var common: Common
+
+    /// What `--json` prints for more than one job.
+    struct Several: Codable {
+        var jobs: [JobReport]
+        var waiting: [JobID]
+    }
 
     func run() async throws {
         let limit = try timeout.map(seconds)
         let began = ContinuousClock.now
+        let numbers = Self.once(jobs)
         var lost = 0
-        var report: JobReport?
-        var circle = await Circle()
+        var reports: [JobReport] = []
+        let own = await Service.jobAround()
+        var circles = numbers.map { _ in Circle(own: own) }
         while true {
             do {
-                report = try await Service.ask(ShowAsk(job: job.id))
+                reports = try await Self.reports(on: numbers, before: reports)
                 lost = 0
-            } catch let gone as Client.Unreachable where gone == .notRunning && report != nil && lost < 60 {
-                // The service restarts by itself, and the job is still there.
+            } catch let gone as Client.Unreachable
+                where gone == .notRunning && !reports.isEmpty && lost < 60
+            {
+                // The service restarts by itself, and the jobs are still there.
                 lost += 1
             }
-            if let report, let code = ExitCode(for: report) {
-                if common.json { try printJSON(report) } else { Out.line(Self.text(report, .usual())) }
+            if let code = Self.code(for: reports, next: next) {
+                try say(reports)
                 throw Ended(code)
             }
-            if let report { try circle.check(report, isForScript: common.json) }
-            if let limit, (ContinuousClock.now - began) >= .seconds(limit), let report {
+            let closed = reports.indices.filter { circles[$0].isClosed(reports[$0]) }
+            // With --next, another job can still end the wait.
+            if let first = closed.first, !next || closed.count == reports.count {
+                circles[first].explain(reports[first])
+                if common.json { try printAll(reports) }
+                throw Ended(.needsSomeone)
+            }
+            if let limit, (ContinuousClock.now - began) >= .seconds(limit) {
                 if common.json {
-                    try printJSON(report)
+                    try printAll(reports)
                 } else {
-                    Out.line(Self.stillRunning(report, after: timeout ?? "", limit, .usual()))
+                    Out.line(
+                        Self.stillRunning(reports, after: timeout ?? "", limit, next: next, .usual()))
                 }
-                throw Ended(.stillRunning)
+                throw Ended(Self.codeAfterTimeout(for: reports))
             }
             let left = limit.map { Duration.seconds($0) - (ContinuousClock.now - began) } ?? .seconds(2)
             try await Task.sleep(for: max(.milliseconds(50), min(.seconds(2), left)))
         }
+    }
+
+    /// The numbers in the order they were typed, each one once.
+    static func once(_ jobs: [Int]) -> [Int] {
+        var seen: Set<Int> = []
+        return jobs.filter { seen.insert($0).inserted }
+    }
+
+    /// Asks for all of them over one connection.
+    private static func reports(on numbers: [Int], before: [JobReport]) async throws -> [JobReport] {
+        let client = try Service.connect()
+        var reports: [JobReport] = []
+        for number in numbers {
+            do { reports.append(try await client.ask(ShowAsk(job: JobID(number)))) } catch let problem
+                as Problem
+                where problem.code == .noSuchJob
+            {
+                // The owner can take a job that has ended off the history while others are still running.
+                guard let last = before.first(where: { $0.job == JobID(number) }), last.hasEnded else {
+                    throw problem
+                }
+                reports.append(last)
+            }
+        }
+        return reports
+    }
+
+    /// Someone who waits has to hear of a job that needs them, even while the others are still running.
+    static func codeAfterTimeout(for reports: [JobReport]) -> ExitCode {
+        let codes = reports.map { ExitCode(for: $0) }
+        return [.needsSomeone, .needsApproval].first { codes.contains($0) } ?? .stillRunning
+    }
+
+    /// How the wait ends, or `nil` if it goes on.
+    static func code(for reports: [JobReport], next: Bool) -> ExitCode? {
+        let codes = reports.map { ExitCode(for: $0) }
+        if next { return codes.lazy.compactMap(\.self).first }
+        guard !codes.contains(nil) else { return nil }
+        return [.needsSomeone, .needsApproval, .failed, .cancelled, .done].first { codes.contains($0) }
+    }
+
+    private func say(_ reports: [JobReport]) throws {
+        let first = next ? reports.first { ExitCode(for: $0) != nil } : nil
+        if common.json {
+            try printAll(reports, only: first)
+        } else {
+            Out.line(
+                Self.text(first.map { [$0] } ?? reports, of: reports.map(\.job), after: timeout, .usual()))
+        }
+    }
+
+    /// One job prints its report alone.
+    private func printAll(_ reports: [JobReport], only first: JobReport? = nil) throws {
+        if reports.count == 1 { return try printJSON(reports[0]) }
+        try printJSON(Self.several(reports, only: first))
+    }
+    static func several(_ reports: [JobReport], only first: JobReport? = nil) -> Several {
+        Several(
+            jobs: first.map { [$0] } ?? reports,
+            waiting: reports.filter { report in
+                first.map { $0.job != report.job } ?? (ExitCode(for: report) == nil)
+            }.map(\.job))
+    }
+
+    /// What became of the jobs, and how to wait for those that aren't shown.
+    static func text(_ shown: [JobReport], of all: [JobID], after timeout: String?, _ style: Style) -> String
+    {
+        // Scripts often have the same name, so the number says which job it is.
+        var lines = shown.map { (all.count > 1 ? numbered($0, style) : "") + text($0, style) }
+        let rest = all.filter { job in !shown.contains { $0.job == job } }
+        if !rest.isEmpty {
+            lines.append("\(style.dim("Wait for the rest:"))  \(again(rest, after: timeout, next: true))")
+        }
+        return lines.joined(separator: "\n")
+    }
+    private static func numbered(_ job: JobReport, _ style: Style) -> String {
+        "\(style.bold("Job \(job.job)."))  "
+    }
+    private static func again(_ jobs: [JobID], after timeout: String?, next: Bool) -> String {
+        "bullpen wait \(jobs.map(\.description).joined(separator: " "))"
+            + (next && jobs.count > 1 ? " --next" : "") + (timeout.map { " --timeout \($0)" } ?? "")
     }
 
     static func text(_ job: JobReport, _ style: Style) -> String {
@@ -347,22 +458,42 @@ struct WaitCommand: AsyncParsableCommand {
         return lines.joined(separator: "\n")
     }
 
-    static func stillRunning(_ job: JobReport, after timeout: String, _ limit: Double, _ style: Style)
-        -> String
-    {
-        var lines = [
-            "\(style.warn("Timed out after \(Words.length(limit)).")) \(style.dim("Job \(job.job) is \(Reading.state(job))."))"
-        ]
-        func field(_ name: String, _ text: String?) {
-            if let text { lines.append("  \(style.dim(name.padded(14)))\(text)") }
+    static func stillRunning(
+        _ jobs: [JobReport], after timeout: String, _ limit: Double, next: Bool, _ style: Style
+    ) -> String {
+        func field(_ name: String, _ text: String) -> String {
+            "  \(style.dim(name.padded(14)))\(text)"
         }
-        field("Why", job.state == .rendering ? nil : job.reason)
-        field("Progress", job.framesTotal.map { "\(job.framesDone ?? 0) of \(Words.count($0, "frame"))" })
-        field(
-            "Time left",
-            job.timeLeft.map { "Estimated \(Reading.timeLeft($0)), \(Reading.basis($0.basedOn))" })
-        field("Keep waiting", "bullpen wait \(job.job) --timeout \(timeout)")
-        return lines.joined(separator: "\n")
+        let timedOut = style.warn("Timed out after \(Words.length(limit)).")
+        let keepWaiting = field("Keep waiting", again(jobs.map(\.job), after: timeout, next: next))
+        func progress(_ job: JobReport) -> [String] {
+            [
+                job.state == .rendering ? nil : job.reason.map { field("Why", $0) },
+                job.framesTotal.map {
+                    field("Progress", "\(job.framesDone ?? 0) of \(Words.count($0, "frame"))")
+                },
+                job.timeLeft.map {
+                    field("Time left", "Estimated \(Reading.timeLeft($0)), \(Reading.basis($0.basedOn))")
+                },
+            ].compactMap(\.self)
+        }
+        if jobs.count == 1, let job = jobs.first {
+            let state = style.dim("Job \(job.job) is \(Reading.state(job)).")
+            return (["\(timedOut) \(state)"] + progress(job) + [keepWaiting]).joined(separator: "\n")
+        }
+        let over = jobs.count { ExitCode(for: $0) != nil }
+        let count =
+            "\(over == 0 ? "None" : "\(over)") of \(jobs.count) jobs \(over > 1 ? "have ended or need" : "has ended or needs") attention."
+        var lines = ["\(timedOut) \(style.dim(count))"]
+        for job in jobs {
+            if ExitCode(for: job) != nil {
+                lines.append(numbered(job, style) + text(job, style))
+            } else {
+                lines.append("Job \(job.job) is \(Reading.state(job)). \(style.dim("\(job.name)."))")
+                lines += progress(job)
+            }
+        }
+        return (lines + [keepWaiting]).joined(separator: "\n")
     }
 }
 

@@ -135,7 +135,7 @@ The menu bar shows you what's rendering, when it should be done and what's up ne
 | `bullpen turn -- ./render.sh` | Run your own script in this terminal, once the Mac has room |
 | `bullpen status` | Show the queue |
 | `bullpen show <job>` | Show one job: its command, output, log and progress |
-| `bullpen wait <job> --timeout 9m` | Wait until a job ends or needs attention, for use in scripts |
+| `bullpen wait <job> --timeout 9m` | Wait until a job ends or needs attention, for use in scripts. It also takes several jobs |
 | `bullpen watch <folder>` | Follow a render that is already running |
 | `bullpen export <folder> --fps 24 --format h264:1080p` | Export a video from an image sequence |
 | `bullpen mac` | Show GPU, CPU, memory, temperature and power |

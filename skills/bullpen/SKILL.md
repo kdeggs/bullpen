@@ -25,9 +25,11 @@ Add the job, then run `bullpen wait <job> --timeout 9m` in the background. Exit 
 - `0` completed
 - `1` failed. `bullpen log <job>` shows what happened, and `bullpen log <job> --output` shows what the program printed
 - `4` needs approval. Tell the user, because the test frames are for them to look at
-- `5` the wait timed out. The output says whether the job is rendering or still waiting. Run `wait` again
+- `5` the wait timed out, and nothing needs the user yet. The output says whether the job is rendering or still waiting. Run `wait` again
 - `6` cancelled. If the reason asks for changes, make them and add the job again. Otherwise, ask before you start it again
 - `7` needs attention, so running `wait` again won't help. The output says what has to happen first. Often there's already a file with the same name, and then you should ask the user before you run `bullpen resume <job> --replace`
+
+For several jobs, `bullpen wait 12 13 14` waits for all of them, and `--next` returns as soon as one ends or needs attention. It then prints the command that waits for the rest.
 
 The service runs the job, so it continues even after your session ends.
 
