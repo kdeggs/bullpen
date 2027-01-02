@@ -198,6 +198,9 @@ final class PretendService: Answering {
                 (preview.sizeBytes, preview.bytesPerFrame) = (7_400_000_000, 31_000_000)
                 (preview.startsNow, preview.reason) = (false, "Waiting for Title card to finish")
                 preview.pauses = ask.job.placement == .first ? state.status.rendering.first?.job : nil
+                preview.afterwardsProblem = ask.job.afterwards.map {
+                    "The command for the end of the job needs \(ask.job.directory)/\($0[0]), which doesn't exist. It won't run unless that changes before the job ends"
+                }
                 answer = preview
             case let ask as AddAsk:
                 if let refusal = state.refusal { throw refusal }

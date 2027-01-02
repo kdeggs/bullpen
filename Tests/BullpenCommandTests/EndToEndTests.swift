@@ -804,7 +804,11 @@ final class EndToEndTests: Sendable {
         #expect(ended().count == 2)
         let missing = try await bullpen(
             "add", "--cpu", "--memory", "1MB", "--then", "./none.sh", "--", "/bin/echo", "x")
-        #expect(missing.code == 0)
+        let warning =
+            "The command for the end of the job needs /private\(folder.path)/none.sh, which doesn't exist. It won't run unless that changes before the job ends"
+        #expect(missing.code == 0 && missing.output.contains(warning), "\(missing)")
+        let followed = try await bullpen("run", "--cpu", "--then", "./none.sh", "--", "/bin/echo", "x")
+        #expect(followed.code == 0 && followed.output.contains(warning), "\(followed)")
         try await until("it says why") {
             try await bullpen("log", "3").output.contains("The command for the end of the job didn't run")
         }

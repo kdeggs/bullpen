@@ -204,12 +204,41 @@ public final class ChildProcess: @unchecked Sendable {
         return id
     }
 
+    /// Why a program can't start the way things are now.
+    package enum Obstacle: Hashable, Sendable {
+        /// Nothing has the path.
+        case missing(String)
+        /// It is a name alone, and neither the folders of this `PATH` nor the folder it starts in have it.
+        case notFound(path: String)
+        case folder(String)
+        case notExecutable(String)
+        case closed(String, code: Int32)
+    }
+
+    /// Looks for a program in the same places as a start does, without running anything. It may wait for a drive.
+    package static func obstacle(to program: String, in path: String?, from directory: String) -> Obstacle? {
+        let found = find(program, in: path, from: directory)
+        // The program starts in its folder, so macOS looks there for whatever is still relative.
+        let whole = found.hasPrefix("/") ? found : directory + "/" + found
+        let clean = URL(filePath: whole).standardized.path(percentEncoded: false)
+        var facts = stat()
+        guard stat(whole, &facts) == 0 else {
+            let code = errno
+            guard [ENOENT, ENOTDIR].contains(code) else { return .closed(clean, code: code) }
+            return program.contains("/") ? .missing(clean) : .notFound(path: path ?? usualPath)
+        }
+        if facts.st_mode & S_IFMT == S_IFDIR { return .folder(clean) }
+        return access(whole, X_OK) == 0 ? nil : .notExecutable(clean)
+    }
+
+    private static let usualPath = "/usr/bin:/bin:/usr/sbin:/sbin"
+
     /// Looks a program up the way a shell does, in the job's own `PATH`.
     static func find(_ program: String, in path: String?, from directory: String) -> String {
         if program.contains("/") {
             return program.hasPrefix("/") ? program : directory + "/" + program
         }
-        for folder in (path ?? "/usr/bin:/bin:/usr/sbin:/sbin").split(separator: ":") {
+        for folder in (path ?? usualPath).split(separator: ":") {
             let candidate = "\(folder)/\(program)"
             if access(candidate, X_OK) == 0 { return candidate }
         }

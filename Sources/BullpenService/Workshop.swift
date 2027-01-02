@@ -33,8 +33,12 @@ public struct Workshop: Sendable {
         home.logs.appending(path: "job-\(job.id).log").path(percentEncoded: false)
     }
 
+    /// What it has before it is a job.
+    func environment(of request: JobRecord.Request) -> [String: String] {
+        surroundings.merging(request.environment) { $1 }
+    }
     func environment(of job: JobRecord) -> [String: String] {
-        var environment = surroundings.merging(job.request.environment) { $1 }
+        var environment = environment(of: job.request)
         environment["BULLPEN_JOB"] = "\(job.id)"
         if !home.isUsual { environment["BULLPEN_HOME"] = home.path }
         return environment

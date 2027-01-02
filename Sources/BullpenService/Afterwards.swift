@@ -135,6 +135,32 @@ public actor Afterwards {
 }
 
 extension Workshop {
+    /// Words that are only known once the job has ended.
+    private static var blanks: Regex<(Substring, Substring)> { /\{(job|name|state|folder|reason)\}/ }
+
+    /// Why the command for the end of a job couldn't run if the job ended now. The render may still make its program, so
+    /// this is only a warning. `nil` if the drive takes its time, because nobody should wait for this.
+    func problemAfterwards(_ request: JobRecord.Request) async -> String? {
+        guard let program = request.afterwards?.first, !program.contains(Self.blanks) else { return nil }
+        let (path, directory) = (environment(of: request)["PATH"], request.directory)
+        let found = await DriveWork.shared.run(
+            in: "Look for \(program) from \(directory)", patience: .seconds(1), wait: .init()
+        ) { _ in ChildProcess.obstacle(to: program, in: path, from: directory) }
+        guard let obstacle = (try? found?.get()).flatMap(\.self) else { return nil }
+        let what =
+            switch obstacle {
+            case .missing(let file): "\(file), which doesn't exist"
+            case .notFound(let path):
+                "\(program), which is neither in the working folder \(directory) nor in PATH (\(path))"
+            case .folder(let file): "\(file), which is a folder"
+            case .notExecutable(let file): "\(file), which isn't executable"
+            case .closed(let file, let code):
+                "\(file), which can't be opened: \(String(cString: strerror(code)))"
+            }
+        return
+            "The command for the end of the job needs \(what). It won't run unless that changes before the job ends"
+    }
+
     /// The command, with what became of the job in its words and in its environment.
     func afterwards(_ job: JobRecord) -> ChildProcess.Setup? {
         guard let command = job.request.afterwards, !command.isEmpty else { return nil }
@@ -147,7 +173,7 @@ extension Workshop {
         return ChildProcess.Setup(
             command: command.map { word in
                 // At once, so that a name with braces in it stays as it is.
-                word.replacing(/\{(job|name|state|folder|reason)\}/) { facts[String($0.1)] ?? "" }
+                word.replacing(Self.blanks) { facts[String($0.1)] ?? "" }
             }, directory: job.request.directory, environment: environment, log: log(of: job))
     }
 }

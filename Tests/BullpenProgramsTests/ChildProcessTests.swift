@@ -134,6 +134,34 @@ struct ChildProcessTests {
         #expect(sentence("./notes.txt")?.contains("can't be run") == true)
     }
 
+    @Test("What is said about a program beforehand agrees with whether it starts")
+    func obstacle() async throws {
+        let folder = URL.temporaryDirectory.appending(path: "obstacle-\(UUID().uuidString)").path
+        defer { try? FileManager.default.removeItem(atPath: folder) }
+        try FileManager.default.createDirectory(atPath: folder + "/bin", withIntermediateDirectories: true)
+        for (file, mode) in [
+            ("here", 0o755), ("plain", 0o644), ("bin/listed", 0o755), ("bin/unlisted", 0o644),
+        ] {
+            let script = Data("#!/bin/sh\n".utf8)
+            #expect(FileManager.default.createFile(atPath: "\(folder)/\(file)", contents: script))
+            chmod("\(folder)/\(file)", mode_t(mode))
+        }
+        for program in [
+            "here", "./here", "\(folder)/here", "plain", "./plain", "bin", "./bin", "listed", "unlisted",
+            "none", "./none", "plain/none", "~/here", "bin/listed", "sh",
+        ] {
+            for path in [folder + "/bin", nil] {
+                let setup = ChildProcess.Setup(
+                    command: [program], directory: folder, environment: path.map { ["PATH": $0] } ?? [:],
+                    log: folder + "/log")
+                let process = try? ChildProcess(setup)
+                _ = await process?.end()
+                let obstacle = ChildProcess.obstacle(to: program, in: path, from: folder)
+                #expect((process == nil) == (obstacle != nil), "\(program): \(String(describing: obstacle))")
+            }
+        }
+    }
+
     @Test("A program doesn't run before it was announced, and never if that fails")
     func willRun() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }

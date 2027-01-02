@@ -927,6 +927,44 @@ struct DeskTests {
         try await close()
     }
 
+    @Test("Whoever adds a job hears that the program for its end can't run yet, and it is added all the same")
+    func programForTheEnd() async throws {
+        let client = try client()
+        let work = URL(filePath: home.path).appending(path: "work").path(percentEncoded: false)
+        let tools = work + "/tools"
+        try FileManager.default.createDirectory(atPath: tools, withIntermediateDirectories: true)
+        for (file, mode) in [
+            ("here.sh", 0o755), ("plain.sh", 0o644), ("tools/listed", 0o755), ("tools/plain", 0o644),
+        ] {
+            #expect(FileManager.default.createFile(atPath: "\(work)/\(file)", contents: Data()))
+            chmod("\(work)/\(file)", mode_t(mode))
+        }
+        func ask(_ program: String) -> AddAsk {
+            add("shot", from: person) {
+                ($0.directory, $0.environment, $0.afterwards) = (work, ["PATH": tools], [program, "{state}"])
+            }
+        }
+        let places = "neither in the working folder \(work) nor in PATH (\(tools))"
+        for (program, what) in [
+            ("./here.sh", nil), ("here.sh", nil), ("\(work)/here.sh", nil), ("listed", nil),
+            ("./{name}.sh", nil), ("{folder}/done.sh", nil), ("/bin/echo", nil),
+            ("./none.sh", "\(work)/none.sh, which doesn't exist"), ("none", "none, which is \(places)"),
+            ("echo", "echo, which is \(places)"), ("plain", "plain, which is \(places)"),
+            ("~/none.sh", "\(work)/~/none.sh, which doesn't exist"),
+            ("./plain.sh", "\(work)/plain.sh, which isn't executable"),
+            ("plain.sh", "\(work)/plain.sh, which isn't executable"),
+            ("../work/tools", "\(tools), which is a folder"),
+        ] as [(String, String?)] {
+            let warning = what.map {
+                "The command for the end of the job needs \($0). It won't run unless that changes before the job ends"
+            }
+            #expect(try await client.ask(PreviewAsk(job: ask(program))).afterwardsProblem == warning)
+            #expect(
+                try await client.ask(ask(program)).details?.warnings == warning.map { [$0] }, "\(program)")
+        }
+        try await close()
+    }
+
     @Test("A preview says where a job would stand, refuses what adding would, and saves nothing")
     func preview() async throws {
         let client = try client()

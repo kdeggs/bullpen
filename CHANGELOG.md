@@ -7,6 +7,7 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 ### Added
 
 - `bullpen wait` takes several jobs. With `--next`, it returns as soon as one of them ends or needs attention.
+- Adding a job warns if the program for its end can't be found or run.
 
 ### Changed
 

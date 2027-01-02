@@ -226,6 +226,7 @@ public actor Desk {
                 let other = try await overtaken(by: nil, at: placement, asking: ask.job.sender)
                 var answer = try await engine.preview(request, at: other == nil ? placement : .automatic)
                 answer.framesThere = await framesThere(request)?.sentence
+                answer.afterwardsProblem = await workshop.problemAfterwards(request)
                 return answer
             }
         case ControlAsk.name: return try await reply(ControlAsk.self) { try await control($0) }
@@ -619,6 +620,10 @@ public actor Desk {
             try store.change(job.id) { $0.findings.framesThere = $0.findings.framesThere ?? there }
         }
         var report = try await report(job.id, isDetailed: true)
+        if let problem = await workshop.problemAfterwards(request) {
+            let others = report.details?.warnings ?? []
+            report.details?.warnings = others + [problem]
+        }
         if let other {
             report.request = try requests.keep(
                 .move, job, to: placement, ahead: other, by: ask.sender, why: ask.why

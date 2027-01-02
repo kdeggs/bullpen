@@ -216,6 +216,9 @@ struct ScreenshotTests {
         try await draw("new-command-\(look)", queue, isDark: isDark)
         (queue.draft.command, queue.draft.directory) = ("sampler shot07.json", "~/Movies/shot07")
         try await draw("new-plugin-\(look)", queue, isDark: isDark)
+        (queue.draft.command, queue.draft.priority) = ("./render.sh", .automatic)
+        queue.draft.then = "done.sh {state} {folder}"
+        try await draw("new-ending-\(look)", queue, isDark: isDark)
         queue.screen = .settings
         await queue.look()
         let guide = AgentGuide(
