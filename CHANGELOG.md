@@ -21,6 +21,7 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 - The right column of the Live screen doesn't collapse for a job without numbers, such as a script that runs with `bullpen turn`. It shows when the job started, or how long it has been waiting.
 - Timecode starts at zero with the first frame of the sequence, like the exported video.
 - `bullpen turn` returns 6 if its job was cancelled before the script started, so that it isn't taken for a problem with Bullpen. Before, it returned 125.
+- Programs that a script started don't keep running beside the next job after `bullpen turn` was told to end, such as by a time limit. They get 10 seconds, and are then stopped.
 
 ## [1.0.1] - 2026-12-31
 

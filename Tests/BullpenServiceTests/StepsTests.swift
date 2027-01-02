@@ -171,7 +171,13 @@ struct StepsTests {
         try await settle()
         #expect(try state(next) == .waiting && second.withLock { $0 } == nil)
         // Nobody says that it ended. The Mac shows it.
-        mac.state.withLock { _ = $0.stillRunning.remove(program(isNamed ? 20 : 10)) }
+        if isNamed {
+            mac.state.withLock { _ = $0.stillRunning.remove(program(20)) }
+            await new.decide()
+            try await settle()
+            #expect(try state(next) == .waiting, "the one that asked may still be cleaning up")
+        }
+        mac.state.withLock { _ = $0.stillRunning.remove(program(10)) }
         await new.decide()
         #expect(await last.itsTurn())
         #expect(second.withLock { $0 } == nil)

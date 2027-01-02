@@ -17,6 +17,9 @@ struct TurnCommand: AsyncParsableCommand {
               bullpen turn -- ./render.sh
 
             If the script renders several frames, it can call bullpen checkpoint between them to let a quick job run.
+
+            SIGTERM and SIGHUP are passed on to the script, and if programs it started are still running \
+            \(Script.grace.components.seconds) seconds after it ends, they are stopped before this command returns.
             """)
 
     @Option(name: .long, help: "Name of the job. Defaults to the name of the script.") var name: String?
@@ -72,13 +75,29 @@ struct TurnCommand: AsyncParsableCommand {
     private static func perform(_ command: [String], inside place: PlaceInside, _ style: Style) async throws {
         do {
             let script = try Script(command, job: nil)
-            let staying = Task { await place.stay(with: script.id) }
+            var staying = Task { await place.stay(with: script.id) }
             defer { staying.cancel() }
-            throw Ended(await script.end())
+            let ending = await script.end()
+            if await script.hasToClearUp() {
+                // The script is gone, so until the rest is too, this program stands for the step.
+                staying.cancel()
+                staying = Task { await place.stay(with: getpid()) }
+                Self.explainClearingUp(style)
+                await script.clearUp()
+            }
+            throw Ended(ending)
         } catch let failure as Script.Failure {
             Out.aside(failure.description)
             throw Ended(code: failure.exitCode)
         }
+    }
+
+    private static func explainClearingUp(_ style: Style) {
+        Out.aside(
+            style.warn(
+                "Programs that the script started are still running. "
+                    + "Bullpen stops them in \(Script.grace.components.seconds) s if they haven't ended by then."
+            ))
     }
 
     private static func perform(_ command: [String], in turn: Turn, _ style: Style) async throws {
@@ -91,7 +110,7 @@ struct TurnCommand: AsyncParsableCommand {
             throw Ended(code: failure.exitCode)
         }
         let listening = Task {
-            await turn.untilCancelled(script.id)
+            await turn.untilCancelled(script)
             guard !Task.isCancelled else { return }
             Out.aside(style.warn("Cancelled. Stopping the script."))
             await script.stop()
@@ -100,9 +119,12 @@ struct TurnCommand: AsyncParsableCommand {
         if script.isStopping {
             // What it started may need a moment longer, and it still uses the Mac.
             await listening.value
-        } else {
-            listening.cancel()
+        } else if await script.hasToClearUp() {
+            await turn.standIn()
+            Self.explainClearingUp(style)
+            await script.clearUp()
         }
+        listening.cancel()
         await turn.end(with: ending.code)
         let took = Words.length(Date().timeIntervalSince(began))
         Out.aside(
@@ -175,16 +197,22 @@ private final class PlaceInside: Sendable {
         running.process = script
         var isKnown = false
         while !Task.isCancelled {
+            var pause = Duration.seconds(2)
             do {
                 let client = try client.withLock { $0 } ?? Service.connect()
                 self.client.withLock { $0 = client }
-                if isKnown { _ = try await client.ask(AboutAsk()) } else { _ = try await client.ask(running) }
-                isKnown = true
+                if isKnown {
+                    _ = try await client.ask(AboutAsk())
+                } else {
+                    isKnown = try await client.ask(running).mayRun
+                    // If the script of the whole job has just ended too, its `turn` is about to stand in for it.
+                    if !isKnown, script == getpid() { pause = .milliseconds(200) }
+                }
             } catch {
                 client.withLock { $0 = nil }
                 isKnown = false
             }
-            try? await Task.sleep(for: .seconds(2))
+            try? await Task.sleep(for: pause)
         }
     }
 }
@@ -253,12 +281,12 @@ private final class Turn: Sendable {
     }
 
     /// Returns when somebody cancels the turn. While the service is gone nobody can, and the script goes on.
-    func untilCancelled(_ script: pid_t) async {
+    func untilCancelled(_ script: Script) async {
         while !Task.isCancelled {
             do {
                 let client = try reconnected()
                 // From here on its place stays taken for as long as it runs, whatever happens to this program.
-                _ = try await client.ask(TurnStartedAsk(job: job, process: script))
+                _ = try await client.ask(TurnStartedAsk(job: job, process: script.holder))
                 if try await !client.ask(TurnCancelledAsk(job: job)).mayRun { return }
                 return try await Task.sleep(for: .seconds(1_000_000))
             } catch is Client.Unreachable {
@@ -271,6 +299,12 @@ private final class Turn: Sendable {
             } catch { return }
             try? await Task.sleep(for: .seconds(2))
         }
+    }
+
+    /// Names this program instead of a script that is over, so that steps inside the job can still tell that they are
+    /// part of it. After a restart of the service, `untilCancelled` does the same.
+    func standIn() async {
+        _ = try? await client.withLock { $0 }?.ask(TurnStartedAsk(job: job, process: getpid()))
     }
 
     private func reconnected() throws -> Client {
@@ -306,9 +340,24 @@ final class Script: Sendable {
         var signal: Int32?
     }
 
+    /// How long what a script leaves behind may take to end, once this program was told to end.
+    static let grace: Duration = {
+        #if DEBUG
+            if let seconds = ProcessInfo.processInfo.environment["BULLPEN_TEST_GRACE"].flatMap({ Int($0) }) {
+                return .seconds(seconds)
+            }
+        #endif
+        return .seconds(10)
+    }()
+
     let id: pid_t
     private let isOver: Locked<Bool>
-    private let isBeingStopped = Locked(false)
+    /// How often this program was told to end.
+    private let timesTold = Locked(0)
+    /// The script and everything it was seen to start. Only for when this program is told to end, because a script may
+    /// leave something running on purpose.
+    private let tree: Locked<ProcessTree?>
+    private let stopping = Locked<Task<Void, Never>?>(nil)
     private let ending: Task<Ending, Never>
 
     /// - Parameter job: `nil` if it runs in a place that it has already.
@@ -360,6 +409,7 @@ final class Script: Sendable {
         let isOver = Locked(false)
         self.id = id
         self.isOver = isOver
+        tree = Locked(ProcessTable.identity(of: id).map { ProcessTree($0) })
         ending = Task.detached {
             await withCheckedContinuation { continuation in
                 Thread.detachNewThread {
@@ -383,27 +433,93 @@ final class Script: Sendable {
         for number in [SIGTERM, SIGHUP] where !inherited.ignored.contains(number) {
             signal(number, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
-            source.setEventHandler { isOver.withLock { if !$0 { kill(id, number) } } }
+            source.setEventHandler { self.passOn(number) }
             source.activate()
             Self.sources.withLock { $0.append(source) }
+        }
+        // A signal to the whole process group can end the script before this program hears of it, and then nothing leads
+        // to what it started any more.
+        Task {
+            while !isOver.withLock({ $0 }) {
+                _ = left()
+                try? await Task.sleep(for: .seconds(2))
+            }
         }
     }
 
     private static let sources = Locked<[any DispatchSourceSignal]>([])
 
     func end() async -> Ending { await ending.value }
-    var isStopping: Bool { isBeingStopped.withLock { $0 } }
+    var isStopping: Bool { stopping.withLock { $0 != nil } }
+    /// The program that shows whether the place is still in use. Once the script is over, that is this one.
+    var holder: pid_t { isOver.withLock { $0 } ? getpid() : id }
+
+    private func passOn(_ number: Int32) {
+        isOver.withLock { isOver in
+            timesTold.withLock { $0 += 1 }
+            guard !isOver else { return }
+            // Before the script can end.
+            _ = left()
+            kill(id, number)
+        }
+    }
+
+    /// What still runs of the script and everything it started.
+    private func left() -> [ProcessIdentity] { tree.withLock { Self.running(&$0) } }
+
+    private static func running(_ tree: inout ProcessTree?) -> [ProcessIdentity] {
+        // If macOS doesn't give the whole list, as in a sandbox, it may still tell about each of them.
+        (tree?.alive() ?? []).filter { ProcessTable.identity(of: $0.pid) == $0 }
+    }
+
+    /// Whether this program was told to end, and the script has left something behind.
+    func hasToClearUp() async -> Bool {
+        guard !left().isEmpty else { return false }
+        if timesTold.withLock({ $0 }) == 0, await end().code != 0 {
+            // The same signal may have ended the script, and reach this program a moment later.
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        return timesTold.withLock { $0 } > 0
+    }
+
+    /// Waits for what the script left behind, and then stops it. Being told to end once more, or a cancellation, cuts
+    /// the wait short.
+    func clearUp() async {
+        let end = ContinuousClock.now + Self.grace
+        // Signals that come together, such as SIGTERM and SIGHUP, count as one.
+        try? await Task.sleep(for: .milliseconds(200))
+        let times = timesTold.withLock { $0 }
+        while ContinuousClock.now < end, !isStopping, timesTold.withLock({ $0 }) == times {
+            if left().isEmpty { return }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        await stop()
+    }
 
     /// Ends the script and everything it started, politely first and then less so. Returns when all of it is gone.
     func stop(patience: Duration = .seconds(10)) async {
-        guard let root = isOver.withLock({ $0 ? nil : ProcessTable.identity(of: id) }) else { return }
-        isBeingStopped.withLock { $0 = true }
-        var tree = ProcessTree(root)
+        let work = isOver.withLock { isOver in
+            stopping.withLock { stopping in
+                if stopping == nil {
+                    let wasTold = timesTold.withLock { $0 } > 0
+                    let known =
+                        (wasTold ? tree.withLock { $0 } : nil)
+                        ?? (isOver ? nil : ProcessTable.identity(of: id).map { ProcessTree($0) })
+                    stopping = known.map { known in Task { await Self.stop(known, patience) } }
+                }
+                return stopping
+            }
+        }
+        await work?.value
+    }
+
+    private static func stop(_ known: ProcessTree, _ patience: Duration) async {
+        var tree: ProcessTree? = known
         for number in [SIGINT, SIGTERM, SIGKILL] {
-            for one in tree.alive() where ProcessTable.identity(of: one.pid) == one { kill(one.pid, number) }
+            for one in running(&tree) { kill(one.pid, number) }
             let end = ContinuousClock.now + patience
             while ContinuousClock.now < end {
-                if tree.alive().isEmpty { return }
+                if running(&tree).isEmpty { return }
                 try? await Task.sleep(for: .milliseconds(200))
             }
         }
