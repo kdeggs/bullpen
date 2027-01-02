@@ -74,7 +74,7 @@ If you already have a render script, put `bullpen turn --` in front of it. Bullp
 bullpen turn -- ./render.sh
 ```
 
-To show an image with its job, the script can call `bullpen image look.jpg` after it has saved one.
+If the script makes an image, it can show it in the app with `bullpen image look.jpg`. Then you can [compare versions](#compare-versions) of it.
 
 The first time a job needs a folder such as Documents, macOS asks you whether Bullpen may open it.
 
@@ -108,6 +108,17 @@ Bullpen fills in `{frame}` with the frame number and `{into}` with the folder yo
 - **Test frames.** A job can render a few frames first and wait for your approval before it does the rest.
 - **History.** Look up any past render along with its log and its frames, until you remove it from the history.
 
+### Compare versions
+
+- **See every version.** The app shows the image of each job, with the earlier versions and their notes below it. This works with any renderer, because your script tells Bullpen which image to show.
+- **Compare any two.** Drag a wipe across them, or zoom in on both at once. Versions belong together if their jobs have the same name in the same project, such as `bullpen turn --name "Poster" --note "Camera closer" -- ./look.sh`.
+- **Try again.** *Submit again…* opens an earlier job with all its settings, so that you only change what should be different. For a script that runs with `bullpen turn`, start it once more yourself.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/compare-dark.png">
+  <img src="docs/images/compare-light.png" alt="Two versions of a still life on top of each other, with a line between them. On the left the ball is red, on the right it is teal. The earlier versions stand below, each with its note." width="900">
+</picture>
+
 ### Look at the frames
 
 - **Automatic checks.** Bullpen flags damaged files, wrong sizes, transparent or solid-color frames, sudden jumps and frames that took unusually long. `bullpen check <folder>` does the same for any numbered image sequence, even one you rendered without Bullpen, and it also tells you which frames are missing.
@@ -135,6 +146,8 @@ The menu bar shows you what's rendering, when it should be done and what's up ne
 | `bullpen add -- <command>` | Add a job to the queue |
 | `bullpen run -- <command>` | Add a job, and follow its progress and log |
 | `bullpen turn -- ./render.sh` | Run your own script in this terminal, once the Mac has room |
+| `bullpen again <job> --frames 10` | Add an earlier job again, with changes |
+| `bullpen image look.jpg` | Show an image with its job, from your script |
 | `bullpen status` | Show the queue |
 | `bullpen show <job>` | Show one job: its command, output, log and progress |
 | `bullpen wait <job> --timeout 9m` | Wait until a job ends or needs attention, for use in scripts. It also takes several jobs |
