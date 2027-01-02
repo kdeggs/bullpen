@@ -353,7 +353,7 @@ final class EndToEndTests: Sendable {
             "turn", "--cpu", "--", "/bin/sh", "-c", "cp one.png look.png && '\(bullpen)' image look.png")
         #expect(
             turn.code == 0 && turn.output.contains("/look.png is now the image of sh, job 1.\n"), "\(turn)")
-        #expect(turn.output.contains("give their jobs the same name"), "nothing can be compared with it yet")
+        #expect(turn.output.contains("give that job the same name"), "nothing can be compared with it yet")
         let look = try #require(try await self.bullpen("status", "1", "--json").json(JobReport.self).image)
         #expect(look.file.hasSuffix("/look.png") && look.width == 1 && look.height == 1)
         #expect(look.original() == .same && FileManager.default.fileExists(atPath: look.copyFile))

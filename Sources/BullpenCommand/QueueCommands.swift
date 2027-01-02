@@ -28,10 +28,17 @@ struct StatusCommand: AsyncParsableCommand {
             return "No renders yet. To add one:  bullpen add -- <command>"
         }
         var parts: [String] = []
+        let recent = Array(status.ended.prefix(5))
+        let names = Dictionary(grouping: status.rendering + status.line + recent) { $0.name.lowercased() }
         func add(_ title: String, _ jobs: [JobReport]) {
             if !jobs.isEmpty {
                 parts.append(
-                    ([style.bold(title)] + jobs.map { row($0, style, now: now) }).joined(separator: "\n"))
+                    ([style.bold(title)]
+                        + jobs.map { job in
+                            // Versions of one image have the same name, and their notes tell them apart.
+                            let isShared = names[job.name.lowercased()]?.count ?? 0 > 1
+                            return row(job, style, now: now) + (isShared ? note(job, style) : "")
+                        }).joined(separator: "\n"))
             }
         }
         add("Running", status.rendering)
@@ -60,8 +67,13 @@ struct StatusCommand: AsyncParsableCommand {
                 ])
                 .joined(separator: "\n"))
         }
-        add("Recent", Array(status.ended.prefix(5)))
+        add("Recent", recent)
         return parts.joined(separator: "\n\n")
+    }
+
+    private static func note(_ job: JobReport, _ style: Style) -> String {
+        guard let line = job.note?.split(whereSeparator: \.isNewline).first else { return "" }
+        return style.dim("   " + (line.count > 50 ? line.prefix(49) + "…" : line))
     }
 
     static func row(_ job: JobReport, _ style: Style, now: Date = Date()) -> String {
@@ -189,6 +201,7 @@ struct ShowCommand: AsyncParsableCommand {
                 )
             }
         }
+        field("Took", job.took.map { Words.length($0) })
         field("Memory", details?.memoryBytes.map { "up to \(Words.memory($0))" })
         field(
             "Time left",
@@ -619,7 +632,8 @@ struct PriorityCommand: AsyncParsableCommand {
 
 struct NoteCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "note", abstract: "Leave a note on a job for whoever picks it up next.")
+        commandName: "note", abstract: "Leave a note on a job for whoever picks it up next.",
+        discussion: "It replaces the note that the job has. `bullpen show <job>` shows the current one.")
     @OptionGroup var job: JobArgument
     @Argument(help: "The note. Leave it empty to remove the current one.") var note: String
     @OptionGroup var who: AsOption
@@ -628,6 +642,7 @@ struct NoteCommand: AsyncParsableCommand {
     func run() async throws {
         let report = try await Service.ask(NoteAsk(job: job.id, note: note, sender: who.sender))
         if common.json { return try printJSON(report) }
-        Out.line(note.isEmpty ? "Removed the note on \(report.name)." : "Noted on \(report.name).")
+        let name = "\(report.name), job \(report.job)"
+        Out.line(note.isEmpty ? "Removed the note on \(name)." : "Noted on \(name).")
     }
 }
