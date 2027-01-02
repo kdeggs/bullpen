@@ -548,6 +548,59 @@ struct QueueTests {
         #expect(queue.request == nil && queue.current == JobID(11))
     }
 
+    @Test("The right column fills its place, also when there is nothing to fill it with")
+    func emptyColumns() async throws {
+        let service = try busyQueue()
+        service.state.withLock { state in
+            state.status.rendering = [scriptTurn(.rendering)]
+            state.details[JobID(21)] = .init()
+        }
+        let queue = Queue(service)
+        await queue.look()
+        /// How wide a column is where it has 270 points.
+        func width(of column: some View) async throws -> CGFloat? {
+            var width: CGFloat?
+            let view = NSHostingView(
+                rootView: column.onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
+                    .frame(width: 270, height: 600))
+            view.frame = CGRect(x: 0, y: 0, width: 270, height: 600)
+            let window = NSWindow(
+                contentRect: CGRect(x: -9000, y: -9000, width: 270, height: 600), styleMask: [.borderless],
+                backing: .buffered, defer: false)
+            window.contentView = view
+            view.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(100))
+            return width
+        }
+        #expect(try await width(of: JobNumbers(job: try #require(queue.shown), queue: queue)) == 270)
+        // Nothing would happen beyond the answer itself, so there are no steps to list.
+        let request = ChangeRequest(
+            id: 9, state: .open, kind: .init(.resume), job: JobID(21), name: "Bake", requestedBy: "Codex",
+            at: Date())
+        #expect(try await width(of: RequestPanel(request: request, queue: queue)) == 270)
+    }
+
+    @Test("A job without frames says when it started, or how long it has waited as of the last look")
+    func timeSince() async throws {
+        let now = Date()
+        func words(_ job: JobReport) -> String? {
+            Wording.since(job, now: now).map { "\($0.name) \($0.time)" }
+        }
+        var job = scriptTurn(.waiting)
+        job.addedAt = now.addingTimeInterval(-720)
+        #expect(words(job) == "Waiting for 12 min")
+        (job.state, job.startedAt) = (.rendering, now.addingTimeInterval(-240))
+        #expect(words(job) == "Started \(Reading.day(now.addingTimeInterval(-240), now: now))")
+        // It ran before, so the time since it was added isn't all waiting.
+        job.state = .waiting
+        #expect(words(job) == nil)
+        let queue = Queue(try busyQueue())
+        await queue.look()
+        let first = queue.lookedAt
+        await queue.look()
+        #expect(queue.lookedAt > first)
+    }
+
     @Test("It tells what happened once, and nothing that was so before it looked")
     func news() async throws {
         let service = try busyQueue()

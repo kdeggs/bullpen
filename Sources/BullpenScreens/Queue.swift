@@ -19,6 +19,8 @@ public final class Queue {
     private(set) var connection = Connection.looking
     private(set) var status: StatusAsk.Answer?
     private(set) var mac: MacReport?
+    /// When the queue was last asked about. A time that counts up is read from it, so that every look moves it on.
+    private(set) var lookedAt = Date()
     private(set) var issues: IssuesAsk.Answer?
     private(set) var space: SpaceAsk.Answer?
     private var spaceRead: Task<Void, Never>?
@@ -376,6 +378,7 @@ public final class Queue {
             told = (status, began)
             if self.status != status { self.status = status }
             if !news.isEmpty { onNews?(news) }
+            lookedAt = began
             connection = .connected
             // Nobody can open the box of a job that has ended again, so its words go with it.
             let goingOn = Set(unfinished.map(\.job))

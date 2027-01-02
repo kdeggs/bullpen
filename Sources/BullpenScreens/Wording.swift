@@ -77,6 +77,16 @@ enum Wording {
         return "Rendering frame \(current.frame)\(sample)"
     }
 
+    /// When a job started, or how long it has been waiting to. Nothing says how long one has waited that ran before, or
+    /// how long one has been running that was interrupted and resumed.
+    static func since(_ job: JobReport, now: Date = Date()) -> (name: String, time: String)? {
+        if job.state == .rendering {
+            return job.startedAt.map { ("Started", Reading.day($0, now: now)) }
+        }
+        guard job.startedAt == nil, job.state == .waiting || job.state == .held else { return nil }
+        return ("Waiting for", Words.length(now.timeIntervalSince(job.addedAt)))
+    }
+
     static func finish(_ left: TimeLeft, now: Date = Date()) -> String? {
         guard let earliest = left.earliestFinish, let latest = left.latestFinish,
             let (first, last) = Reading.finish(earliest, latest, now: now)
