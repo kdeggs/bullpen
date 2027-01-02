@@ -1192,7 +1192,8 @@ struct ThisMacTests {
         #expect(reading.stillRunning.map(\.pid) == [20])
         #expect(
             reading.memory == [
-                ProcessIdentity(pid: 10, startedAt: 1): 10, ProcessIdentity(pid: 30, startedAt: 1): 61,
+                ProcessIdentity(pid: 10, startedAt: 1): 10, ProcessIdentity(pid: 20, startedAt: 1): 20,
+                ProcessIdentity(pid: 30, startedAt: 1): 61,
             ])
     }
 

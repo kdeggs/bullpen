@@ -11,10 +11,13 @@ public struct QueueSnapshot: Sendable {
     /// Jobs that can't run now and haven't ended either, such as paused ones. Jobs that wait for them, or are placed right
     /// behind them, keep waiting.
     public var standingStill: Set<JobID>
+    /// Programs of jobs that an earlier service started. They run to their end and never give their place away. On the GPU,
+    /// they count in `MacState.outsideGraphicsJobs`.
+    public var fromBefore: [ProgramFromBefore]
 
     public init(
         now: Date, mac: MacState, limits: Limits = Limits(), order: LineOrder = .automatic, jobs: [JobFacts],
-        standingStill: Set<JobID> = []
+        standingStill: Set<JobID> = [], fromBefore: [ProgramFromBefore] = []
     ) {
         self.now = now
         self.mac = mac
@@ -22,7 +25,24 @@ public struct QueueSnapshot: Sendable {
         self.order = order
         self.jobs = jobs
         self.standingStill = standingStill
+        self.fromBefore = fromBefore
     }
+}
+
+/// What a program from before a restart holds, and what it may still take.
+public struct ProgramFromBefore: Hashable, Sendable {
+    public var job: JobID
+    /// The most memory its job is known to use. `nil` until it has been measured.
+    public var memoryNeed: Int64?
+    public var memoryUsed: Int64
+
+    public init(job: JobID, memoryNeed: Int64?, memoryUsed: Int64) {
+        self.job = job
+        self.memoryNeed = memoryNeed
+        self.memoryUsed = memoryUsed
+    }
+
+    var stillToTake: Int64 { max(0, (memoryNeed ?? 0) - memoryUsed) }
 }
 
 /// Limits the owner can change. These are the values a new Mac starts with.

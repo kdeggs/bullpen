@@ -113,6 +113,7 @@ private struct Rehearsal {
     private let hours: FinishPlan.Hours?
     private var players: [JobID: Player] = [:]
     private var leftOver: [(id: JobID, rest: Double, usesGPU: Bool)]
+    private var fromBefore: [ProgramFromBefore]
     private var given: [JobID: [(at: Date, seconds: Double)]] = [:]
 
     /// Far more than any real queue needs. Whatever isn't done by then has no finish time.
@@ -123,7 +124,7 @@ private struct Rehearsal {
         _ hours: FinishPlan.Hours?, _ side: KeyPath<ClosedRange<Double>, Double>
     ) {
         (now, mac, self.snapshot, self.hours) = (snapshot.now, snapshot.mac, snapshot, hours)
-        standing = snapshot.standingStill
+        (standing, fromBefore) = (snapshot.standingStill, snapshot.fromBefore)
         self.leftOver = leftOver.map { ($0.id, $0.rest?[keyPath: side] ?? .infinity, $0.usesGPU) }
         for facts in snapshot.jobs {
             let work = work[facts.id]
@@ -157,7 +158,7 @@ private struct Rehearsal {
             players[id]!.facts.isWithinSetHours = mayRun(players[id]!)
         }
         next.jobs = players.values.map(\.facts)
-        next.standingStill = standing
+        (next.standingStill, next.fromBefore) = (standing, fromBefore)
         let decision = Scheduler.decide(next)
         for id in players.keys where players[id]!.facts.isRendering {
             players[id]!.facts.phase = .rendering(breakFor: decision.breaks[id])
@@ -269,6 +270,8 @@ private struct Rehearsal {
             ends[one.id] = now
             standing.remove(one.id)
             if one.usesGPU { mac.outsideGraphicsJobs -= 1 }
+            for program in fromBefore where program.job == one.id { mac.freeMemory += program.memoryUsed }
+            fromBefore.removeAll { $0.job == one.id }
         }
         leftOver = leftOver.filter { $0.rest > delta }.map { ($0.id, $0.rest - delta, $0.usesGPU) }
         for player in running { advance(player, by: delta, mustPause: mustPause(player)) }

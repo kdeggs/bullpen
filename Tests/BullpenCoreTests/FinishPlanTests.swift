@@ -31,7 +31,8 @@ struct FinishPlanTests {
     /// When each job is done, in seconds from now. A job that nobody can say it for is missing.
     private func ends(
         _ jobs: [Entry], places: Int = 1, stuck: [Int] = [], outside: Int = 0,
-        leftOver: [FinishPlan.LeftOver] = [], hours: FinishPlan.Hours? = nil
+        leftOver: [FinishPlan.LeftOver] = [], fromBefore: [ProgramFromBefore] = [],
+        hours: FinishPlan.Hours? = nil
     ) -> [Int: ClosedRange<Double>] {
         var limits = Limits()
         limits.graphicsJobs = places
@@ -39,7 +40,8 @@ struct FinishPlanTests {
             now: Self.start,
             mac: MacState(
                 totalMemory: 128 * Self.gb, freeMemory: 100 * Self.gb, outsideGraphicsJobs: outside),
-            limits: limits, jobs: jobs.map(\.facts), standingStill: Set(stuck.map { JobID($0) }))
+            limits: limits, jobs: jobs.map(\.facts), standingStill: Set(stuck.map { JobID($0) }),
+            fromBefore: fromBefore)
         let plan = FinishPlan(
             snapshot, Dictionary(uniqueKeysWithValues: jobs.map { ($0.facts.id, $0.work) }),
             leftOver: leftOver, hours: hours)
@@ -128,6 +130,11 @@ struct FinishPlanTests {
         #expect(ends(after, stuck: [9], outside: 1, leftOver: [script])[1] == 50...60)
         let unknown = FinishPlan.LeftOver(id: JobID(9), rest: nil, usesGPU: true)
         #expect(ends([job(1, 10...10)], outside: 1, leftOver: [unknown]).isEmpty)
+        // The memory it still needs keeps others waiting, and comes back with its end.
+        let large = job(1, 10...10, .cpu) { $0.memoryNeed = 60 * Self.gb }
+        let program = ProgramFromBefore(job: JobID(9), memoryNeed: 50 * Self.gb, memoryUsed: Self.gb)
+        #expect(ends([large], leftOver: [script], fromBefore: [program])[1] == 50...60)
+        #expect(ends([large], leftOver: [script])[1] == 10...10)
     }
 
     @Test("Long renders keep to their hours, short ones go ahead, and the last part of a long one runs on")

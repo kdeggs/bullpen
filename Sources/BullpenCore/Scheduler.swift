@@ -122,6 +122,7 @@ private struct Round {
         rendering = jobs.values.filter(\.isRendering).sorted { $0.id < $1.id }
         memory =
             snapshot.mac.freeMemory - limits.memoryToKeepFree - rendering.reduce(0) { $0 + $1.stillToTake }
+            - snapshot.fromBefore.reduce(0) { $0 + $1.stillToTake }
         graphicsJobs = snapshot.mac.outsideGraphicsJobs + rendering.count(where: { $0.workload == .gpu })
     }
 
@@ -264,6 +265,9 @@ private struct Round {
         if let unmeasured = rendering.first(where: { $0.memoryNeed == nil }) {
             return .beingMeasured(unmeasured.id)
         }
+        if let unmeasured = snapshot.fromBefore.first(where: { $0.memoryNeed == nil }) {
+            return .beingMeasured(unmeasured.job)
+        }
 
         let others = keptRoom(besides: job)
         if job.workload == .gpu {
@@ -286,6 +290,7 @@ private struct Round {
             if let running = rendering.first ?? open.min(by: { $0.id < $1.id }) {
                 return .mustRunAlone(running: running.id)
             }
+            if let program = snapshot.fromBefore.first { return .mustRunAlone(running: program.job) }
             if memory < 0 { return .lowMemory(free: snapshot.mac.freeMemory, keep: limits.memoryToKeepFree) }
         }
         if let keep = others.first(where: { $0.alone || job.memoryNeed == nil }) {
@@ -347,7 +352,7 @@ private struct Round {
 
     /// Room kept for others. It only counts while a job of ours can give room back.
     func keptRoom(besides job: JobFacts) -> [Kept] {
-        guard !rendering.isEmpty || !decision.close.isEmpty else { return [] }
+        guard !rendering.isEmpty || !decision.close.isEmpty || !snapshot.fromBefore.isEmpty else { return [] }
         return kept.filter { $0.id != job.id }
     }
 

@@ -93,7 +93,9 @@ public struct ThisMac: MacReader {
         var reading = MacReading(
             totalMemory: memory.total, freeMemory: memory.free,
             outsideGPUJobs: outside.filter(\.isGPUJob).map(\.name), stillRunning: stillRunning)
-        for program in running { reading.memory[program] = processes.memory(of: program.pid) }
+        for program in running.union(stillRunning) {
+            reading.memory[program] = processes.memory(of: program.pid)
+        }
         return reading
     }
 
