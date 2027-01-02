@@ -75,6 +75,8 @@ public struct JobReport: Codable, Hashable, Sendable {
     public var behind: [JobID]?
     /// Only in the answer to `show`.
     public var details: Details?
+    /// Only in the answer to `show`, and only if the question wants it.
+    public var again: Again?
 
     /// The service gives every ended job an end time, and takes it away if the job goes back in line. That way a
     /// client can also tell for a state added later.

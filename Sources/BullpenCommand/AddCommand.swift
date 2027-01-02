@@ -83,11 +83,11 @@ struct InputOption: ParsableArguments {
 
     /// The files as they are now, for the question that adds the job.
     func files(
-        of command: [String], in directory: String,
+        of command: [String], in directory: String, earlier: [String] = [],
         from here: String = FileManager.default.currentDirectoryPath
     ) async throws -> [InputFile]? {
         let files = try await Inputs.of(
-            command, in: directory, named: input.map { JobOptions.whole($0, in: here) })
+            command, in: directory, named: input.map { JobOptions.whole($0, in: here) }, earlier: earlier)
         return files.isEmpty ? nil : files
     }
 }
@@ -124,10 +124,12 @@ struct NewJob: ParsableArguments {
         help: "Your command, after --. If it contains {frame} and {into}, it runs once for each frame.")
     var command: [String] = []
 
-    /// With the options of the preset, if there is one. What is typed counts first, then the job file, then the preset.
-    func ask() async throws -> AddAsk {
-        var ask = try ask(preset: try await savedOptions())
-        ask.inputs = try await inputs.files(of: ask.command, in: ask.directory)
+    /// With the options of the preset, if there is one. What is typed counts first, then the job file, then the preset,
+    /// then an earlier job.
+    func ask(like earlier: Earlier? = nil) async throws -> AddAsk {
+        var ask = try ask(preset: try await savedOptions(), like: earlier)
+        ask.inputs = try await inputs.files(
+            of: ask.command, in: ask.directory, earlier: earlier?.again.inputs ?? [])
         return ask
     }
 
@@ -147,22 +149,29 @@ struct NewJob: ParsableArguments {
         return found.options
     }
 
+    typealias Earlier = (job: JobID, again: JobReport.Again)
+
     /// A mistake comes with the way to the help of the command, whether it was typed or stands in a file.
     func ask(
-        preset: JobOptions?, environment: [String: String] = ProcessInfo.processInfo.environment,
+        preset: JobOptions?, like earlier: Earlier? = nil,
+        environment: [String: String] = ProcessInfo.processInfo.environment,
         directory: String = FileManager.default.currentDirectoryPath
     ) throws -> AddAsk {
-        try typed { try read(preset: preset, environment: environment, directory: directory) }
+        try typed {
+            try read(preset: preset, like: earlier, environment: environment, directory: directory)
+        }
     }
 
     private func read(
-        preset: JobOptions?, environment: [String: String], directory: String
+        preset: JobOptions?, like earlier: Earlier?, environment: [String: String], directory: String
     ) throws -> AddAsk {
         var typed = render.options
         typed.name = name
         // A path that is typed starts here, and one in the file beside the file.
         typed.to = typed.to.map { JobOptions.whole($0, in: directory) }
         typed.copyTo = typed.copyTo.map { JobOptions.whole($0, in: directory) }
+        // An earlier job runs in its own folder.
+        if earlier != nil { typed.then = typed.then.map { JobOptions.whole(command: $0, in: directory) } }
         var (runsIn, saved) = (directory, preset)
         var command = command
         if let file {
@@ -177,7 +186,7 @@ struct NewJob: ParsableArguments {
             let beside = (path as NSString).deletingLastPathComponent
             options.to = options.to.map { JobOptions.whole($0, in: beside) }
             options.copyTo = options.copyTo.map { JobOptions.whole($0, in: beside) }
-            if !command.isEmpty {
+            if !command.isEmpty || earlier != nil {
                 options.then = options.then.map { JobOptions.whole(command: $0, in: beside) }
             }
             if command.isEmpty, let line = options.command {
@@ -188,20 +197,29 @@ struct NewJob: ParsableArguments {
             }
             saved = options.over(preset)
         }
-        guard !command.isEmpty else {
+        guard !command.isEmpty || earlier != nil else {
             throw ValidationError(
                 "Put your command after two dashes:  bullpen add -- blender -b shot.blend -a")
         }
-        var passed = ["PATH": environment["PATH"] ?? "/usr/bin:/bin"]
+        let path = environment["PATH"] ?? "/usr/bin:/bin"
+        var ask: AddAsk
+        if let (job, again) = earlier {
+            let isSame = command.isEmpty
+            ask = again.ask(
+                like: job, isSame ? nil : command, in: isSame ? nil : runsIn, path: path, sender: who.sender)
+            saved = (saved ?? JobOptions()).over(again.options(savingTo: typed.over(saved).to))
+        } else {
+            command = CommandLineText.found(command, path: path)
+            ask = AddAsk(
+                command: command, directory: runsIn, environment: ["PATH": path], sender: who.sender)
+            if command.contains(where: { $0.contains("{frame") }) { ask.frameCommand = command }
+        }
         for name in variables {
             guard let value = environment[name] else { throw ValidationError("There is no variable \(name)") }
-            passed[name] = value
+            ask.environment[name] = value
         }
-        command = CommandLineText.found(command, path: passed["PATH"] ?? "")
-        var ask = AddAsk(command: command, directory: runsIn, environment: passed, sender: who.sender)
-        if command.contains(where: { $0.contains("{frame") }) { ask.frameCommand = command }
-        try typed.over(saved).apply(to: &ask, in: runsIn)
-        ask.waitsFor = after.isEmpty ? nil : after.map { JobID($0) }
+        try typed.over(saved).apply(to: &ask, in: ask.directory)
+        ask.waitsFor = after.isEmpty ? earlier?.again.waitsFor : after.map { JobID($0) }
         ask.why = why
         return ask
     }
@@ -231,6 +249,65 @@ struct AddCommand: AsyncParsableCommand {
         let job = try await Service.ask(try await new.ask())
         if common.json { return try printJSON(job) }
         announce(job)
+    }
+}
+
+struct AgainCommand: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "again", abstract: "Add an earlier job again, with changes if you like.",
+        discussion: """
+            The new job has the command and all options of the earlier one, along with its PATH and the variables that \
+            were passed on with --env. Options you type override them. The note stays with the earlier job, and so does \
+            --replace.
+
+            If the earlier job hasn't ended, name another output folder with --to. The copies of the frames then get a new \
+            folder too, unless you name one with --copy-to.
+
+              bullpen again 42
+              bullpen again 42 --frames 10 --to ~/Renders/opening_v002
+            """)
+
+    @OptionGroup var target: JobArgument
+    @OptionGroup var new: NewJob
+    @OptionGroup var common: Common
+
+    func run() async throws {
+        let earlier = try await Service.ask(ShowAsk(job: target.id, again: true))
+        guard let again = earlier.again else {
+            throw Problem(
+                .notPossibleNow,
+                "The running Bullpen service is older than this command and can't add a job again. To update it:  bullpen service install"
+            )
+        }
+        let ask = try await new.ask(like: (target.id, again))
+        // A preset or a job file may name a folder, too.
+        if again.isSavingFrames == true, new.render.options.to == nil, ask.folder == again.options.to {
+            throw Self.sameFolder(target.id, again, typed: Array(CommandLine.arguments.dropFirst()))
+        }
+        let job = try await Service.ask(ask)
+        if common.json { return try printJSON(job) }
+        announce(job)
+        if let folder = job.folder {
+            Out.line("The output folder is \(folder.tilde).")
+        } else if earlier.folder != nil {
+            Out.line("The frames go to the output folder of the scene.")
+        }
+        if let copies = ask.copyTo, ask.folder != again.options.to {
+            Out.line("Finished frames are copied to \(copies.tilde).")
+        }
+    }
+
+    /// Why the job needs a folder of its own, with everything that was typed and a folder that is free.
+    static func sameFolder(_ job: JobID, _ again: JobReport.Again, typed words: [String]) -> Problem {
+        let why = "Job \(job) hasn't ended, so both jobs might save into the same folder. "
+        guard let folder = again.nextFolder ?? again.otherFolder else {
+            return Problem(.notPossibleNow, why + "Name another one with --to")
+        }
+        // After two dashes, everything belongs to the command of the job.
+        let end = words.firstIndex(of: "--") ?? words.endIndex
+        let line = ["bullpen"] + words[..<end] + ["--to", folder] + words[end...]
+        return Problem(
+            .notPossibleNow, why + "To use another one:  \(CommandLineText.quoted(line))")
     }
 }
 

@@ -1126,6 +1126,48 @@ struct DeskTests {
         try await close()
     }
 
+    @Test(
+        "Whoever adds a job hears that another one saves the same frames into its folder, however it was added"
+    )
+    func sharedFolder() async throws {
+        let client = try client()
+        let root = URL(filePath: home.path).path(percentEncoded: false)
+        func ask(_ frames: String, to folder: String, copies: String? = nil) throws -> AddAsk {
+            let frames = try FrameSet(parsing: frames)
+            return add("shot", from: person) {
+                ($0.frames, $0.folder, $0.copyTo) = (frames, root + folder, copies.map { root + $0 })
+            }
+        }
+        let first = try await client.ask(ask("1-10", to: "/a", copies: "/copies"))
+        #expect(first.details?.warnings == nil, "it is alone")
+        let words = "shot, job \(first.job), hasn't ended and uses the same folder"
+        for (frames, folder, copies, warning) in [
+            (
+                "5-20", "/a", nil,
+                "\(words). If their frames have the same names, one of the two has to wait for your answer"
+            ),
+            (
+                "1-10", "/./a/", nil,
+                "\(words). If their frames have the same names, one of the two has to wait for your answer"
+            ),
+            (
+                "1-10", "/b", "/copies",
+                "\(words) for copies. If their frames have the same names, some copies can't be made"
+            ),
+            ("11-20", "/a", nil, nil), ("1-10", "/b", nil, nil),
+        ] as [(String, String, String?, String?)] {
+            let job = try ask(frames, to: folder, copies: copies)
+            #expect(
+                try await client.ask(PreviewAsk(job: job)).folderProblem == warning, "\(frames) \(folder)")
+            let added = try await client.ask(job)
+            #expect(added.details?.warnings == warning.map { [$0] }, "\(frames) \(folder)")
+            _ = try await client.ask(ControlAsk(job: added.job, action: .cancel, sender: person))
+        }
+        _ = try await client.ask(ControlAsk(job: first.job, action: .cancel, sender: person))
+        #expect(try await client.ask(PreviewAsk(job: try ask("1-10", to: "/a"))).folderProblem == nil)
+        try await close()
+    }
+
     @Test("Whoever adds a job hears that the program for its end can't run yet, and it is added all the same")
     func programForTheEnd() async throws {
         let client = try client()
@@ -1161,6 +1203,168 @@ struct DeskTests {
             #expect(
                 try await client.ask(ask(program)).details?.warnings == warning.map { [$0] }, "\(program)")
         }
+        try await close()
+    }
+
+    @Test("An earlier job says what it was added with, and one like it gets its variables from the service")
+    func again() async throws {
+        let client = try client()
+        let work = URL(filePath: home.path).appending(path: "work").path(percentEncoded: false)
+        for name in ["Tests_v012", "tests_v20300115"] {
+            try FileManager.default.createDirectory(
+                atPath: "\(work)/\(name)", withIntermediateDirectories: true)
+        }
+        func again(_ job: JobID) async throws -> JobReport.Again {
+            try #require(try await client.ask(ShowAsk(job: job, again: true)).again)
+        }
+        let waiting = try await client.ask(add("other")).job
+        let ended = try await client.ask(add("gone")).job
+        _ = try await client.ask(ControlAsk(job: ended, action: .cancel, sender: me))
+        let job = try await client.ask(
+            add("opening") {
+                $0.environment = ["PATH": "/tools", "TOKEN": "don't tell"]
+                ($0.directory, $0.folder, $0.copyTo) = (work, work + "/tests_v007", work + "/copies")
+                ($0.frames, $0.testFrames, $0.firstFrames) = (
+                    FrameSet(1...9), FrameSet([5]), FrameSet([1, 9])
+                )
+                ($0.everyNth, $0.restInBackground, $0.allowPauses) = (3, true, false)
+                ($0.afterwards, $0.workload, $0.note) = (["./done.sh", "{state}"], .cpu, "Too dark")
+                ($0.placement, $0.replaces, $0.waitsFor) = (.byHand(.hold), true, [waiting, ended])
+                $0.inputs = ["/projects/one/opening.blend", "/projects/one/sky.exr"].map {
+                    InputFile(file: $0, bytes: 1, modifiedAt: Date(), inode: 1)
+                }
+            }
+        ).job
+        let earlier = try await again(job)
+        #expect(earlier.inputs == ["/projects/one/sky.exr"], "its command names the scene already")
+        let expected = [
+            "--frames 1-9 --test-frames 5 --first-frames 1,9 --every 3 --rest-in-background",
+            "--to \(work)/tests_v007 --copy-to \(work)/copies --then '\(work)/done.sh {state}'",
+            "--priority hold --estimate 2h --memory 1GB --cpu --no-pauses",
+        ]
+        #expect(
+            CommandLineText.quoted(earlier.options.typed) == expected.joined(separator: " "),
+            "the note and the leave to replace frames aren't for the next job")
+        #expect(earlier.command == ["blender", "-b", "/projects/one/opening.blend", "-a"])
+        #expect(earlier.directory == work && earlier.options.name == nil && earlier.waitsFor == [waiting])
+        #expect(earlier.nextFolder == work + "/tests_v013" && earlier.nextCopies == work + "/copies_v001")
+        #expect(earlier.isSavingFrames == true && earlier.otherFolder == nil)
+        #expect(earlier.variables == ["TOKEN"])
+        let words = String(decoding: try Wire.encode(earlier), as: UTF8.self)
+        #expect(!words.contains("don't tell") && !words.contains("/tools"))
+
+        let next = try await client.ask(earlier.ask(like: job, path: "/mine", sender: me))
+        #expect(try store.job(next.job)?.request.environment == ["PATH": "/tools", "TOKEN": "don't tell"])
+        var other = earlier.ask(like: job, ["/bin/echo"], path: "/mine", sender: me)
+        other.environment["TOKEN"] = "new"
+        let changed = try await client.ask(other).job
+        #expect(try store.job(changed)?.request.environment == ["PATH": "/mine", "TOKEN": "new"])
+        // A command of somebody else could print them.
+        let foreign = earlier.ask(like: job, ["/usr/bin/env"], path: "", sender: codex)
+        for isPreview in [true, false] {
+            let refusal = await #expect(throws: Problem.self) {
+                if isPreview {
+                    _ = try await client.ask(PreviewAsk(job: foreign))
+                } else {
+                    _ = try await client.ask(foreign)
+                }
+            }
+            #expect(refusal?.code == .needsApproval && refusal?.message.contains("submit it again") == true)
+        }
+        // It never rendered anything, so its folder is free.
+        _ = try await client.ask(ControlAsk(job: job, action: .cancel, sender: me))
+        let free = try await again(job)
+        #expect(free.nextFolder == nil && free.isSavingFrames == nil)
+        #expect(try await client.ask(ShowAsk(job: job)).again == nil)
+
+        let turn = try await client.ask(TurnAsk(command: ["./all.sh"], directory: work, sender: me)).job
+        let refusal = await #expect(throws: Problem.self) { try await again(turn) }
+        #expect(refusal?.message.contains("only that terminal can start it again") == true)
+        try await close()
+    }
+
+    @Test("A job whose rest went to the background comes back with its early frames where they were")
+    func againWithRest() async throws {
+        let client = try client()
+        func again(_ name: String, at placement: Placement, then later: Placement? = nil) async throws
+            -> String
+        {
+            let job = try await client.ask(
+                add(name) {
+                    ($0.frames, $0.firstFrames, $0.restInBackground) = (FrameSet(1...20), FrameSet([1]), true)
+                    $0.placement = placement
+                }
+            ).job
+            if later != nil {
+                _ = try await client.ask(PriorityAsk(job: job, placement: .byHand(.hold), sender: me))
+            }
+            try store.record(
+                FrameRecord(job: job, frame: 1, state: .done, files: [], seconds: 5, attempts: 1, at: Date()))
+            await engine.decide()
+            if let later { _ = try await client.ask(PriorityAsk(job: job, placement: later, sender: me)) }
+            #expect(try store.job(job)?.placement == later ?? .background)
+            #expect(try store.job(job)?.request.restInBackground == nil)
+            let options = try #require(try await client.ask(ShowAsk(job: job, again: true)).again).options
+            return CommandLineText.quoted(options.typed)
+        }
+        let early = "--frames 1-20 --first-frames 1 --rest-in-background"
+        #expect(try await again("one", at: .automatic) == early + " --estimate 2h --memory 1GB")
+        #expect(
+            try await again("two", at: .background)
+                == early + " --priority background --estimate 2h --memory 1GB")
+        // The place that somebody chose later was only for the rest.
+        #expect(
+            try await again("three", at: .automatic, then: .byHand(.next))
+                == early + " --estimate 2h --memory 1GB")
+        try await close()
+    }
+
+    @Test("The folders for another job like one that hasn't ended are free, and never the same")
+    func foldersForAgain() async throws {
+        let client = try client()
+        let work = URL(filePath: home.path).appending(path: "work").path(percentEncoded: false)
+        try FileManager.default.createDirectory(atPath: work + "/up_v001", withIntermediateDirectories: true)
+        func again(_ name: String, _ change: (inout AddAsk) -> Void) async throws -> JobReport.Again {
+            let job = try await client.ask(add(name, change)).job
+            return try #require(try await client.ask(ShowAsk(job: job, again: true)).again)
+        }
+        let both = try await again("both") { ($0.folder, $0.copyTo) = (work + "/c_v001", work + "/c_v002") }
+        #expect(both.nextFolder == work + "/c_v003" && both.nextCopies == work + "/c_v004")
+        // Only the scene knows its folder, and nobody has opened that yet.
+        let scene = try await again("scene") {
+            ($0.command[2], $0.name, $0.copyTo) = (work + "/shot.blend", "../up", work + "/d")
+        }
+        #expect(scene.nextFolder == nil && scene.isSavingFrames == true)
+        #expect(scene.otherFolder == work + "/-up_v001" && scene.nextCopies == work + "/d_v001")
+        let whole = try await again("whole") { $0.command = ["./all.sh"] }
+        #expect(whole.isSavingFrames == nil && whole.otherFolder == nil)
+        try await close()
+    }
+
+    @Test("A drive that doesn't answer holds up neither the other questions nor for long the one about it")
+    func againOnSlowDrive() async throws {
+        let workshop = try Workshop(home: home, store: store, environment: [:])
+        let (isOver, hasBegun) = (DispatchSemaphore(value: 0), Shared(false))
+        defer { isOver.signal() }
+        let desk = Desk(
+            engine: engine, store: store, workshop: workshop, station: MacStation(macmon: nil), caller: nil,
+            isWritable: { _ in
+                hasBegun.withLock { $0 = true }
+                _ = isOver.wait(timeout: .now() + 20)
+                return true
+            })
+        let job = try await client().ask(add("opening") { $0.folder = home.path + "/frames_v001" }).job
+        func ask<A: Ask>(_ ask: A) async throws -> A.Answer {
+            try Wire.answer(to: A.self, from: await desk.answer(try Wire.line(asking: ask, id: 1)))
+        }
+        let began = ContinuousClock.now
+        async let again = ask(ShowAsk(job: job, again: true)).again
+        try await waitUntil("it looks at the drive") { hasBegun.withLock { $0 } }
+        _ = try await ask(ShowAsk(job: job))
+        #expect(ContinuousClock.now - began < .seconds(2.5))
+        let answer = try #require(try await again)
+        #expect(answer.nextFolder == nil && answer.isSavingFrames == true)
+        #expect(ContinuousClock.now - began < .seconds(10))
         try await close()
     }
 

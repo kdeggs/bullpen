@@ -193,6 +193,10 @@ struct JobMenu: View {
             if job.framesInTheWay != nil { replace }
             button("Resume") { await queue.control(job.job, .resume) }
         }
+        if !Reading.isTurn(job) {
+            if job.hasEnded, job.state != .finished { Divider() }
+            button("Submit Again…") { await queue.submitAgain(job.job) }
+        }
         if let folder = job.folder {
             Divider()
             Button("Show Frames in Finder") {

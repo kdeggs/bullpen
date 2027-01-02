@@ -134,11 +134,9 @@ public actor MacStation {
                 process.standardError = FileHandle.nullDevice
                 process.standardInput = FileHandle.nullDevice
                 guard (try? process.run()) != nil else { return continuation.resume(returning: nil) }
-                let limit = DispatchWorkItem { process.terminate() }
-                DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: limit)
+                TimeLimit.after(.seconds(5)) { if process.isRunning { process.terminate() } }
                 let data = (try? output.fileHandleForReading.readToEnd()) ?? Data()
                 process.waitUntilExit()
-                limit.cancel()
                 let line = data.split(separator: UInt8(ascii: "\n")).first
                 continuation.resume(returning: line.map { String(decoding: $0, as: UTF8.self) })
             }

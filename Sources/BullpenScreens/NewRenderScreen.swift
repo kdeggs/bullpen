@@ -23,7 +23,8 @@ struct NewRenderScreen: View {
                         Spacer()
                         PresetMenu(queue: queue)
                     }
-                    if !draft.extras.isEmpty { further }
+                    if let origin = draft.origin { OriginBox(origin: origin, queue: queue) }
+                    if hasExtras { further }
                     source
                     if draft.hasFrames { output }
                     priority
@@ -64,11 +65,12 @@ struct NewRenderScreen: View {
         }
     }
 
+    private var hasExtras: Bool { !draft.extras.isEmpty || !draft.alsoWaitsFor.isEmpty }
     /// What the form has no fields for must not work in secret.
     private var further: some View {
         HStack {
             Text(
-                "Other options: \(CommandLineText.quoted(draft.extras.name.map { ["--name", $0] } ?? [])) \(CommandLineText.quoted(draft.extras.typed))"
+                "Other options: \(CommandLineText.quoted(draft.extras.typed + draft.alsoWaitsFor.flatMap { ["--after", "\($0)"] }))"
             )
             .foregroundStyle(palette.quiet).textSelection(.enabled)
             Spacer()
@@ -77,6 +79,11 @@ struct NewRenderScreen: View {
     }
 
     // MARK: What to render
+
+    /// Until somebody types one, the field shows the name that the job gets on its own.
+    private var name: some View {
+        Field(title: "Name", text: $queue.draft.name, hint: preview?.name ?? "").frame(width: 170)
+    }
 
     private var source: some View {
         FormSection(title: "Source") {
@@ -89,9 +96,10 @@ struct NewRenderScreen: View {
                     FileField(
                         title: "Scene file", text: $queue.draft.scene, kind: .file("Choose a Blender scene"))
                     Field(title: "Frames", text: $queue.draft.frames, hint: "All in the scene").frame(
-                        width: 190)
+                        width: 150)
                     Field(title: "Test frames first", text: $queue.draft.testFrames, hint: "None").frame(
-                        width: 190)
+                        width: 130)
+                    name
                 }
             case .ffmpeg:
                 HStack(alignment: .top, spacing: 16) {
@@ -99,7 +107,8 @@ struct NewRenderScreen: View {
                         title: "First frame of the sequence", text: $queue.draft.firstPicture,
                         kind: .file("Choose the first frame"))
                     Field(title: "Frame rate", text: $queue.draft.frameRate, hint: "24").frame(
-                        width: 150)
+                        width: 130)
+                    name
                 }
                 HStack(alignment: .top, spacing: 16) {
                     FileField(
@@ -125,10 +134,11 @@ struct NewRenderScreen: View {
                         Field(
                             title: "Frames", text: $queue.draft.frames,
                             hint: draft.plugin == nil ? "1-240" : "All in the scene"
-                        ).frame(width: 190)
+                        ).frame(width: 150)
                         Field(title: "Test frames first", text: $queue.draft.testFrames, hint: "None")
-                            .frame(width: 190)
+                            .frame(width: 130)
                     }
+                    name
                 }
             }
             if let missing = draft.missingProgram(path: NewRender.searchPath()) {
@@ -145,6 +155,10 @@ struct NewRenderScreen: View {
                     ? "Default output folder"
                     : draft.source == .blender || draft.plugin != nil ? "Scene output folder" : "",
                 kind: .folder("Choose an output folder"))
+            if let note = draft.folderNote {
+                Text(note).foregroundStyle(palette.quiet).fixedSize(horizontal: false, vertical: true)
+            }
+            if let problem = preview?.folderProblem { notice(problem) }
             FileField(
                 title: "Copy finished frames to", text: $queue.draft.copyTo, hint: "Off",
                 kind: .folder("Choose a folder, for example on another drive"))
@@ -395,6 +409,41 @@ struct NewRenderScreen: View {
             if let text = Wording.finish(left) { words.append("Estimated finish \(text)") }
         }
         return words.isEmpty ? "Queued" : words.joined(separator: ". ")
+    }
+}
+
+/// Which job the form was filled in from.
+private struct OriginBox: View {
+    let origin: NewRender.Origin
+    let queue: Queue
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        HStack(spacing: 14) {
+            if origin.job.latestFrame?.file != nil {
+                Thumbnail(job: origin.job, width: 96, height: 54).accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Filled in from \(origin.job.name), job \(origin.job.job)").font(.strong).lineLimit(2)
+                    .truncationMode(.middle)
+                if let note = origin.job.note {
+                    Text("Its note: “\(note)”").foregroundStyle(palette.quiet).lineLimit(3).help(note)
+                }
+                if let variables = origin.again.variables {
+                    Text(
+                        "Also passes on \(variables.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))), as set for that job"
+                    )
+                    .foregroundStyle(palette.quiet).lineLimit(3)
+                }
+            }
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Clear the form") { Task { await queue.clearDraft() } }.buttonStyle(PlainButton())
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(palette.button, in: .rect(cornerRadius: 6))
+        .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(palette.line) }
+        .accessibilityElement(children: .contain)
     }
 }
 

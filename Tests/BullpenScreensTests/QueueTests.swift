@@ -645,6 +645,44 @@ struct QueueTests {
                 && heard.first?.id == "request-9")
     }
 
+    @Test("An earlier job fills in the form, and nothing that somebody has typed goes without a question")
+    func submitAgain() async throws {
+        let service = try busyQueue()
+        let queue = Queue(service)
+        await queue.look()
+        var (questions, answer) = ([String](), false)
+        queue.confirms = { question in
+            questions.append(question.title)
+            return answer
+        }
+        await queue.submitAgain(JobID(11))
+        #expect(queue.screen == .new && queue.draft.origin?.job.name == "Opening test")
+        #expect(queue.draft.scene == "/tmp/scene.blend" && queue.draft.folder == "/shots/tests_v008")
+        #expect(
+            queue.draft.folderNote == "A new folder, so that the frames of job 11 stay where they are.")
+        // Whoever types the old folder back in gets it.
+        queue.draft.folder = "/shots/tests_v007"
+        #expect(queue.draft.folderNote == nil)
+        queue.draft.folder = "/shots/tests_v008"
+        await queue.submitAgain(JobID(12))
+        #expect(questions.isEmpty, "nobody has changed anything")
+        #expect(
+            queue.draft.folderNote
+                == "A new folder, because job 12 hasn't ended and saves its frames in /Volumes/Renders/opening."
+        )
+        queue.draft.frames = "10"
+        let typed = queue.draft
+        await queue.submitAgain(JobID(11))
+        await queue.clearDraft()
+        #expect(questions == ["Replace what's filled in under New render?", "Clear the form?"])
+        #expect(queue.draft == typed)
+        answer = true
+        await queue.clearDraft()
+        #expect(queue.draft.origin == nil && queue.draft.scene.isEmpty && !queue.isInUse)
+        await queue.submitAgain(JobID(99))
+        #expect(queue.problem == "There is no job 99" && queue.draft.origin == nil)
+    }
+
     @Test("A new render is added as it was filled in, and nothing typed is lost if that fails")
     func newRender() async throws {
         let service = try busyQueue()

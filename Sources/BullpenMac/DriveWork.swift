@@ -64,7 +64,7 @@ package final class DriveWork: Sendable {
                 guard !answer.isOver else { return }
                 answer.give(Result { try work { if !answer.commit() { throw GivenUp() } } })
             }
-            DispatchQueue.global().asyncAfter(deadline: .now() + patience.seconds) { answer.giveUp() }
+            TimeLimit.after(patience) { answer.giveUp() }
         }
     }
 
@@ -109,6 +109,19 @@ private final class Answer<Value: Sendable>: Sendable {
             defer { state.caller = nil }
             return state.caller
         }
+    }
+}
+
+/// Ends a wait on time, however busy this program is.
+///
+/// The queues that everybody shares start nothing new while as many of their threads are at work as the Mac has cores.
+/// This one always gets a thread.
+package enum TimeLimit {
+    private static let queue = DispatchQueue(label: "Time limits")
+
+    /// - Parameter work: Has to be short, because the other limits wait for it.
+    package static func after(_ time: Duration, _ work: @escaping @Sendable () -> Void) {
+        queue.asyncAfter(deadline: .now() + time.seconds, execute: work)
     }
 }
 

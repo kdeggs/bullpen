@@ -44,9 +44,13 @@ public struct ShowAsk: Ask {
     public var job: JobID
     /// With this, `frame_times` has every finished frame and not only the last 200.
     public var everyFrame: Bool?
-    public init(job: JobID, everyFrame: Bool? = nil) {
+    /// With this, `again` in the answer has what it takes to add another job like it. It is refused for a script that
+    /// took a turn, because only its own terminal can start that.
+    public var again: Bool?
+    public init(job: JobID, everyFrame: Bool? = nil, again: Bool? = nil) {
         self.job = job
         self.everyFrame = everyFrame
+        self.again = again
     }
 }
 
@@ -86,6 +90,9 @@ public struct AddAsk: Ask {
     /// Only `PATH` and the variables the sender named. Never the whole environment.
     public var environment: [String: String]
     public var sender: Sender
+    /// An earlier job of the same sender. Its `PATH` and its variables are used too, where `environment` has none of that
+    /// name.
+    public var like: JobID?
     public var name: String?
     public var folder: String?
     public var frames: FrameSet?

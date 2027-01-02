@@ -999,6 +999,48 @@ final class EndToEndTests: Sendable {
         #expect(try await bullpen("check", "nothing", variables: nowhere).aside.contains("can't be opened"))
     }
 
+    @Test("An earlier job can be added again with changes, and keeps its variables")
+    func again() async throws {
+        let command = ["--", "sh", "-c", "echo \"$TOKEN\" > \"$2/$1.txt\"; cp one.png \"$2/$1.png\"", "x"]
+        let added = try await bullpen(
+            all: ["add", "--frames", "1-3", "--to", "one", "--env", "TOKEN"] + command + [
+                "{frame}", "{into}",
+            ],
+            variables: ["TOKEN": "secret"])
+        #expect(added.code == 0, "\(added.aside)")
+        #expect(try await bullpen("wait", "1", "--timeout", "1m").code == 0)
+        let one = folder.appending(path: "one").resolvingSymlinksInPath()
+        func next() async throws -> String? {
+            let client = try Client(path: BullpenHome(environment: ["BULLPEN_HOME": home]).socket)
+            return try await client.ask(ShowAsk(job: JobID(1), again: true)).again?.nextFolder
+        }
+        #expect(try await next()?.hasSuffix("/one_v001") == true)
+        try FileManager.default.moveItem(at: one, to: folder.appending(path: "elsewhere"))
+        #expect(try await next() == nil, "its frames aren't there any more")
+        let again = try await bullpen("again", "1", "--frames", "2", "--to", "two")
+        #expect(again.code == 0 && again.output.contains("Added job 2."), "\(again.aside)")
+        #expect(again.output.contains("The output folder is ") && again.output.contains("/two."))
+        #expect(try await bullpen("wait", "2", "--timeout", "1m").code == 0)
+        #expect(
+            try String(contentsOf: folder.appending(path: "two/2.txt"), encoding: .utf8) == "secret\n")
+        #expect(!FileManager.default.fileExists(atPath: folder.appending(path: "two/1.png").path))
+        #expect(!(try await bullpen("show", "2", "--json")).output.contains("secret"))
+        // A job that hasn't ended needs its folder for itself.
+        let copied = ["add", "--frames", "1", "--to", "held", "--copy-to", "copies", "--priority", "hold"]
+        #expect(try await bullpen(all: copied + command + ["{frame}", "{into}"]).code == 0)
+        let same = try await bullpen("again", "3", "--frames", "2")
+        #expect(same.code == 1 && same.aside.contains("Job 3 hasn't ended"), "\(same.aside)")
+        #expect(same.aside.contains("bullpen again 3 --frames 2 --to ") && same.aside.contains("/held_v001"))
+        let apart = try await bullpen("again", "3", "--to", "held_v001")
+        #expect(apart.code == 0 && apart.output.contains("/copies_v001."), "\(apart.aside)")
+        for job in ["3", "4"] { #expect(try await bullpen("cancel", job).code == 0) }
+        let refused = try await bullpen("again", "1", "--as", "Codex")
+        #expect(refused.code == 4 && refused.aside.contains("can submit it again"), "\(refused.aside)")
+        #expect(try await bullpen("turn", "--", "true").code == 0)
+        let turn = try await bullpen("again", "5")
+        #expect(turn.code == 1 && turn.aside.contains("only that terminal can start it again"))
+    }
+
     @Test(
         "Only the chosen frames render again, the version before is kept, and a try that fails changes nothing"
     )

@@ -355,6 +355,54 @@ struct ScreenshotTests {
         }
     }
 
+    @Test("A form filled in from an earlier job, also with the longest texts", arguments: [true, false])
+    func submitAgain(isDark: Bool) async throws {
+        let look = isDark ? "dark" : "light"
+        let target = URL(filePath: try #require(folder))
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        let pictures = URL.temporaryDirectory.appending(path: "bullpen-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: pictures, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: pictures) }
+        let service = try busyQueue(frames: pictures)
+        let home = NSHomeDirectory()
+        service.state.withLock { state in
+            state.status.ended[0].note = "Keep the teal, soften the shadow."
+            state.status.ended[0].folder = home + "/Movies/opening/tests_v007"
+            state.again.command[2] = home + "/Movies/opening/opening.blend"
+            state.again.directory = home + "/Movies/opening"
+            state.again.options.frames = "1-8"
+            (state.again.options.to, state.again.nextFolder) = (
+                home + "/Movies/opening/tests_v007", home + "/Movies/opening/tests_v008"
+            )
+        }
+        let queue = Queue(service)
+        await queue.look()
+        queue.pick(JobID(11))
+        await queue.look()
+        try await draw("ended-\(look)", queue, isDark: isDark)
+        await queue.submitAgain(JobID(11))
+        try await draw("new-again-\(look)", queue, isDark: isDark)
+        let long = String(repeating: "Opening shot over the harbor at night, second version ", count: 4)
+        service.state.withLock { state in
+            state.status.ended[0].name = String(long.prefix(200))
+            state.status.ended[0].note = String(repeating: long, count: 40)
+            state.again.options.name = state.status.ended[0].name
+            state.again.variables = (1...20).map { "RENDER_FARM_LICENSE_SERVER_\($0)" }
+            state.again.command = ["/opt/render.sh", "{frame}", "{into}", long]
+            (state.again.options.memory, state.again.waitsFor) = ("18GB", [JobID(12), JobID(13), JobID(14)])
+            state.again.nextFolder = home + "/" + long.replacing(" ", with: "_") + "/tests_v008"
+            state.again.options.copyTo = "/Volumes/Backup/tests_v007"
+            state.again.nextCopies = "/Volumes/Backup/tests_v008"
+        }
+        queue.screen = .live
+        await queue.look()
+        try await draw("ended-long-\(look)", queue, isDark: isDark)
+        await queue.submitAgain(JobID(11))
+        // As narrow as the window gets.
+        try await draw(
+            "new-again-long-\(look)", queue, isDark: isDark, size: .init(width: 1120, height: 1000))
+    }
+
     @Test("Every question that macOS asks for the app", arguments: [true, false])
     func questions(isDark: Bool) throws {
         let target = URL(filePath: try #require(folder))

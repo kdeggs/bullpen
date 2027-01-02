@@ -11,7 +11,8 @@ public struct BullpenCommand: AsyncParsableCommand {
         commandName: "bullpen", abstract: "A render queue for this Mac.",
         version: "bullpen \(Bullpen.version)",
         subcommands: [
-            AddCommand.self, RunCommand.self, TurnCommand.self, WatchCommand.self, StatusCommand.self,
+            AddCommand.self, AgainCommand.self, RunCommand.self, TurnCommand.self, WatchCommand.self,
+            StatusCommand.self,
             ShowCommand.self, LogCommand.self, WaitCommand.self, PriorityCommand.self, NoteCommand.self,
             PauseCommand.self, ResumeCommand.self, StopCommand.self, CancelCommand.self, ApproveCommand.self,
             RequestsCommand.self, PresetsCommand.self, PluginsCommand.self,

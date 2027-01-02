@@ -93,15 +93,20 @@ extension Settings {
         }
     }
 
+    /// The name of a job as a folder can have it.
+    static func folderName(for name: String) -> String {
+        // A slash or a colon would mean another folder, and a dot in front hides it.
+        let clean = String(name.map { "/:".contains($0) || $0.isNewline ? "-" : $0 }.drop { $0 == "." })
+        return clean.allSatisfy(\.isWhitespace) ? "render" : clean
+    }
+
     /// - Parameter taken: What is in that folder already, and what other jobs will make there.
     func folder(
         for name: String, in home: String, taken: Set<String>, now: Date, _ calendar: Calendar = .current
     )
         -> String
     {
-        // A slash or a colon would mean another folder, and a dot in front hides it.
-        let clean = String(name.map { "/:".contains($0) || $0.isNewline ? "-" : $0 }.drop { $0 == "." })
-        let name = clean.allSatisfy(\.isWhitespace) ? "render" : clean
+        let name = Self.folderName(for: name)
         let folder: String
         switch folderName {
         case .name: folder = name
@@ -109,23 +114,59 @@ extension Settings {
             let day = calendar.dateComponents([.year, .month, .day], from: now)
             func two(_ number: Int?) -> String { String(format: "%02d", number ?? 0) }
             folder = "\(name)_\(day.year ?? 0)-\(two(day.month))-\(two(day.day))"
-        case .version:
-            let last =
-                taken.compactMap { other -> Int? in
-                    guard other.lowercased().hasPrefix(name.lowercased() + "_v") else { return nil }
-                    let digits = other.dropFirst(name.count + 2)
-                    // A longer number is a date, such as 20300115, or one that nobody counts from.
-                    guard digits.count <= 5, digits.allSatisfy(("0"..."9").contains) else { return nil }
-                    return Int(digits)
-                }.max() ?? 0
-            func version(_ number: Int) -> String { "\(name)_v\(String(format: "%03d", number))" }
-            // After 99999, the numbers are too long to be found above, and their folders can be there all the same.
-            let used = Set(taken.map { $0.lowercased() })
-            var next = last + 1
-            while used.contains(version(next).lowercased()) { next += 1 }
-            folder = version(next)
+        case .version: folder = FolderVersion.next(of: name, taken: taken)
         }
         return (home as NSString).appendingPathComponent(folder)
+    }
+}
+
+/// Folders with a number at the end, such as `opening_v007`.
+enum FolderVersion {
+    /// A longer number is a date, such as 20300115, or one that nobody counts from.
+    private static func number(_ digits: Substring) -> Int? {
+        guard 1...5 ~= digits.count, digits.allSatisfy(("0"..."9").contains) else { return nil }
+        return Int(digits)
+    }
+
+    /// The name without its version, if it has one.
+    static func base(of folder: String) -> String {
+        guard let mark = folder.range(of: "_v", options: [.backwards, .caseInsensitive]),
+            mark.lowerBound > folder.startIndex, number(folder[mark.upperBound...]) != nil
+        else { return folder }
+        return String(folder[..<mark.lowerBound])
+    }
+
+    /// - Parameter taken: What is beside it already, and what jobs will make there.
+    static func next(of name: String, taken: Set<String>) -> String {
+        let last =
+            taken.compactMap { other -> Int? in
+                guard other.lowercased().hasPrefix(name.lowercased() + "_v") else { return nil }
+                return number(other.dropFirst(name.count + 2))
+            }.max() ?? 0
+        func version(_ number: Int) -> String { "\(name)_v\(String(format: "%03d", number))" }
+        // After 99999, the numbers are too long to be found above, and their folders can be there all the same.
+        let used = Set(taken.map { $0.lowercased() })
+        var next = last + 1
+        while used.contains(version(next).lowercased()) { next += 1 }
+        return version(next)
+    }
+
+    /// The names of the folders in this one that jobs save their frames in.
+    static func folders(of jobs: [JobRecord], in home: String) -> [String] {
+        names(of: jobs.flatMap { [$0.request.folder, $0.request.copyTo] }.compactMap(\.self), in: home)
+    }
+    /// The names of those folders that are in this one.
+    static func names(of folders: [String], in home: String) -> [String] {
+        // However somebody has typed it. Most drives make no difference between capitals and small letters.
+        func place(_ folder: String) -> String {
+            let path = ((folder as NSString).appendingPathComponent("x") as NSString)
+                .deletingLastPathComponent
+                .lowercased()
+            return path.hasPrefix("/private/") ? String(path.dropFirst(8)) : path
+        }
+        let whole = place(home)
+        return folders.map { $0 as NSString }.filter { place($0.deletingLastPathComponent) == whole }
+            .map(\.lastPathComponent)
     }
 }
 
@@ -140,17 +181,7 @@ struct UsualPlace: Sendable {
     /// Two jobs that are added at the same moment get different versions if nothing comes between this and the moment
     /// that the job is in the queue.
     func folder(beside jobs: [JobRecord], now: Date) -> String {
-        // However somebody has typed it. Most drives make no difference between capitals and small letters.
-        func place(_ folder: String) -> String {
-            let path = ((folder as NSString).appendingPathComponent("x") as NSString)
-                .deletingLastPathComponent
-                .lowercased()
-            return path.hasPrefix("/private/") ? String(path.dropFirst(8)) : path
-        }
-        let whole = place(home)
-        let taken = jobs.compactMap { $0.request.folder as NSString? }.filter {
-            place($0.deletingLastPathComponent) == whole
-        }.map(\.lastPathComponent)
+        let taken = FolderVersion.folders(of: jobs, in: home)
         return settings.folder(for: name, in: home, taken: found.union(taken), now: now)
     }
 }

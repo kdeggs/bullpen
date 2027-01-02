@@ -27,6 +27,12 @@ final class PretendService: Answering {
         /// Numbers of further lines in every log.
         var frameLines: [Int] = []
         var presets: [Preset] = []
+        /// What every job was added with.
+        var again: JobReport.Again = {
+            var again = JobReport.Again(command: ["blender", "-b", "scene.blend", "-a"], directory: "/tmp")
+            (again.options.to, again.nextFolder) = ("/shots/tests_v007", "/shots/tests_v008")
+            return again
+        }()
         var updates = UpdateReport(version: Bullpen.version, isBuiltFromSource: false, looksDaily: true)
         var plugins: [PluginReport] = []
         /// What the folder has in it that somebody chooses.
@@ -72,6 +78,11 @@ final class PretendService: Answering {
                 var report = try job(ask.job)
                 if ask.everyFrame != true { report.details?.frameTimes = nil }
                 if ask.everyFrame == true { state.asked.append("every frame") }
+                if ask.again == true {
+                    report.again = state.again
+                    report.again?.options.name = report.name
+                    if report.folder == nil { report.folder = "/shots/tests_v007" }
+                }
                 answer = report
             case let ask as MacAsk:
                 var mac = state.mac

@@ -99,7 +99,7 @@ A 30-second test shouldn't wait hours behind a long render. Automatic handles th
 - Bullpen counts the time to reload the scene before deciding whether a break is worth it. The paused program stays open if there is memory for both.
 - Any job can refuse breaks. A script started with `bullpen turn` runs to the end, unless it asks for a turn for each frame.
 
-Every waiting job says why it is waiting and what has to happen next. Settings can come from the New render screen, the command, a preset or a small job file kept with the project.
+Every waiting job says why it is waiting and what has to happen next. Settings can come from the New render screen, the command, a preset, a small job file kept with the project, or an earlier job. An earlier job can be submitted again with changes, and its frames stay where they are, because the form then proposes the next version of its folder. The command refuses to use the same folder while the earlier job hasn't ended.
 
 ### Sharing the Mac
 
@@ -341,6 +341,7 @@ The `bullpen` command is an equal way in, for people, scripts and AI agents. It 
 | `bullpen turn -- <command>` | Wait for room on the Mac, then run it your way |
 | `bullpen run -- <command>` | Wait for room, then run it with a log, retries and resume |
 | `bullpen add -- <command>` | Put it in the queue, with a priority, a folder and frames to render first if you want them |
+| `bullpen again <job>` | Add an earlier job again. Every option of `add` can change it |
 | `bullpen status` | What is running, next, waiting and finished |
 | `bullpen show <job>` | Everything about one job, for picking up where someone left off |
 | `bullpen log <job>` | Read or follow its log |
