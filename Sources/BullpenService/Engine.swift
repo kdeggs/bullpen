@@ -492,7 +492,9 @@ public actor Engine {
             id: job.id, phase: phase, workload: job.request.workload, placement: job.placement,
             placedAt: job.placedAt, waitingSince: max(job.addedAt, job.findings.overranAt ?? .distantPast),
             frontSince: frontSince[job.id],
-            memoryNeed: job.findings.memoryBytes ?? job.request.memoryBytes,
+            // On a break, its program holds what it has used so far, and goes on with that.
+            memoryNeed: job.isStandingStill || running?.mustRender == false
+                ? job.findings.memoryBytes ?? job.request.memoryBytes : job.memoryNeed,
             memoryUsed: running?.memory
                 ?? (job.isStandingStill ? job.findings.program.flatMap { reading.memory[$0] } : nil) ?? 0,
             forecast: forecast(job, isOpen: running != nil), loadingTime: job.findings.loadingSeconds ?? 0,
@@ -1677,7 +1679,7 @@ public actor Engine {
     /// What a job uses, or has been promised.
     private func memoryTaken(by id: JobID) -> Int64 {
         let job = try? store.job(id)
-        return max(active[id]?.memory ?? 0, job?.findings.memoryBytes ?? job?.request.memoryBytes ?? 0)
+        return max(active[id]?.memory ?? 0, job?.memoryNeed ?? 0)
     }
 
     private func sentence(_ id: JobID) -> String? {
@@ -1982,7 +1984,7 @@ public actor Engine {
             FileManager.default.fileExists(atPath: $0) ? $0 : nil
         }
         report.workload = job.request.workload
-        report.memoryNeeded = job.findings.memoryBytes ?? job.request.memoryBytes
+        report.memoryNeeded = job.memoryNeed
         report.secondsPerFrame = summary.averageSeconds
         report.latestFrame = summary.latest.map { Self.shown($0, in: report.folder) }
         report.image = try images.map { $0[job.id] } ?? store.image(of: job.id)
