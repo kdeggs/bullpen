@@ -1,4 +1,5 @@
 import AppKit
+import BullpenCore
 import SwiftUI
 import Testing
 
@@ -28,6 +29,30 @@ struct KeyboardTests {
         // The frames as a whole are one stop, and the arrow keys go through them. The chosen one has a stronger outline.
         #expect(
             without.count == (screen == .frames ? 1 : 0), "stops \(without) on \(screen) don't show a ring")
+    }
+
+    /// What the Live screen and the form look like beside their usual state.
+    enum State: String, CaseIterable { case image, compared, full, noImage, again }
+
+    @Test(
+        "So does every control around an image, a comparison and a job that is submitted again",
+        arguments: State.allCases)
+    func images(_ state: State) async throws {
+        let folder = URL.temporaryDirectory.appending(path: "bullpen-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let queue = Queue(state == .again ? try busyQueue() : try testQueue(images: folder))
+        await queue.look()
+        if state == .again {
+            await queue.submitAgain(JobID(11))
+            #expect(queue.draft.origin != nil)
+        } else {
+            queue.pick(JobID(state == .noImage ? 27 : 42))
+            await queue.look()
+            if [.compared, .full].contains(state) { queue.tests.compare() }
+            queue.tests.isFull = state == .full
+        }
+        let (stops, without) = try await walk(MainWindow(queue: queue))
+        #expect(stops > 7 && without.isEmpty, "stops \(without) of \(stops) on \(state) don't show a ring")
     }
 
     /// The contact sheet, a comparison and a playback have one.
