@@ -177,7 +177,7 @@ Every waiting job says why it is waiting and what has to happen next. Settings c
 ### Finishing
 
 - Video presets for H.264, HEVC and ProRes at chosen sizes, with audio.
-- Run a command of your own when a job ends. It hears whether the job is completed, failed or cancelled, and where its frames are, and it runs once every copy of a frame is there.
+- Run a command of your own when a job ends. It hears whether the job is completed, failed or cancelled, and where its frames are, and it runs once every copy of a frame is there. If copies are still missing 7 days after the job ended, such as on a drive that never came back, it doesn't run, and the log says so.
 - Mac notifications for finished, failed and waiting for approval.
 
 ### AI agents

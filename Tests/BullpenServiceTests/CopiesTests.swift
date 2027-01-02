@@ -240,4 +240,103 @@ final class CopiesTests {
         await copies.copyDue()
         #expect(await copies.problem(of: job)?.hasSuffix("isn't connected") == true)
     }
+
+    /// A job with two finished frames, no copies, and a command that leaves a mark each time it runs.
+    private func jobWithCommand(endedAs state: JobRecord.State) throws -> JobID {
+        let job = try job(copyTo: target.path)
+        try store.change(job) {
+            $0.startedAt = self.time.withLock { $0 }
+            $0.request.afterwards = ["/bin/sh", "-c", "printf x >> '\(mark.path)'"]
+        }
+        for frame in 1...2 { try finish(frame, of: job, "frame") }
+        try end(job, as: state)
+        return job
+    }
+    private func end(_ job: JobID, as state: JobRecord.State) throws {
+        try store.change(job) { ($0.state, $0.endedAt) = (state, self.time.withLock { $0 }) }
+    }
+    private var mark: URL { root.appending(path: "ran.txt") }
+    private var runs: Int { (try? String(contentsOf: mark, encoding: .utf8).count) ?? 0 }
+    private func afterwards() throws -> Afterwards {
+        let mac = PretendMac()
+        mac.state.withLock { $0.hold = .queuePaused }
+        let engine = try Engine(store: store, mac: mac) { _ in throw NeverHappened(what: "a job started") }
+        let home = BullpenHome(environment: ["BULLPEN_HOME": root.appending(path: "home").path])
+        return Afterwards(
+            store: store, workshop: try Workshop(home: home, store: store, environment: [:]),
+            clock: { [time] in time.withLock { $0 } }, isOver: { await engine.isOver($0) })
+    }
+    private func copyOne(_ frame: Int, of job: JobID) throws {
+        let digest = try #require(try store.frames(of: job).first { $0.frame == frame }?.digest)
+        try store.record(copy: .init(digest: digest, files: [:]), of: frame, job: job)
+    }
+    private func look(_ times: Int, _ afterwards: Afterwards) async {
+        for _ in 0..<times { await pass(0.001, afterwards) }
+    }
+    private func pass(_ seconds: Double, _ afterwards: Afterwards) async {
+        time.withLock { $0 += seconds }
+        await afterwards.runDue()
+        await afterwards.wait()
+    }
+
+    @Test(
+        "The command for the end waits a week for the copies, and then doesn't run",
+        arguments: [JobRecord.State.finished, .failed, .cancelled])
+    func commandWithoutCopies(state: JobRecord.State) async throws {
+        let (job, afterwards) = (try jobWithCommand(endedAs: state), try afterwards())
+        func said(_ text: String) throws -> Int {
+            try store.events(of: job).filter { $0.text.contains(text) }.count
+        }
+        let limit = Reading.day(
+            time.withLock { $0 + Afterwards.patience }, now: time.withLock { $0 })
+        await pass(61, afterwards)
+        await pass(Afterwards.patience - 61, afterwards)
+        #expect(try said("waits for the copies of 2 frames, at least until \(limit)") == 1)
+        await look(Afterwards.lastLooks - 1, afterwards)
+        #expect(try store.job(job)?.findings.isCommandDue == true)
+        await look(2, afterwards)
+        #expect(try store.job(job)?.findings.isCommandDue == nil)
+        #expect(try said("didn't run, because 2 frames still have no copy after 7 days") == 1)
+        // The copies are still made, and the command doesn't come back with them.
+        #expect(try store.jobsToCopy() == [job])
+        await copies().copyDue()
+        #expect(there().count == 2)
+        await pass(1, afterwards)
+        #expect(runs == 0)
+        // Resumed, the job ends anew, and so does its wait.
+        try store.change(job) { ($0.state, $0.endedAt) = (.waiting, nil) }
+        try finish(3, of: job, "frame")
+        try end(job, as: state)
+        await pass(Afterwards.patience - 1, afterwards)
+        #expect(runs == 0)
+        await copies().copyDue()
+        await pass(2, afterwards)
+        #expect(runs == 1)
+    }
+
+    @Test("After a week with the Mac off, the copies get their try before the command is given up")
+    func commandAfterAWeekOff() async throws {
+        let (job, afterwards) = (try jobWithCommand(endedAs: .finished), try afterwards())
+        await pass(Afterwards.patience * 2, afterwards)
+        #expect(try store.job(job)?.findings.isCommandDue == true && runs == 0)
+        // The Mac wakes up for a moment, and sleeps on.
+        await pass(86400, afterwards)
+        #expect(try store.job(job)?.findings.isCommandDue == true)
+        await copies().copyDue()
+        await pass(2, afterwards)
+        #expect(runs == 1)
+    }
+
+    @Test("The command isn't given up while copies are still being made")
+    func commandWhileCopying() async throws {
+        let (job, afterwards) = (try jobWithCommand(endedAs: .finished), try afterwards())
+        await pass(Afterwards.patience, afterwards)
+        await look(Afterwards.lastLooks - 1, afterwards)
+        try copyOne(1, of: job)
+        await look(Afterwards.lastLooks - 1, afterwards)
+        #expect(try store.copiesLeft(of: job) == 1 && store.job(job)?.findings.isCommandDue == true)
+        await copies().copyDue()
+        await pass(2, afterwards)
+        #expect(runs == 1)
+    }
 }

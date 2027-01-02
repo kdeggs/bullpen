@@ -9,6 +9,13 @@ import Foundation
 /// It is on record that one is due, and that is taken away right before it runs. So a restart in between never runs one
 /// twice.
 public actor Afterwards {
+    /// How long after the end of its job a command waits for copies, such as on a drive that is away. Then it doesn't run
+    /// at all, because it may delete frames that have no copy.
+    static let patience: TimeInterval = 7 * 86400
+    /// How many looks in a row without a new copy it takes to give up once that time is over, about an hour. The Mac may
+    /// have been off or asleep until then, with the drive connected, and time that it sleeps doesn't count.
+    static let lastLooks = 1800
+
     private let store: Store
     private let workshop: Workshop
     private let clock: @Sendable () -> Date
@@ -18,6 +25,8 @@ public actor Afterwards {
     private let awake = KeepAwake()
     /// Ends of jobs whose command had to wait, and whose log says why.
     private var explained: [JobID: Date] = [:]
+    /// Jobs whose command has waited long enough, and the looks since the last copy was made.
+    private var overdue: [JobID: (endedAt: Date, left: Int, looks: Int)] = [:]
     /// Commands that the Mac stays awake for. One that never ends doesn't count for longer than an hour.
     private var working: Set<JobID> = []
 
@@ -35,14 +44,8 @@ public actor Afterwards {
     public func runDue() async {
         for job in (try? store.jobsWithCommandDue()) ?? [] {
             guard await isOver(job) else {
-                if let left = try? store.copiesLeft(of: job.id), left > 0, let endedAt = job.endedAt,
-                    clock().timeIntervalSince(endedAt) > 60, explained[job.id] != endedAt
-                {
-                    explained[job.id] = endedAt
-                    store.note(
-                        .changed,
-                        "The command for its end waits for the copies of \(Words.count(left, "frame"))",
-                        for: job.id, at: clock())
+                if let left = try? store.copiesLeft(of: job.id), left > 0, let endedAt = job.endedAt {
+                    waitForCopies(job.id, endedAt: endedAt, left: left)
                 }
                 continue
             }
@@ -58,6 +61,42 @@ public actor Afterwards {
                 stayAwake(for: job.id, false)
                 running[job.id] = nil
             }
+        }
+    }
+    /// Says once what the command waits for, and gives up when that takes too long.
+    private func waitForCopies(_ job: JobID, endedAt: Date, left: Int) {
+        let now = clock()
+        let waited = now.timeIntervalSince(endedAt)
+        if waited >= Self.patience {
+            guard let seen = overdue[job], seen.endedAt == endedAt, seen.left == left else {
+                overdue[job] = (endedAt, left, 0)
+                return
+            }
+            overdue[job]!.looks += 1
+            guard seen.looks + 1 >= Self.lastLooks else { return }
+            overdue[job] = nil
+            var isGivenUp = false
+            _ = try? store.change(job) {
+                // Somebody may have resumed it just now.
+                guard $0.state.hasEnded, $0.endedAt == endedAt, $0.findings.isCommandDue == true else {
+                    return
+                }
+                $0.findings.isCommandDue = nil
+                isGivenUp = true
+            }
+            guard isGivenUp else { return }
+            store.note(
+                .changed,
+                "The command for the end of the job didn't run, because \(Words.count(left, "frame")) still \(left == 1 ? "has" : "have") no copy after \(Words.length(waited))",
+                for: job, at: now)
+        } else if waited > 60, explained[job] != endedAt {
+            explained[job] = endedAt
+            // Seen from the end of the job, so that it is a date. "Tomorrow" would be wrong a day later.
+            let limit = Reading.day(endedAt.addingTimeInterval(Self.patience), now: endedAt)
+            store.note(
+                .changed,
+                "The command for the end of the job waits for the copies of \(Words.count(left, "frame")), at least until \(limit). If any are still missing after that, it doesn't run",
+                for: job, at: now)
         }
     }
     private func stayAwake(for job: JobID, _ isWorking: Bool) {

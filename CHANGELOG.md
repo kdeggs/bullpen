@@ -4,6 +4,10 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+### Fixed
+
+- The command for the end of a job doesn't wait forever for copies of its frames. If some are still missing 7 days after the job ended, such as on a drive that never came back, it doesn't run, and the log says why.
+
 ## [1.0.1] - 2026-12-31
 
 ### Changed
