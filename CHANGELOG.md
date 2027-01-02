@@ -23,6 +23,7 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 - Timecode starts at zero with the first frame of the sequence, like the exported video.
 - `bullpen turn` returns 6 if its job was cancelled before the script started, so that it isn't taken for a problem with Bullpen. Before, it returned 125.
 - Programs that a script started don't keep running beside the next job after `bullpen turn` was told to end, such as by a time limit. They get 10 seconds, and are then stopped.
+- The memory that a script asks for with `--memory` is kept free for as long as it runs. Before, another job could start beside it while it was still building its scene.
 
 ## [1.0.1] - 2026-12-31
 

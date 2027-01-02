@@ -559,6 +559,52 @@ struct ChangeOfMindTests {
         try await waitUntil("it is over") { try store.withPrograms().isEmpty }
     }
 
+    @Test("What the sender says a job needs is kept free as long as its script runs")
+    func givenMemory() async throws {
+        defer { remove() }
+        let me = try #require(ProcessTable.identity(of: getpid()))
+        let engine = try engine([:])
+        func turn(_ name: String, _ memory: Int64) async throws -> (JobID, TurnRun) {
+            try await engine.turn(
+                try request(name) {
+                    ($0.command, $0.workload, $0.isTurn) = (["./\(name).sh"], .cpu, true)
+                    $0.memoryBytes = memory << 30
+                }, caller: me
+            )
+        }
+        func need(_ id: JobID) throws -> Int64? { try store.job(id)?.memoryNeed.map { $0 >> 30 } }
+        // While it builds its scene, a script uses little.
+        mac.state.withLock { ($0.free, $0.memory) = (30 << 30, 1 << 30) }
+        let (first, run) = try await turn("render", 18)
+        #expect(await run.itsTurn())
+        func measured(_ id: JobID, _ memory: Int64) async throws -> Bool {
+            await engine.decide()
+            return try store.job(id)?.findings.memoryBytes == memory << 30
+        }
+        try await waitUntil("it is measured") { try await measured(first, 1) }
+        let (other, _) = try await turn("other", 10)
+        #expect(try state(other) == .waiting, "the first one is about to use the memory")
+        let record = try #require(try store.job(first))
+        #expect(
+            try await engine.report(record) { _ in "" }.memoryNeeded == 18 << 30,
+            "and not what it uses so far")
+        await engine.endTurn(first, .failed("It broke"))
+        try await waitUntil("the other one runs") { try state(other) == .rendering }
+        await engine.endTurn(other, .finished)
+
+        // The next one can be another scene, so an earlier run doesn't count for less than what its sender says.
+        mac.state.withLock { $0.memory = 20 << 30 }
+        let (second, again) = try await turn("render", 18)
+        #expect(await again.itsTurn())
+        try await waitUntil("it is measured") { try await measured(second, 20) }
+        #expect(try need(second) == 20, "it uses more than its sender said")
+        await engine.endTurn(second, .finished)
+        try await waitUntil("it is over") { try store.queue().isEmpty }
+        let (third, _) = try await turn("render", 4)
+        #expect(try need(third) == 4, "what an earlier one used doesn't lock it out")
+        await engine.endTurn(third, .finished)
+    }
+
     @Test("A script cancelled at a checkpoint keeps its place until it has stopped")
     func cancelAtCheckpoint() async throws {
         defer { remove() }

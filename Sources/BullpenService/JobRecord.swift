@@ -199,6 +199,16 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
     public var isApproved: Bool
     public var findings = Findings()
 
+    /// How much memory to keep free for it, or `nil` if nobody knows.
+    ///
+    /// A script or a command in one piece can use little for a long time, such as while it builds its scene. Nothing tells
+    /// when it has reached its peak, so what was measured never counts for less than what the sender said. A render with
+    /// frames is measured once it has finished one.
+    var memoryNeed: Int64? {
+        guard request.isTurn || isWhole else { return findings.memoryBytes ?? request.memoryBytes }
+        return [findings.memoryBytes, request.memoryBytes].compactMap(\.self).max()
+    }
+
     /// Whether a script stands still at its checkpoint, and has a turn to go on with.
     var isStandingStill: Bool {
         request.isTurn && findings.standsStill == true && findings.program != nil
