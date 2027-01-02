@@ -52,6 +52,8 @@ The service runs the job, so it continues even after your session ends.
 
 `bullpen turn` returns the exit code of your script. If it returns 6 and says that the job was cancelled before it started, your script didn't run. Stop there and don't render without Bullpen. Ask the user before you start it again.
 
+**Using the GPU only for the render step:** this helps if building the scene and rendering it are separate programs, and building takes a good part of the time. Start the script with `bullpen turn --cpu --memory 18GB -- ./build-and-render.sh`, and inside it, render with `bullpen turn --gpu -- ./render.sh`. Only that step waits for the GPU and holds it. It uses the memory of the job around it, so give the outer command the amount that the render needs. Without one, a new script waits until it can run alone. If one program does both, such as a single Blender, use plain `bullpen turn`.
+
 ## A script with its own frame loop
 
 If your script runs with `bullpen turn` and renders several frames, call `bullpen checkpoint` between them. It returns right away, unless a quick job is waiting to run in between. If it returns 6, the job was cancelled and your script should stop.
