@@ -19,6 +19,59 @@ struct WordingTests {
         #expect(Wording.shortRange(least, most) == words)
     }
 
+    @Test("A file that was saved again is named with both times, and with what the image shows")
+    func filesChanged() throws {
+        let now = try #require(
+            Calendar.current.date(bySettingHour: 22, minute: 0, second: 0, of: Date(timeIntervalSinceNow: 0)))
+        func at(_ minutes: Double) -> Date { now.addingTimeInterval(-minutes * 60) }
+        func words(_ state: JobReport.State, _ files: [FileChange], took: Double? = 18) -> [String] {
+            let job = pretendJob(1, "Still life", state) {
+                ($0.addedAt, $0.framesDone, $0.took) = (at(16), 1, took)
+                $0.command = ["blender", "-b", "/a/still.blend", "-P", "look.py"]
+                $0.details = .init()
+                $0.details?.filesChanged = files
+            }
+            return Wording.filesChanged(job, now: now).map { [$0.title, $0.text] } ?? []
+        }
+        let scene = FileChange(file: "/a/still.blend", savedAt: at(11))
+        let start =
+            "still.blend was saved at \(Reading.time(at(11))), after the job was added at \(Reading.time(at(16)))."
+        #expect(
+            words(.finished, [scene]) == [
+                "The scene was saved again while this job was waiting",
+                "\(start) This image was rendered from the newer version.",
+            ])
+        #expect(
+            words(.rendering, [scene], took: nil)[1] == "\(start) The job started with the newer version.")
+        // It went on after it had ended, maybe with a later version.
+        #expect(words(.finished, [scene], took: nil)[1].hasSuffix("The job started with the newer version."))
+        let gone = FileChange(file: "/a/look.py", savedAt: nil)
+        #expect(
+            words(.failed, [gone]) == [
+                "A file was deleted while this job was waiting",
+                "look.py was no longer there when the job started.",
+            ])
+        #expect(
+            words(.failed, [gone, scene]) == [
+                "The scene was saved again while this job was waiting",
+                "\(start) The job started with the newer version. look.py was no longer there when the job started.",
+            ])
+        func title(_ files: [(String, Date?)]) -> String {
+            words(.failed, files.map { FileChange(file: "/a/\($0.0)", savedAt: $0.1) })[0]
+        }
+        #expect(
+            title([("still.blend", nil)]) == "The scene was deleted while this job was waiting")
+        // A scene that another one links to isn't the one that the job renders.
+        #expect(title([("tree.blend", at(11))]) == "A file was saved again while this job was waiting")
+        #expect(
+            title([("still.blend", nil), ("look.py", at(11))])
+                == "A file was saved again while this job was waiting")
+        #expect(
+            title([("a.json", at(11)), ("look.py", at(11))])
+                == "2 files were saved again while this job was waiting")
+        #expect(words(.waiting, []).isEmpty)
+    }
+
     @Test("The history says how a job ended if it didn't complete")
     func ends() {
         let end = Date(timeIntervalSinceNow: -300_000)

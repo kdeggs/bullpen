@@ -162,6 +162,7 @@ struct ShowCommand: AsyncParsableCommand {
                 style.warn("Look at \($0.count == 1 ? "frame" : "frames") \($0)")
                     + ". The GPU was reset while \($0.count == 1 ? "it was" : "they were") rendering"
             })
+        for line in Describe.filesChanged(job, now: now) { field("Input", style.warn(line)) }
         if let scene = details?.scene {
             let size = scene.width.flatMap { width in scene.height.map { "\(width) × \($0)" } }
             let about = [
@@ -450,6 +451,9 @@ struct WaitCommand: AsyncParsableCommand {
             lines.append("  \(style.dim("Output folder".padded(14)))\(folder.tilde)")
         }
         if job.hasEnded { lines += image(of: job, style) }
+        for line in Describe.filesChanged(job) {
+            lines.append("  \(style.dim("Input".padded(14)))\(style.warn(line))")
+        }
         if job.state == .needsApproval {
             lines.append("  \(style.dim("Approve".padded(14)))bullpen approve \(job.job)")
         }

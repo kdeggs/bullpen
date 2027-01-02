@@ -95,6 +95,50 @@ public enum CommandLineText {
         }
     }
 
+    /// The first Blender file in a command. After "--" come the words for a script, and a file there is something else.
+    public static func scene(of command: [String]) -> String? {
+        command.dropFirst().prefix { $0 != "--" }.first { $0.lowercased().hasSuffix(".blend") }
+    }
+
+    /// The words of a command that may name a file it reads, as absolute paths, also from `--option=file`. Only somebody
+    /// who looks can say which of them are files.
+    ///
+    /// Images, videos and audio are left out, because those are mostly what a command writes. The program counts if it may
+    /// be a script of the owner, and not if it is installed on the Mac.
+    public static func files(in command: [String], from directory: String) -> [String] {
+        var files: [String] = []
+        if let program = command.first, program.contains("/") {
+            let program = JobOptions.whole(program, in: directory)
+            let installed = ["usr", "bin", "sbin", "opt", "Applications", "System", "Library"]
+            if !installed.contains(where: { program.hasPrefix("/\($0)/") }),
+                !program.contains(".app/Contents/")
+            {
+                files.append(program)
+            }
+        }
+        for word in command.dropFirst() {
+            var name = word[...]
+            if word.hasPrefix("-") {
+                guard let sign = word.firstIndex(of: "=") else { continue }
+                name = word[word.index(after: sign)...]
+            }
+            guard !name.isEmpty, !name.contains(where: { "{}".contains($0) }),
+                !media.contains((String(name) as NSString).pathExtension.lowercased())
+            else { continue }
+            files.append(JobOptions.whole(String(name), in: directory))
+        }
+        return files
+    }
+
+    /// Endings of images, videos and audio.
+    private static let media: Set = [
+        "avif", "bmp", "cin", "dpx", "exr", "gif", "hdr", "heic", "heif", "jp2", "jpe", "jpeg", "jpg", "jxl",
+        "png",
+        "psd", "rgb", "sgi", "svg", "tga", "tif", "tiff", "webp",
+        "avi", "flv", "m2ts", "m4v", "mkv", "mov", "mp4", "mpeg", "mpg", "mxf", "ogv", "webm", "wmv",
+        "aac", "ac3", "aif", "aiff", "caf", "flac", "m4a", "mp3", "ogg", "opus", "wav",
+    ]
+
     /// Blender for Mac is an app and usually not in the `PATH`, so `blender` alone finds it in Applications too.
     public static func found(
         _ command: [String], path: String,

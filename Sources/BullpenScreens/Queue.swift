@@ -1,4 +1,5 @@
 import BullpenCore
+import BullpenMac
 import BullpenProtocol
 import BullpenSetup
 import Foundation
@@ -814,7 +815,10 @@ public final class Queue {
     func add() async {
         problem = nil
         do {
-            let job = try await service.ask(try draft.ask(Self.person, path: NewRender.searchPath()))
+            var ask = try draft.ask(Self.person, path: NewRender.searchPath())
+            let inputs = try await Inputs.of(ask.command, in: ask.directory)
+            ask.inputs = inputs.isEmpty ? nil : inputs
+            let job = try await service.ask(ask)
             var fresh = NewRender()
             (fresh.hasUsualPlace, fresh.plugins) = (draft.hasUsualPlace, plugins)
             draft = fresh

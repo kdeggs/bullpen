@@ -31,7 +31,7 @@ Check `code` in programs and show `message` to people. If the service couldn't r
 | `status` | The whole queue: rendering, in line and lately ended. Long commands and notes are shortened |
 | `show` | One job, with all its `details`. `frame_times` has the last 200 frames, or all of them with `every_frame` |
 | `log` | What happened to a job, line by line. `after` leaves out the lines you have. With `"is_cut": true` there are more, so ask again |
-| `add` | Put a job in the queue. `warnings` in the `details` of the answer also say if the program in `afterwards`, the command for the end of the job, can't be found or run yet |
+| `add` | Put a job in the queue. `inputs` names the files it reads, so that Bullpen can say if one is saved again while it waits. See [Input files](#input-files). `warnings` in the `details` of the answer also say if the program in `afterwards`, the command for the end of the job, can't be found or run yet |
 | `space` | How much room the frames of each job take |
 | `trash` | Move the frames of a job that has ended to the Trash |
 | `rerender` | Render chosen or marked frames of a job again. Every other frame stays |
@@ -72,6 +72,14 @@ A script that runs inside a job already has that job's number in the variable `B
 The turn belongs to the connection that asked for it, and only that one can use the other questions about it, apart from `turn_checkpoint`. When it closes, the turn ends with the script, or at once if none was named.
 
 A script keeps running while the service restarts, and it keeps its place. Connect again from the same program, name the script again with `turn_started` before you ask for anything else, and send `turn_end` when it has ended. `show` tells you if someone cancelled it meanwhile. If the connection breaks while `turn_checkpoint` waits, connect and ask it again before the script goes on, because another job may have the place by then. If you asked for a turn, or for a step inside a job, and the connection broke before the answer, ask for it again.
+
+### Input files
+
+A job can wait for hours, and its scene may be saved again meanwhile. To find out, send the files it reads in `inputs` with `add` or `turn`, up to 100 of them. Each one has its absolute path in `file`, its size in `bytes`, when it was last saved as `modified_at`, and its `inode`. The service never reads their contents for this.
+
+Right before a job starts for the first time, the service looks at the files again. If one is different, the job starts anyway, and `files_changed` in its `details` names each such `file` with `saved_at`, the time it was last saved. Without `saved_at`, the file was gone. A file that was saved again may still have the same contents. If a drive doesn't answer, the job doesn't wait for it, and its log says which files couldn't be checked. If the job only rendered a trial frame and waits again, the service looks once more when it really starts.
+
+For a `turn`, look at the files yourself once `turn_wait` has answered, because the service may not be allowed to open your folders. Send what you found as `files_changed` with `turn_started`, and again with `turn_end` in case the script ended before the first one arrived.
 
 ### Images
 

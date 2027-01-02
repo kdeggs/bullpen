@@ -284,6 +284,7 @@ public actor Desk {
         case TurnStartedAsk.name:
             return try await reply(TurnStartedAsk.self) { ask in
                 try await mustOwn(ask.job)
+                await engine.keep(filesChanged: ask.filesChanged, of: ask.job)
                 if let script = ProcessTable.identity(of: ask.process) {
                     scripts[ask.job] = script
                     try await engine.scriptStarted(ask.job, script)
@@ -310,6 +311,7 @@ public actor Desk {
             return try await reply(TurnEndAsk.self) { ask in
                 try await mustOwn(ask.job)
                 turns.remove(ask.job)
+                await engine.keep(filesChanged: ask.filesChanged, of: ask.job)
                 await engine.endTurn(
                     ask.job,
                     ask.exitCode == 0 ? .finished : .failed("The script ended with code \(ask.exitCode)"))
@@ -738,6 +740,8 @@ public actor Desk {
             memoryBytes: ask.memoryBytes, expectedSeconds: ask.expectedSeconds, waitsFor: ask.waitsFor ?? [],
             allowPauses: ask.allowPauses ?? true, note: ask.note)
         request.replaces = ask.replaces ?? false
+        try check(inputs: ask.inputs)
+        request.inputs = ask.inputs
         request.plugin = plugin?.name
         if let every = ask.everyNth {
             guard 2...10_000 ~= every else {
@@ -774,7 +778,7 @@ public actor Desk {
     /// Where the owner wants the frames of a job that names no folder. `nil` if that is up to the scene.
     private func usualPlace(for ask: AddAsk) async throws -> UsualPlace? {
         let settings = await engine.settings
-        let scene = Self.scene(of: ask.command)
+        let scene = CommandLineText.scene(of: ask.command)
         let project =
             scene.map { (JobOptions.whole($0, in: ask.directory) as NSString).deletingLastPathComponent }
             ?? ask.directory
@@ -834,6 +838,15 @@ public actor Desk {
         }
     }
 
+    private func check(inputs: [InputFile]?) throws {
+        guard inputs?.count ?? 0 <= InputFile.most else {
+            throw Problem(.badRequest, "A job can have up to \(InputFile.most) input files")
+        }
+        guard inputs?.allSatisfy({ $0.file.hasPrefix("/") && $0.file.utf8.count <= 4096 }) ?? true else {
+            throw Problem(.badRequest, "Use absolute paths starting with / for the input files")
+        }
+    }
+
     private func check(note: String?) throws {
         guard note?.count ?? 0 <= 10_000 else {
             throw Problem(.badRequest, "A note can have up to 10,000 characters. Name a file with the rest")
@@ -841,14 +854,9 @@ public actor Desk {
     }
 
     /// The scene or script in the command says more than the name of the program.
-    /// The first Blender file in a command. After "--" come the words for a script, and a file there is something else.
-    private static func scene(of command: [String]) -> String? {
-        command.dropFirst().prefix { $0 != "--" }.first { $0.lowercased().hasSuffix(".blend") }
-    }
-
     static func name(for command: [String]) -> String {
         func last(_ path: String) -> String { path.split(separator: "/").last.map(String.init) ?? path }
-        if let scene = scene(of: command) {
+        if let scene = CommandLineText.scene(of: command) {
             return String(last(scene).dropLast(6))
         }
         let scripts = [".py", ".sh", ".js", ".rb", ".pl", ".command"]
@@ -890,11 +898,13 @@ public actor Desk {
                 "That would go ahead of \(other.request.name), which belongs to \(other.request.sender.name). Take a turn "
                     + "without a place first, and then ask for one with bullpen priority")
         }
-        let request = JobRecord.Request(
+        try check(inputs: ask.inputs)
+        var request = JobRecord.Request(
             name: ask.name ?? Self.name(for: ask.command), command: ask.command, directory: ask.directory,
             environment: [:], sender: ask.sender, workload: ask.workload ?? workload(of: ask.command),
             memoryBytes: ask.memoryBytes, expectedSeconds: ask.expectedSeconds, waitsFor: ask.waitsFor ?? [],
             allowPauses: ask.allowPauses ?? true, isTurn: true)
+        request.inputs = ask.inputs
         let (id, _) = try await engine.turn(request, placement: placement, caller: caller)
         turns.insert(id)
         // It may have left while its turn was put in line.

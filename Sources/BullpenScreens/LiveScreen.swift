@@ -70,6 +70,9 @@ struct JobScreen: View {
             VStack(alignment: .leading, spacing: 10) {
                 head
                 if let problem = queue.problem { Notice(text: problem) { queue.problem = nil } }
+                if let changed = Wording.filesChanged(job) {
+                    Notice(title: changed.title, text: changed.text)
+                }
                 ForEach(notes, id: \.self) { Notice(text: $0) }
                 if let older = queue.pickedOlderFrame {
                     HStack {
@@ -205,8 +208,9 @@ struct JobScreen: View {
     }
 }
 
-/// One sentence somebody should read.
+/// Something somebody should read, in a sentence or two.
 struct Notice: View {
+    var title: String?
     let text: String
     var close: (() -> Void)?
     @Environment(\.palette) private var palette
@@ -214,7 +218,11 @@ struct Notice: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Light(kind: .look)
-            Text(text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 1) {
+                if let title { Text(title).font(.strong).foregroundStyle(palette.amber) }
+                Text(text).textSelection(.enabled)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             if let close { Button("Dismiss", action: close).buttonStyle(PlainButton()) }
         }
         .padding(.horizontal, 12).padding(.vertical, 8)

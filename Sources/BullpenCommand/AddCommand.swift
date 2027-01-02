@@ -1,5 +1,6 @@
 import ArgumentParser
 import BullpenCore
+import BullpenMac
 import BullpenProtocol
 import Foundation
 
@@ -71,11 +72,32 @@ struct RenderOptions: ParsableArguments {
     }
 }
 
+/// What a job reads, apart from the files in its command.
+struct InputOption: ParsableArguments {
+    @Option(
+        name: .long,
+        help:
+            "A file the job reads, such as colors.json or sky.exr. Bullpen tells you if it is saved again before the job starts, as it does for every file in the command that isn't an image, a video or audio. Repeat for multiple files."
+    )
+    var input: [String] = []
+
+    /// The files as they are now, for the question that adds the job.
+    func files(
+        of command: [String], in directory: String,
+        from here: String = FileManager.default.currentDirectoryPath
+    ) async throws -> [InputFile]? {
+        let files = try await Inputs.of(
+            command, in: directory, named: input.map { JobOptions.whole($0, in: here) })
+        return files.isEmpty ? nil : files
+    }
+}
+
 /// What `add` and `run` have in common.
 struct NewJob: ParsableArguments {
     @Option(name: .long, help: "Name of the job. Defaults to the name of the scene or script.") var name:
         String?
     @OptionGroup var render: RenderOptions
+    @OptionGroup var inputs: InputOption
     @Option(name: .long, help: "Start with the options of this preset. See: bullpen presets") var preset:
         String?
     @Option(
@@ -104,7 +126,13 @@ struct NewJob: ParsableArguments {
 
     /// With the options of the preset, if there is one. What is typed counts first, then the job file, then the preset.
     func ask() async throws -> AddAsk {
-        guard let preset else { return try ask(preset: nil) }
+        var ask = try ask(preset: try await savedOptions())
+        ask.inputs = try await inputs.files(of: ask.command, in: ask.directory)
+        return ask
+    }
+
+    private func savedOptions() async throws -> JobOptions? {
+        guard let preset else { return nil }
         let known = try await Service.ask(PresetsAsk()).presets
         guard
             let found = known.first(where: { $0.name.localizedCaseInsensitiveCompare(preset) == .orderedSame }
@@ -116,7 +144,7 @@ struct NewJob: ParsableArguments {
                 "There is no preset \"\(preset)\". "
                     + (names.isEmpty ? "None is saved yet" : "There is \(names)"))
         }
-        return try ask(preset: found.options)
+        return found.options
     }
 
     /// A mistake comes with the way to the help of the command, whether it was typed or stands in a file.

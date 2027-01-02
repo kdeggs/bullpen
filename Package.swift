@@ -18,7 +18,7 @@ let package = Package(
         .target(name: "BullpenCore"),
         .target(name: "BullpenProtocol", dependencies: ["BullpenCore"]),
         .target(name: "BullpenPrograms", dependencies: ["BullpenCore", "BullpenMac"]),
-        .target(name: "BullpenMac"),
+        .target(name: "BullpenMac", dependencies: ["BullpenProtocol"]),
         .target(name: "BullpenPictures"),
         .target(name: "BullpenVideo", dependencies: ["BullpenFrames", "BullpenPictures"]),
         .target(name: "BullpenFrames", dependencies: ["BullpenCore"]),
@@ -37,8 +37,8 @@ let package = Package(
         .target(
             name: "BullpenScreens",
             dependencies: [
-                "BullpenCore", "BullpenFrames", "BullpenPictures", "BullpenProtocol", "BullpenSetup",
-                "BullpenVideo",
+                "BullpenCore", "BullpenFrames", "BullpenMac", "BullpenPictures", "BullpenProtocol",
+                "BullpenSetup", "BullpenVideo",
             ],
             resources: [.copy("Fonts")]),
         .target(
@@ -56,7 +56,7 @@ let package = Package(
         .testTarget(name: "BullpenCoreTests", dependencies: ["BullpenCore"]),
         .testTarget(name: "BullpenProtocolTests", dependencies: ["BullpenProtocol"]),
         .testTarget(name: "BullpenProgramsTests", dependencies: ["BullpenPrograms"]),
-        .testTarget(name: "BullpenMacTests", dependencies: ["BullpenMac"]),
+        .testTarget(name: "BullpenMacTests", dependencies: ["BullpenMac", "BullpenProtocol"]),
         .testTarget(name: "BullpenPicturesTests", dependencies: ["BullpenPictures"]),
         .testTarget(name: "BullpenVideoTests", dependencies: ["BullpenVideo"]),
         .testTarget(name: "BullpenFramesTests", dependencies: ["BullpenCore", "BullpenFrames"]),

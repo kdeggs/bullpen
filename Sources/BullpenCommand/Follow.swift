@@ -166,6 +166,7 @@ struct Follow {
             if let finish { lines.append(style.dim("Estimated \(finish)")) }
             if let slowdown = left.slowdown { lines.append(style.warn(slowdown)) }
         }
+        for line in Describe.filesChanged(job) { lines.append(style.warn(line)) }
         let pause = job.state == .paused ? "resume" : "pause"
         lines += [
             "",

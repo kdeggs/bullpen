@@ -1,4 +1,5 @@
 import BullpenCore
+import BullpenMac
 import Foundation
 
 /// Renders frames with a command that starts anew for each one, such as `./render.sh --frame {frame}`.

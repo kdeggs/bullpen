@@ -46,6 +46,7 @@ The service runs the job, so it continues even after your session ends.
 **For every job:**
 
 - If you know how long it takes, add an estimate such as `--estimate 40s`. A quick job can then run between two frames of a longer render.
+- If a file in your command, such as the scene or a script, is saved again while the job waits, the job renders the newer version and Bullpen tells you, but images, videos, audio and files that aren't in the command count only if you add them with `--input colors.json`. This works with `turn` too.
 - `add` and `run` only pass on `PATH` from your environment. If the job needs another variable, name it with `--env NAME`. A script that runs with `turn` keeps all of them.
 
 ## Your own script

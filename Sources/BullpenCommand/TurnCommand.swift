@@ -37,6 +37,7 @@ struct TurnCommand: AsyncParsableCommand {
     var gpu = false
     @Flag(name: .long, help: "Never pause this script, even if it calls bullpen checkpoint.") var noPauses =
         false
+    @OptionGroup var inputs: InputOption
     @OptionGroup var who: AsOption
     @Argument(parsing: .postTerminator, help: "Your command, after --.") var command: [String] = []
 
@@ -57,11 +58,15 @@ struct TurnCommand: AsyncParsableCommand {
         ask.allowPauses = noPauses ? false : nil
         let style = Style.usual(for: STDERR_FILENO)
         do {
+            let submitted = Date()
+            ask.inputs = try await inputs.files(of: command, in: ask.directory)
             if let place = try await PlaceInside.enter(ask, style) {
+                _ = await Self.filesChanged(ask.inputs, since: submitted, style)
                 return try await Self.perform(command, inside: place, style)
             }
             let turn = try await Turn.wait(for: ask, style)
-            try await Self.perform(command, in: turn, style)
+            let changed = await Self.filesChanged(ask.inputs, since: submitted, style)
+            try await Self.perform(command, in: turn, filesChanged: changed, style)
         } catch let ended as Ended {
             throw ended
         } catch {
@@ -69,6 +74,19 @@ struct TurnCommand: AsyncParsableCommand {
             _ = BullpenCommand.end(with: error, from: Self.self, style: style)
             throw Ended(.turnFailed)
         }
+    }
+
+    /// Looks at the files of the script again right before it starts, and says which ones aren't the same any more.
+    private static func filesChanged(
+        _ inputs: [InputFile]?, since submitted: Date, _ style: Style
+    ) async -> [FileChange]? {
+        guard let inputs else { return nil }
+        let found = await Inputs.changes(since: inputs)
+        for line in Reading.changes(found.changed, since: submitted, start: "The script runs with") {
+            Out.aside(style.warn(line + "."))
+        }
+        if let unknown = Reading.unknown(found.unknown) { Out.aside(style.warn(unknown + ".")) }
+        return found.changed.isEmpty ? nil : found.changed
     }
 
     /// Runs a step of another job. That one reports how it all ended.
@@ -100,17 +118,19 @@ struct TurnCommand: AsyncParsableCommand {
             ))
     }
 
-    private static func perform(_ command: [String], in turn: Turn, _ style: Style) async throws {
+    private static func perform(
+        _ command: [String], in turn: Turn, filesChanged: [FileChange]?, _ style: Style
+    ) async throws {
         Out.aside("\(style.good("Starting job \(turn.job):")) \(style.dim(ShowCommand.quoted(command)))")
         let began = Date()
         let script: Script
         do { script = try Script(command, job: turn.job) } catch let failure as Script.Failure {
             Out.aside(failure.description)
-            await turn.end(with: failure.exitCode)
+            await turn.end(with: failure.exitCode, filesChanged: filesChanged)
             throw Ended(code: failure.exitCode)
         }
         let listening = Task {
-            await turn.untilCancelled(script)
+            await turn.untilCancelled(script, filesChanged: filesChanged)
             guard !Task.isCancelled else { return }
             Out.aside(style.warn("Cancelled. Stopping the script."))
             await script.stop()
@@ -125,7 +145,7 @@ struct TurnCommand: AsyncParsableCommand {
             await script.clearUp()
         }
         listening.cancel()
-        await turn.end(with: ending.code)
+        await turn.end(with: ending.code, filesChanged: filesChanged)
         let took = Words.length(Date().timeIntervalSince(began))
         Out.aside(
             ending.code == 0
@@ -281,12 +301,13 @@ private final class Turn: Sendable {
     }
 
     /// Returns when somebody cancels the turn. While the service is gone nobody can, and the script goes on.
-    func untilCancelled(_ script: Script) async {
+    func untilCancelled(_ script: Script, filesChanged: [FileChange]?) async {
         while !Task.isCancelled {
             do {
                 let client = try reconnected()
                 // From here on its place stays taken for as long as it runs, whatever happens to this program.
-                _ = try await client.ask(TurnStartedAsk(job: job, process: script.holder))
+                _ = try await client.ask(
+                    TurnStartedAsk(job: job, process: script.holder, filesChanged: filesChanged))
                 if try await !client.ask(TurnCancelledAsk(job: job)).mayRun { return }
                 return try await Task.sleep(for: .seconds(1_000_000))
             } catch is Client.Unreachable {
@@ -315,10 +336,11 @@ private final class Turn: Sendable {
     }
 
     /// Says how the script ended. The service may be restarting just now.
-    func end(with code: Int32) async {
+    func end(with code: Int32, filesChanged: [FileChange]?) async {
         for _ in 0..<(ServiceAgent(home: Service.home).isInstalled ? 60 : 20) {
             do {
-                _ = try await reconnected().ask(TurnEndAsk(job: job, exitCode: code))
+                _ = try await reconnected().ask(
+                    TurnEndAsk(job: job, exitCode: code, filesChanged: filesChanged))
                 return
             } catch is Client.Unreachable {
                 client.withLock { $0 = nil }

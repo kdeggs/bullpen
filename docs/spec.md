@@ -147,6 +147,7 @@ Every waiting job says why it is waiting and what has to happen next. Settings c
 
 - Record which version of the scene or script rendered each frame.
 - Warn if it changes while a job is waiting or running, list the frames from the older version and offer to re-render them.
+- Notice if a file that the command names, such as the scene or a script, is saved again or deleted before the job starts, except images, videos and audio, which count only if the sender names them with `--input`. The job renders the newer version, and its log, its report, the command and the app say so. A trial frame isn't the start yet, so Bullpen looks again after it.
 - Cover the scene file and the linked files Bullpen can find, and say when some couldn't be checked.
 
 ### Frames
@@ -297,6 +298,7 @@ A crash at any point leaves either a finished frame or none. After a restart, Bu
 | The Bullpen service quits | The render finishes its current frame and stops. The service restarts by itself and resumes |
 | The Mac restarts | Jobs resume after the owner logs in |
 | A drive is unplugged or full | The job pauses and resumes when the drive is back or has room |
+| The scene is saved again before the job starts | The job renders the newer version, and Bullpen says which file it was and when it was saved |
 | The scene changes | The job goes on, and Bullpen lists which frames came from which version |
 | A new version doesn't start | Goes back to the previous version and keeps the queue |
 
@@ -424,6 +426,7 @@ Leaving `bullpen run` while the job goes on returns 5, or 130 after Ctrl-C, so t
 
 - Bullpen sends nothing about the owner, this Mac or its jobs anywhere, except feedback the owner posts or lets agents post. It has no account, no usage tracking and no crash reporting service.
 - Looking for a new version and downloading it are requests to GitHub. GitHub sees this Mac's internet address, as it does when someone opens the releases page. Bullpen adds nothing about the owner or the jobs.
+- To notice that a file was saved again while its job waited, Bullpen reads its size, the time it was saved and its inode, and not its contents.
 - The service can be reached only by the owner's own user account on this Mac, not over the network.
 - Feedback drafts leave out file paths, project names and commands. The owner reads each draft before it goes to GitHub, unless they let agents post themselves.
 

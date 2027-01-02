@@ -760,7 +760,7 @@ public actor Engine {
     /// Returns when the job gives its place back.
     private func drive(_ job: JobRecord, _ performance: any Performance) async -> JobRun.Outcome {
         let id = job.id
-        let willRun = willRun(id)
+        let willRun = willRun(id, inputs: await lookAtInputs(of: job))
         while !active[id]!.mustLeave {
             if active[id]!.mustClose {
                 await performance.close()
@@ -851,13 +851,31 @@ public actor Engine {
         return turn.run
     }
 
+    /// What became of the files of a job while it waited. `nil` if nothing has to be written down. The client looks at
+    /// those of a turn.
+    private func lookAtInputs(of job: JobRecord) async -> Inputs.Found? {
+        guard !job.request.isTurn, job.looksAtInputs, let inputs = job.request.inputs else { return nil }
+        return await Inputs.changes(since: inputs)
+    }
+
+    /// Writes down what the caller of a turn has found right before it started the script.
+    func keep(filesChanged: [FileChange]?, of id: JobID) {
+        guard let filesChanged, !filesChanged.isEmpty else { return }
+        try? store.keep(Inputs.Found(changed: filesChanged), of: id, at: clock())
+    }
+
     /// Puts each program on record before it runs, so a restart always knows to look for it.
-    private func willRun(_ id: JobID) -> ChildProcess.WillRun {
-        let last = active[id]!.program
+    ///
+    /// - Parameter inputs: What to write down with the first one. A job can start and then wait for a drive, and until a
+    ///   program runs, its files can still be saved again.
+    private func willRun(_ id: JobID, inputs: Inputs.Found?) -> ChildProcess.WillRun {
+        let (last, isTrial, clock) = (active[id]!.program, active[id]!.isTrial, clock)
         return { [store] pid in
             guard let identity = ProcessTable.identity(of: pid) else { throw NotFound() }
             guard try store.change(id, { $0.findings.program = identity }) != nil else { throw NotFound() }
             last.identity = identity
+            // Nothing that the job needs, so it runs in any case.
+            if let inputs { try? store.keep(inputs, of: id, isTrial: isTrial, at: clock()) }
         }
     }
 
@@ -1999,6 +2017,7 @@ public actor Engine {
 
         var details = JobReport.Details()
         if report.image != nil { details.images = try store.images(of: job.id) }
+        if let changed = job.findings.filesChanged, !changed.isEmpty { details.filesChanged = changed }
         let current = active[job.id]?.performance?.current
         details.current = current.map {
             .init(frame: $0.frame, began: $0.began, sample: $0.samplesDone, samples: $0.samples)

@@ -41,6 +41,8 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         /// Whether frames that are in the output folder already make room for the new ones. The old ones are kept apart.
         public var replaces = false
         public var note: String?
+        /// The files it reads, as they were when it was submitted.
+        public var inputs: [InputFile]?
     }
 
     /// The order of its frames, once it is known which ones there are.
@@ -88,6 +90,10 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         var sendsBack: Bool?
         /// Frames that the checks have sent back once already.
         public var sentBack: FrameSet?
+        /// Which of its files weren't the same any more when it started. Empty if all of them were.
+        public var filesChanged: [FileChange]?
+        /// It has rendered nothing but trial frames since it was added, so its files are looked at once more.
+        var hadOnlyTrial: Bool?
         /// What the GPU used while this was the only render, and for how long that was measured.
         public var energyJoules: Double?
         public var energySeconds: Double?

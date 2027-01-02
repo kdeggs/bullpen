@@ -217,6 +217,9 @@ extension JobReport {
 
         /// All that its script has named, the newest first. The service keeps the last 20.
         public var images: [JobImage]?
+        /// Files that were saved again, replaced or removed between submitting the job and its start. It started with the
+        /// newer versions.
+        public var filesChanged: [FileChange]?
         public var current: Current?
         /// Finished frames that render again. Until then, the version before is there.
         public var framesAgain: FrameSet?

@@ -92,6 +92,22 @@ struct ScreenshotTests {
         let turn = Queue(scripted)
         await turn.look()
         try await draw("live-turn-\(look)", turn, isDark: isDark)
+        scripted.state.withLock {
+            var still = pretendJob(21, "Still life", .finished) { _ in }
+            still.addedAt = Date(timeIntervalSinceNow: -960)
+            (still.startedAt, still.endedAt, still.took) = (still.addedAt + 420, still.addedAt + 438, 18)
+            (still.framesDone, still.framesTotal) = (1, 1)
+            still.command = ["blender", "-b", "/projects/still.blend", "-f", "1"]
+            $0.status = .init(rendering: [], line: [], ended: [still])
+            $0.details[JobID(21)]?.filesChanged = [
+                FileChange(file: "/projects/still.blend", savedAt: still.addedAt + 300)
+            ]
+        }
+        let changed = Queue(scripted)
+        await changed.look()
+        changed.pick(JobID(21))
+        await changed.look()
+        try await draw("live-changed-\(look)", changed, isDark: isDark)
         // More than one at a time.
         let several = try busyQueue(frames: pictures)
         try several.state.withLock { state in
