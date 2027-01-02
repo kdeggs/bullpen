@@ -139,6 +139,10 @@ struct JobScreen: View {
             HStack(spacing: 10) {
                 Button("Log") { queue.logOf = Queue.OpenLog(job: job) }.buttonStyle(PlainButton())
                 buttons
+                if job.hasEnded, !Reading.isTurn(job) {
+                    Button("Submit again…") { Task { await queue.submitAgain(job.job) } }
+                        .buttonStyle(PlainButton())
+                }
             }
             .layoutPriority(1)
         }

@@ -61,4 +61,15 @@ struct UsualPlaceTests {
         settings.folderName = .version
         #expect(settings.folder(for: "opening", in: "/r", taken: taken, now: Date()) == "/r/\(next)")
     }
+
+    @Test(
+        "The version is no part of the name that the next one gets",
+        arguments: [
+            ("tests_v007", "tests"), ("Tests_V12", "Tests"), ("a_v1_v002", "a_v1"), ("frames", "frames"),
+            ("shot_v20300115", "shot_v20300115"), ("shot_v300115", "shot_v300115"), ("shot_vfx", "shot_vfx"),
+            ("shot_v", "shot_v"), ("_v007", "_v007"),
+        ])
+    func base(folder: String, name: String) {
+        #expect(FolderVersion.base(of: folder) == name)
+    }
 }

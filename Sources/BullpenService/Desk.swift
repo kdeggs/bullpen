@@ -29,10 +29,15 @@ public actor Desk {
     private var places = 8
     private var queued: [CheckedContinuation<Void, Never>] = []
 
+    /// Whether something can be made in a folder. It can take forever on a drive that doesn't answer.
+    private let isWritable: @Sendable (String) -> Bool
+
     public init(
         engine: Engine, store: Store, workshop: Workshop, station: MacStation, updates: Updates? = nil,
-        caller: ProcessIdentity?
+        caller: ProcessIdentity?,
+        isWritable: @escaping @Sendable (String) -> Bool = { FileManager.default.isWritableFile(atPath: $0) }
     ) {
+        self.isWritable = isWritable
         self.updates = updates
         self.engine = engine
         self.store = store
@@ -170,9 +175,12 @@ public actor Desk {
         case StatusAsk.name: return try await reply(StatusAsk.self) { _ in try await status() }
         case ShowAsk.name:
             return try await reply(ShowAsk.self) { ask in
-                try await engine.report(
-                    try find(ask.job), isDetailed: true, everyFrame: ask.everyFrame == true,
+                let job = try find(ask.job)
+                var report = try await engine.report(
+                    job, isDetailed: true, everyFrame: ask.everyFrame == true,
                     plan: try await engine.finishPlan(), log: workshop.log)
+                if ask.again == true { report.again = try await again(job, report) }
+                return report
             }
         case LogAsk.name: return try await reply(LogAsk.self) { try log($0) }
         case AddAsk.name: return try await reply(AddAsk.self) { try await add($0) }
@@ -222,6 +230,7 @@ public actor Desk {
                 let other = try await overtaken(by: nil, at: placement, asking: ask.job.sender)
                 var answer = try await engine.preview(request, at: other == nil ? placement : .automatic)
                 answer.framesThere = await framesThere(request)?.sentence
+                answer.folderProblem = try sharedFolder(request)
                 answer.afterwardsProblem = await workshop.problemAfterwards(request)
                 return answer
             }
@@ -648,6 +657,33 @@ public actor Desk {
 
     // MARK: New jobs
 
+    /// What its sender should know if a job that hasn't ended saves the same frames into a folder of this one. Parts of a
+    /// sequence often go into one folder on purpose, so jobs without a frame in common are fine.
+    private func sharedFolder(_ request: JobRecord.Request, besides id: JobID? = nil) throws -> String? {
+        func places(_ folders: [String?]) -> Set<[String]> {
+            Set(folders.compactMap(\.self).map { URL(filePath: $0).standardized.pathComponents })
+        }
+        let mine = places([request.folder, request.copyTo])
+        guard !mine.isEmpty else { return nil }
+        let other = try store.queue().first { job in
+            guard job.id != id, !job.state.hasEnded, !job.request.isTurn, !job.isWhole,
+                !mine.isDisjoint(
+                    with: places([job.findings.folder ?? job.request.folder, job.request.copyTo]))
+            else { return false }
+            guard let own = request.frames, let its = job.request.frames else { return true }
+            return own.subtracting(its).count < own.count
+        }
+        return other.map { other in
+            let name = "\(other.request.name), job \(other.id), hasn't ended and uses the same folder"
+            let isForFrames = !places([request.folder]).isDisjoint(
+                with: places([other.findings.folder ?? other.request.folder]))
+            // Nothing is ever replaced there, and what happens instead isn't the same.
+            return isForFrames
+                ? "\(name). If their frames have the same names, one of the two has to wait for your answer"
+                : "\(name) for copies. If their frames have the same names, some copies can't be made"
+        }
+    }
+
     private func add(_ ask: AddAsk) async throws -> JobReport {
         let (request, usual) = try await request(ask)
         let placement = try real(ask.placement ?? .automatic)
@@ -661,9 +697,12 @@ public actor Desk {
             try store.change(job.id) { $0.findings.framesThere = $0.findings.framesThere ?? there }
         }
         var report = try await report(job.id, isDetailed: true)
-        if let problem = await workshop.problemAfterwards(request) {
+        let problems = [
+            try sharedFolder(request, besides: job.id), await workshop.problemAfterwards(request),
+        ].compactMap(\.self)
+        if !problems.isEmpty {
             let others = report.details?.warnings ?? []
-            report.details?.warnings = others + [problem]
+            report.details?.warnings = others + problems
         }
         if let other {
             report.request = try requests.keep(
@@ -695,6 +734,12 @@ public actor Desk {
         }
         try check(command: ask.command, name: ask.name, note: ask.note, ask.expectedSeconds, ask.memoryBytes)
         var ask = ask
+        if let like = ask.like {
+            // Whoever could use the variables of a job could also print them.
+            let earlier = try changeable(like, by: ask.sender, to: "submit it again")
+            try checkAgain(earlier)
+            ask.environment.merge(earlier.request.environment) { named, _ in named }
+        }
         var blender: BlenderCommand?
         if ask.frameCommand == nil, BlenderCommand.isBlender(ask.command) {
             do throws(BlenderCommand.Problem) { blender = try BlenderCommand(ask.command) } catch {
@@ -778,41 +823,151 @@ public actor Desk {
     /// Where the owner wants the frames of a job that names no folder. `nil` if that is up to the scene.
     private func usualPlace(for ask: AddAsk) async throws -> UsualPlace? {
         let settings = await engine.settings
-        let scene = CommandLineText.scene(of: ask.command)
-        let project =
-            scene.map { (JobOptions.whole($0, in: ask.directory) as NSString).deletingLastPathComponent }
-            ?? ask.directory
+        let project = Self.project(of: ask.command, in: ask.directory)
         guard let home = settings.home(project: project) else { return nil }
         var place = UsualPlace(
             settings: settings, home: home, name: ask.name ?? Self.name(for: ask.command), found: [])
-        if settings.folderName == .version {
-            func unknown(_ why: String) -> Problem {
-                Problem(
-                    .notPossibleNow,
-                    "\(why), so the number of the next version isn't known. Name an output folder, or try again later"
-                )
-            }
-            let name = (home as NSString).lastPathComponent
-            let found = await DriveWork.shared.run(
-                in: URL(filePath: home, directoryHint: .isDirectory), patience: .seconds(3), wait: .init()
-            ) { () -> [String]? in
-                do { return try FileManager.default.contentsOfDirectory(atPath: home) } catch CocoaError
-                    .fileReadNoSuchFile
-                {
-                    let parts = home.split(separator: "/")
-                    // The job makes the folder, and not the drive.
-                    return parts.first == "Volumes" && parts.count > 1
-                        && !FileManager.default.fileExists(atPath: "/Volumes/\(parts[1])") ? nil : []
-                }
-            }
-            switch found {
-            case nil: throw unknown("The drive with \(name) doesn't answer")
-            case .success(nil): throw unknown("The drive with \(name) isn't connected")
-            case .success(let names?): place.found = Set(names)
-            case .failure: throw unknown("\(name) can't be read")
+        if settings.folderName == .version { place.found = try await names(in: home) }
+        return place
+    }
+
+    /// The folder of the scene, or the one that the command runs in.
+    private static func project(of command: [String], in directory: String) -> String {
+        CommandLineText.scene(of: command).map {
+            (JobOptions.whole($0, in: directory) as NSString).deletingLastPathComponent
+        }
+            ?? directory
+    }
+
+    /// What is in the folder that holds the folders of jobs. None if a job would make that folder first.
+    private func names(in home: String) async throws -> Set<String> {
+        func unknown(_ why: String) -> Problem {
+            Problem(
+                .notPossibleNow,
+                "\(why), so the number of the next version isn't known. Name an output folder, or try again later"
+            )
+        }
+        let name = (home as NSString).lastPathComponent
+        let found = await DriveWork.shared.run(
+            in: URL(filePath: home, directoryHint: .isDirectory), patience: .seconds(3), wait: .init()
+        ) { () -> [String]? in
+            do { return try FileManager.default.contentsOfDirectory(atPath: home) } catch CocoaError
+                .fileReadNoSuchFile
+            {
+                let parts = home.split(separator: "/")
+                // The job makes the folder, and not the drive.
+                return parts.first == "Volumes" && parts.count > 1
+                    && !FileManager.default.fileExists(atPath: "/Volumes/\(parts[1])") ? nil : []
             }
         }
-        return place
+        switch found {
+        case nil: throw unknown("The drive with \(name) doesn't answer")
+        case .success(nil): throw unknown("The drive with \(name) isn't connected")
+        case .success(let names?): return Set(names)
+        case .failure: throw unknown("\(name) can't be read")
+        }
+    }
+
+    // MARK: The same job again
+
+    private func checkAgain(_ job: JobRecord) throws {
+        guard !job.request.isTurn else {
+            throw Problem(
+                .notPossibleNow,
+                "Job \(job.id) ran in a terminal of its own with bullpen turn, so only that terminal can start it again"
+            )
+        }
+    }
+
+    /// What the job was added with. What follows from the command is left out, so that it also fits a changed one.
+    private func again(_ job: JobRecord, _ report: JobReport) async throws -> JobReport.Again {
+        try checkAgain(job)
+        let request = job.request
+        let command = request.frameCommand ?? request.command
+        var options = JobOptions()
+        options.name = request.name == Self.name(for: command) ? nil : request.name
+        options.to = request.folder
+        let scene = request.frameCommand == nil ? try? BlenderCommand(command) : nil
+        options.frames = request.frames == scene?.frames ? nil : request.frames.map { "\($0)" }
+        options.testFrames = request.testFrames.map { "\($0)" }
+        options.firstFrames = request.firstFrames.map { "\($0)" }
+        // Once the rest has its own place, only that says that it was to have one.
+        let early = job.findings.earlyPlacement
+        options.every = request.everyNth
+        options.restInBackground = early == nil ? request.restInBackground : true
+        options.copyTo = request.copyTo
+        options.then = request.afterwards.map {
+            JobOptions.whole(command: CommandLineText.quoted($0), in: request.directory)
+        }
+        let placement = try real(early ?? job.placement)
+        options.priority = placement == .automatic ? nil : placement.description
+        options.estimate = request.expectedSeconds.map {
+            $0 == $0.rounded() ? Amount.text(seconds: $0) : "\($0)s"
+        }
+        options.memory = request.memoryBytes.map { TypedAmount.text($0, step: 1024) }
+        if request.workload != workload(of: command) {
+            (options.cpu, options.gpu) = request.workload == .cpu ? (true, nil) : (nil, true)
+        }
+        options.noPauses = request.allowPauses ? nil : true
+
+        var again = JobReport.Again(command: command, directory: request.directory, options: options)
+        let variables = request.environment.keys.filter { $0 != "PATH" }.sorted()
+        again.variables = variables.isEmpty ? nil : variables
+        let found = Set(CommandLineText.files(in: command, from: request.directory))
+        let named = (request.inputs ?? []).map(\.file).filter { !found.contains($0) }
+        again.inputs = named.isEmpty ? nil : named
+        let waitsFor = try request.waitsFor.filter { try store.job($0)?.state.hasEnded == false }
+        again.waitsFor = waitsFor.isEmpty ? nil : waitsFor
+        again.isSavingFrames = job.state.hasEnded || job.isWhole ? nil : true
+        if let folder = report.folder {
+            if await isUsed(folder, by: job, report) { again.nextFolder = await nextFolder(after: folder) }
+        } else if again.isSavingFrames == true {
+            let project = Self.project(of: command, in: request.directory)
+            again.otherFolder = await freeFolder(in: project, for: Settings.folderName(for: request.name))
+        }
+        if let copies = request.copyTo {
+            again.nextCopies = await nextFolder(after: copies, besides: again.nextFolder)
+        }
+        return again
+    }
+
+    /// Whether frames of the job are in the folder, or will be.
+    private func isUsed(_ folder: String, by job: JobRecord, _ report: JobReport) async -> Bool {
+        guard !job.isWhole else { return false }
+        guard job.state.hasEnded else { return true }
+        guard let frames = job.frames, report.framesDone ?? 0 > 0 else { return false }
+        let output = URL(filePath: folder, directoryHint: .isDirectory)
+        let last = report.latestFrame?.file
+        let found = await DriveWork.shared.run(in: output, patience: .seconds(3), wait: .init()) {
+            last.map { FileManager.default.fileExists(atPath: $0) } == true
+                || FramesThere.of(frames, in: output) != nil
+        }
+        // Without an answer they count as there.
+        return (try? found?.get()) ?? true
+    }
+
+    /// A folder beside this one that nobody uses.
+    /// - Parameter other: Another folder that the same job gets.
+    private func nextFolder(after folder: String, besides other: String? = nil) async -> String? {
+        let path = JobOptions.whole(folder, in: "/") as NSString
+        return await freeFolder(
+            in: path.deletingLastPathComponent, for: FolderVersion.base(of: path.lastPathComponent),
+            besides: other)
+    }
+
+    /// A folder with a version number that nobody uses. `nil` if nothing can be made there, such as beside a whole drive,
+    /// or if nobody knows what is there.
+    private func freeFolder(in home: String, for name: String, besides other: String? = nil) async -> String?
+    {
+        let canMake = await DriveWork.shared.run(
+            in: URL(filePath: home, directoryHint: .isDirectory), patience: .seconds(3), wait: .init()
+        ) { [isWritable] in isWritable(home) }
+        guard (try? canMake?.get()) == true, let names = try? await names(in: home),
+            let jobs = try? store.everyJob()
+        else { return nil }
+        let taken = names.union(FolderVersion.folders(of: jobs, in: home))
+            .union(FolderVersion.names(of: [other].compactMap(\.self), in: home))
+        return (home as NSString).appendingPathComponent(FolderVersion.next(of: name, taken: taken))
     }
 
     private func check(waitsFor: [JobID]?) throws {

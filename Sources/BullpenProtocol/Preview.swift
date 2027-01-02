@@ -32,6 +32,8 @@ public struct PreviewAsk: Ask {
         /// Why the command for the end of the job couldn't run as things are now, if so. It doesn't keep the job from
         /// being added, because the render may still make the program.
         public var afterwardsProblem: String?
+        /// What to know if a job that hasn't ended saves the same frames into the same folder.
+        public var folderProblem: String?
         public init(name: String, freeDiskBytes: Int64? = nil) {
             self.name = name
             self.freeDiskBytes = freeDiskBytes

@@ -55,6 +55,41 @@ public final class Queue {
     let playback = Playback()
     /// What somebody has filled in for a new job. It stays while they look at another screen.
     var draft = NewRender()
+    /// The form as it was before somebody changed anything in it.
+    @ObservationIgnored private var draftBefore = NewRender()
+    private var emptyDraft: NewRender {
+        var empty = NewRender()
+        (empty.hasUsualPlace, empty.plugins) = (draft.hasUsualPlace, draft.plugins)
+        return empty
+    }
+    private func start(with new: NewRender) { (draft, draftBefore) = (new, new) }
+    /// Whether the form can be filled in anew. Nothing that somebody has typed goes without a question.
+    private func letsGoOfDraft(_ question: Question) async -> Bool {
+        (draftBefore.hasUsualPlace, draftBefore.plugins) = (draft.hasUsualPlace, draft.plugins)
+        return draft == draftBefore ? true : await confirms(question)
+    }
+    func clearDraft() async {
+        guard await letsGoOfDraft(.clearingForm) else { return }
+        start(with: emptyDraft)
+        problem = nil
+    }
+    /// Opens the form with everything that the job was added with.
+    func submitAgain(_ job: JobID) async {
+        await tell {
+            let report = try await $0.ask(ShowAsk(job: job, again: true))
+            guard let again = report.again else {
+                throw Problem(
+                    .notPossibleNow,
+                    "The running Bullpen service is an older version that can't do this. Update it in Settings."
+                )
+            }
+            guard await letsGoOfDraft(.init(fillingInFrom: report.name)) else { return }
+            var new = emptyDraft
+            new.fill(from: report, again, path: NewRender.searchPath())
+            start(with: new)
+            screen = .new
+        }
+    }
     private(set) var presets: [Preset] = []
     private(set) var plugins: [PluginReport] = [] {
         didSet { if draft.plugins != plugins { draft.plugins = plugins } }
@@ -81,9 +116,7 @@ public final class Queue {
     }
     /// Whether something here would be lost with that.
     var isInUse: Bool {
-        var fresh = NewRender()
-        (fresh.hasUsualPlace, fresh.plugins) = (draft.hasUsualPlace, draft.plugins)
-        return draft != fresh || isExporting || openForms > 0 || !changes.isEmpty || !search.isEmpty
+        return draft != emptyDraft || isExporting || openForms > 0 || !changes.isEmpty || !search.isEmpty
             || playback.isOpen
     }
     /// Videos are made in this app, so they end with it.
@@ -816,12 +849,11 @@ public final class Queue {
         problem = nil
         do {
             var ask = try draft.ask(Self.person, path: NewRender.searchPath())
-            let inputs = try await Inputs.of(ask.command, in: ask.directory)
+            let inputs = try await Inputs.of(
+                ask.command, in: ask.directory, earlier: draft.origin?.again.inputs ?? [])
             ask.inputs = inputs.isEmpty ? nil : inputs
             let job = try await service.ask(ask)
-            var fresh = NewRender()
-            (fresh.hasUsualPlace, fresh.plugins) = (draft.hasUsualPlace, plugins)
-            draft = fresh
+            start(with: emptyDraft)
             await look()
             open(job.job)
         } catch { problem = NewRenderScreen.words(error) }

@@ -45,6 +45,14 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         public var inputs: [InputFile]?
     }
 
+    /// From now on, its place is for the rest. The one for the early frames is kept for another job like this one.
+    mutating func placeRest(_ placement: Placement) {
+        // Whoever held it has let it go on.
+        findings.earlyPlacement = self.placement == .byHand(.hold) ? .automatic : self.placement
+        request.restInBackground = nil
+        self.placement = placement
+    }
+
     /// The order of its frames, once it is known which ones there are.
     func order(of frames: FrameSet) -> FrameOrder {
         FrameOrder(
@@ -99,6 +107,8 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         public var energySeconds: Double?
         /// How long it rendered without a reading, or beside something else that uses the GPU.
         var unmeasuredSeconds: Double?
+        /// Where the job stood for its early frames, once the rest has a place of its own.
+        var earlyPlacement: Placement?
         /// What the owner should know about the output folder.
         public var warnings: [String]?
         /// Pictures that were in the output folder before the first frame, with frame numbers of this job.

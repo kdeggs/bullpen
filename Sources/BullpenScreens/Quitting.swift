@@ -32,6 +32,18 @@ struct Question: Equatable {
     init(cancelling job: String, _ loss: String) {
         (title, detail, yes, no) = ("Cancel \(job)?", loss, "Cancel Job", "Keep Job")
     }
+    init(fillingInFrom job: String) {
+        title = "Replace what's filled in under New render?"
+        detail =
+            "You've made changes there that aren't in the queue yet. The settings of \(job) would replace them."
+        (yes, no) = ("Replace", "Keep My Changes")
+    }
+    static let clearingForm = Question(
+        title: "Clear the form?", detail: "You've made changes that aren't in the queue yet.",
+        yes: "Clear the Form", no: "Keep My Changes")
+    private init(title: String, detail: String, yes: String, no: String) {
+        (self.title, self.detail, self.yes, self.no) = (title, detail, yes, no)
+    }
     private static let stays =
         "from Live, Frames, the history and search. Your rendered frames aren't deleted, and Bullpen still uses the render times for its estimates. This can't be undone."
     init(removing job: String) {

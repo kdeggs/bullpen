@@ -22,7 +22,8 @@ struct NewRenderTests {
         let text = String(decoding: try output.fileHandleForReading.readToEnd() ?? Data(), as: UTF8.self)
         process.waitUntilExit()
         let words = text.split(separator: "\0", omittingEmptySubsequences: false).dropLast().map(String.init)
-        #expect(process.terminationStatus == 0 && words.dropFirst().first == "add", "\(line)")
+        #expect(
+            process.terminationStatus == 0 && ["add", "again"].contains(words.dropFirst().first), "\(line)")
         return (words.first ?? "", Array(words.dropFirst(2)))
     }
 
@@ -89,6 +90,193 @@ struct NewRenderTests {
             typed.directory = ask.directory
         }
         #expect(try Wire.encode(typed) == Wire.encode(ask))
+    }
+
+    private static func earlier(_ command: [String], _ change: (inout JobReport.Again) -> Void = { _ in })
+        -> JobReport.Again
+    {
+        var again = JobReport.Again(command: command, directory: "/usr/share")
+        (again.options.frames, again.options.testFrames) = ("1-240", "1,240")
+        (again.options.to, again.options.memory) = ("/shots/tests_v007", "18GB")
+        (again.options.priority, again.options.then) = ("background", "/usr/share/done.sh '{state} now'")
+        (again.options.name, again.variables) = ("Night version", ["TOKEN"])
+        again.waitsFor = [JobID(3), JobID(4)]
+        change(&again)
+        return again
+    }
+    private static func again(_ earlier: JobReport.Again) -> NewRender {
+        var draft = NewRender()
+        let job = JobReport(
+            job: JobID(42), name: earlier.options.name ?? "usual name",
+            state: earlier.isSavingFrames == true ? .waiting : .finished, submittedBy: "You",
+            addedAt: Date(), command: earlier.command)
+        draft.fill(from: job, earlier, path: "/usr/bin:/bin")
+        return draft
+    }
+    private static let blender = ["blender", "-b", "shot 7.blend", "-a"]
+    private typealias Change = (
+        line: String, earlier: JobReport.Again, change: @Sendable (inout NewRender) -> Void
+    )
+    private static let changes: [Change] =
+        [
+            ("bullpen again 42", earlier(blender), { _ in }),
+            ("bullpen again 42", earlier(["./all.sh"]) { $0.options = JobOptions() }, { _ in }),
+            ("bullpen again 42", earlier(["/old/blender", "-b", "a.blend", "-E", "CYCLES", "-a"]), { _ in }),
+            ("bullpen again 42", earlier(["./one.sh", "{frame}", "{into}", "it's"]), { _ in }),
+            (
+                "bullpen again 42 --to /shots/tests_v008",
+                earlier(blender) { $0.nextFolder = "/shots/tests_v008" }, { _ in }
+            ),
+            (
+                "bullpen again 42 --to /shots/c_v003",
+                earlier(blender) {
+                    ($0.options.to, $0.options.copyTo) = ("/shots/c_v001", "/shots/c_v002")
+                    ($0.nextFolder, $0.nextCopies) = ("/shots/c_v003", "/shots/c_v004")
+                }, { _ in }
+            ),
+            (
+                "bullpen again 42 --to /shots/c_v004",
+                earlier(blender) {
+                    ($0.options.to, $0.options.copyTo) = ("/shots/c_v001", "/shots/c_v002")
+                    ($0.nextFolder, $0.nextCopies) = ("/shots/c_v003", "/shots/c_v004")
+                }, { ($0.folder, $0.copyTo) = ("/shots/c_v004", "/shots/c_v003") }
+            ),
+            (
+                "bullpen again 42 --to /elsewhere --copy-to /copies_v001",
+                earlier(blender) { ($0.options.copyTo, $0.nextCopies) = ("/copies_v001", "/copies_v002") },
+                { $0.folder = "/elsewhere" }
+            ),
+            ("bullpen again 42", earlier(blender) { $0.options.name = nil }, { _ in }),
+            (
+                "bullpen again 42 --name 'usual name' -- blender -b /usr/share/other.blend -a",
+                earlier(blender) { $0.options.name = nil }, { $0.scene = "/usr/share/other.blend" }
+            ),
+            (
+                "bullpen again 42 --name Day --frames 10 --then '' --priority automatic --after 4",
+                earlier(blender) { $0.options.memory = nil },
+                {
+                    ($0.name, $0.frames, $0.then, $0.priority) = ("Day", "10", "", .automatic)
+                    $0.leaveOutExtras()
+                    $0.waitsFor = JobID(4)
+                }
+            ),
+            (
+                "bullpen again 42 -- blender -b /usr/share/other.blend -a", earlier(blender),
+                { $0.scene = "/usr/share/other.blend" }
+            ),
+            (
+                "cd /usr/share && bullpen again 42 -- ./one.sh {frame} --fast {into}",
+                earlier(["./one.sh", "{frame}", "{into}"]), { $0.command = "./one.sh {frame} --fast {into}" }
+            ),
+        ]
+
+    @Test("An earlier job with changes is the one that its command adds", arguments: changes.indices)
+    func again(_ index: Int) throws {
+        let (line, earlier, change) = Self.changes[index]
+        var draft = Self.again(earlier)
+        #expect(draft.name == earlier.options.name ?? "usual name", "also if it is the usual one")
+        #expect(draft.source == (earlier.command == Self.blender ? .blender : .command))
+        #expect(!draft.hasFrames || draft.testFrames == earlier.options.testFrames)
+        change(&draft)
+        #expect(try draft.typed() == line)
+        var ask = try draft.ask(person, path: path)
+        // The service gives the same command the same name.
+        if earlier.options.name == nil, !line.contains("--name") { ask.name = nil }
+        let (folder, words) = try inShell("cd /usr/share && " + line)
+        var typed = try AgainCommand.parse(words).new.ask(
+            preset: nil, like: (JobID(42), earlier), environment: ["PATH": path], directory: folder)
+        typed.sender = person
+        // Both are the same to the service.
+        if typed.placement == .automatic { typed.placement = nil }
+        #expect(try Wire.encode(typed) == Wire.encode(ask))
+        #expect(ask.like == JobID(42) && ask.environment.isEmpty, "the service has the variables and PATH")
+    }
+
+    @Test("Without an option that the earlier job had, the command names everything else")
+    func lessThanBefore() throws {
+        var draft = Self.again(Self.earlier(Self.blender))
+        draft.testFrames = ""
+        let (_, words) = try inShell(try draft.typed())
+        let typed = try NewJob.parse(words)
+        #expect(typed.render.testFrames == nil && typed.render.frames == "1-240" && typed.after == [3, 4])
+        #expect(typed.variables == ["TOKEN"] && typed.name == "Night version")
+        #expect(typed.command == ["blender", "-b", "/usr/share/shot 7.blend", "-a"])
+    }
+
+    @Test("What is typed starts where somebody types it, and the earlier job where it ran")
+    func againElsewhere() throws {
+        let words = ["42", "--then", "./mine.sh {state}", "--to", "new", "--env", "KEY"]
+        let ask = try AgainCommand.parse(words).new.ask(
+            preset: nil, like: (JobID(42), Self.earlier(Self.blender)),
+            environment: ["PATH": "/x", "KEY": "1"], directory: "/here")
+        #expect(ask.directory == "/usr/share" && ask.folder == "/here/new" && ask.environment == ["KEY": "1"])
+        #expect(ask.afterwards == ["/here/mine.sh", "{state}"] && ask.command == Self.blender)
+    }
+
+    @Test("With another folder for the frames, their copies get a new one too, unless somebody names one")
+    func copiesOfAgain() throws {
+        let earlier = Self.earlier(Self.blender) {
+            ($0.options.copyTo, $0.nextCopies) = ("/copies", "/copies_v001")
+        }
+        func copies(_ words: String...) throws -> String? {
+            try AgainCommand.parse(["42"] + words).new.ask(
+                preset: nil, like: (JobID(42), earlier), environment: ["PATH": "/x"], directory: "/here"
+            ).copyTo
+        }
+        #expect(try copies() == "/copies" && copies("--to", "/shots/tests_v007/") == "/copies")
+        #expect(try copies("--to", "new") == "/copies_v001")
+        #expect(try copies("--to", "new", "--copy-to", "/copies") == "/copies")
+    }
+
+    @Test("A job that hasn't ended isn't added again into the same folder without a word")
+    func folderOfAgain() throws {
+        var earlier = Self.earlier(Self.blender) {
+            ($0.isSavingFrames, $0.otherFolder, $0.options.to) = (true, "/shots/my shot_v001", nil)
+            ($0.options.copyTo, $0.nextCopies) = ("/copies", "/copies_v001")
+        }
+        var draft = Self.again(earlier)
+        #expect(draft.folder.isEmpty && draft.copyTo == "/copies_v001")
+        #expect(
+            draft.folderNote
+                == "Job 42 hasn't ended, so both jobs may save into the same folder unless you choose another one."
+        )
+        draft.folder = "/shots/other"
+        #expect(draft.folderNote == nil)
+        draft = Self.again(earlier)
+        draft.scene = "/shots/other.blend"
+        #expect(draft.folderNote == nil, "another scene has a folder of its own")
+        func refusal(_ words: String...) -> String {
+            AgainCommand.sameFolder(JobID(42), earlier, typed: ["again", "42"] + words).message
+        }
+        let why = "Job 42 hasn't ended, so both jobs might save into the same folder. "
+        #expect(
+            refusal("--frames", "10", "--", "./one.sh", "{frame}")
+                == why
+                + "To use another one:  bullpen again 42 --frames 10 --to '/shots/my shot_v001' -- ./one.sh {frame}"
+        )
+        earlier.nextFolder = "/shots/tests_v008"
+        #expect(refusal() == why + "To use another one:  bullpen again 42 --to /shots/tests_v008")
+        (earlier.nextFolder, earlier.otherFolder) = (nil, nil)
+        #expect(refusal() == why + "Name another one with --to")
+    }
+
+    @Test("A video is filled in only if the form can say all of it")
+    func videoAgain() throws {
+        var video = NewRender()
+        (video.source, video.firstPicture) = (.ffmpeg, "/tmp/100% done/shot_0012.png")
+        (video.audio, video.video, video.frameRate) = ("/tmp/sound.wav", "/tmp/none/shot.mov", "23.976")
+        let ask = try video.ask(person, path: path)
+        let draft = Self.again(.init(command: ask.command, directory: ask.directory))
+        #expect(draft.source == .ffmpeg && draft.firstPicture == video.firstPicture)
+        #expect(draft.audio == video.audio && draft.video == video.video && draft.frameRate == "23.976")
+        for (words, place) in [
+            (ask.command + ["-y"], ask.directory), (ask.command, "/"),
+            (ask.command.map { $0 == "yuv420p" ? "yuv444p" : $0 }, ask.directory),
+        ] {
+            let other = Self.again(.init(command: words, directory: place))
+            #expect(other.source == .command && other.directory == place)
+            #expect(try other.ask(person, path: path).command == words)
+        }
     }
 
     @Test("A job file adds the same job from the command and from the form, wherever the folder is")
@@ -187,17 +375,19 @@ struct NewRenderTests {
     func preset() throws {
         var form = NewRender()
         (form.scene, form.folder, form.testFrames, form.everyNth) = ("/a.blend", "/out", "1", 10)
+        form.name = "Opening"
         var options = JobOptions()
         (options.frames, options.memory, options.priority, options.noPauses) = ("1-9", "18GB", "first", true)
         form.apply(options)
         #expect(
             form.scene == "/a.blend" && form.folder == "/out" && form.testFrames.isEmpty && form.everyNth == 1
+                && form.name == "Opening"
         )
         #expect(form.priority == .first && !form.allowsPauses && form.further.typed == ["--memory", "18GB"])
         #expect(try form.preset() == options)
         #expect(try form.typed().contains("--memory 18GB"))
         // A command in one piece has no fields for frames. What the preset says is shown and sent all the same.
-        (form.source, form.command, form.directory) = (.command, "./all.sh", "/shot")
+        (form.source, form.command, form.directory, form.name) = (.command, "./all.sh", "/shot", "")
         #expect(form.extras.typed.contains("--no-pauses") && form.extras.frames == "1-9")
         #expect(try form.typed().contains("--no-pauses") && form.typed().contains("--frames 1-9"))
         form.leaveOutExtras()

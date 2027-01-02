@@ -80,6 +80,14 @@ struct InputsTests {
         #expect(most == many.prefix(99).map(path) + [path("colors.json")])
     }
 
+    @Test("Files of an earlier job are watched again, and one that is gone doesn't keep it from being added")
+    func earlier() async throws {
+        defer { clean() }
+        try save("sky.exr", "a")
+        let inputs = try await Inputs.of([], in: folder.path, earlier: [path("sky.exr"), path("gone.json")])
+        #expect(inputs.map(\.file) == [path("sky.exr")])
+    }
+
     @Test("A file that was saved again, replaced or removed is noticed, and one that was only read isn't")
     func changes() async throws {
         defer { clean() }

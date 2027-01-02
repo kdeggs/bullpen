@@ -1511,8 +1511,8 @@ public actor Engine {
         // Somebody holds it on purpose, and in the background it would go on by itself. It moves once they resume it.
         for job in jobs where job.placement != .byHand(.hold) && isAtRest(job) {
             _ = try? store.change(job.id) {
-                $0.request.restInBackground = nil
-                ($0.placement, $0.placedAt) = (.background, now)
+                $0.placeRest(.background)
+                $0.placedAt = now
             }
             store.note(.changed, "The rest runs in the background from here on", for: job.id, at: now)
         }
@@ -1524,8 +1524,7 @@ public actor Engine {
         let isForRest = try placement != .byHand(.hold) && store.job(id).map(isAtRest) == true
         try store.change(id) {
             $0.findings.isPlacedByOwner = byOwner
-            if isForRest { $0.request.restInBackground = nil }
-            $0.placement = placement
+            if isForRest { $0.placeRest(placement) } else { $0.placement = placement }
             $0.placedAt = now
         }
         await decide()

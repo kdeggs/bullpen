@@ -1032,7 +1032,7 @@ private final class FolderChecks: Sendable {
                     for one in waiting.values { one.resume(returning: answer) }
                 }
             }
-            DispatchQueue.global().asyncAfter(deadline: .now() + patience.seconds) { [self] in
+            TimeLimit.after(patience) { [self] in
                 asking.withLock { $0[question]?.removeValue(forKey: ticket) }?.resume(returning: nil)
             }
         }

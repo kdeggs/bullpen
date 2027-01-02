@@ -67,9 +67,10 @@ Once your script has saved an image, such as a look test, it can call `bullpen i
 
 1. **Find the job.** `bullpen status` lists the queue, and `bullpen show <job>` has the note, command, folder and progress of one job. `bullpen history` finds older ones, as in `bullpen history opening --failed`.
 2. **Resume it.** `bullpen resume <job>` works for jobs that are paused, failed or cancelled. A job that renders frame by frame keeps its finished frames, while any other command starts again from the beginning.
-3. **Check the frames.** `bullpen check <folder>` flags frames that are damaged, transparent, solid or unusually slow, sudden jumps, and gaps in the sequence. It can't know which frames should be there before the first one or after the last. To redo some, use `bullpen rerender <job> 95,143`. A flag is only a hint, so ask the user before you re-render a frame just because it looks unusual.
-4. **Finish it.** `bullpen export <folder> --fps 24 --format h264:1080p` turns the frames into a video. To run something when a job ends, add it with `--then './done.sh {state} {folder}'`.
-5. **Leave a note** for the next session: `bullpen note <job> "Night version. Check frame 88"`.
+3. **Run it again with changes.** `bullpen again <job> --frames 10 --to <folder>` adds the same job once more, with the variables it had. Without `--to`, it uses the same output folder, which is refused while the earlier job hasn't ended. With another folder, the copies of the frames get a new one too, unless you name it with `--copy-to`.
+4. **Check the frames.** `bullpen check <folder>` flags frames that are damaged, transparent, solid or unusually slow, sudden jumps, and gaps in the sequence. It can't know which frames should be there before the first one or after the last. To redo some, use `bullpen rerender <job> 95,143`. A flag is only a hint, so ask the user before you re-render a frame just because it looks unusual.
+5. **Finish it.** `bullpen export <folder> --fps 24 --format h264:1080p` turns the frames into a video. To run something when a job ends, add it with `--then './done.sh {state} {folder}'`.
+6. **Leave a note** for the next session: `bullpen note <job> "Night version. Check frame 88"`.
 
 The same agent in the same project counts as one submitter, so a job from an earlier session is yours.
 

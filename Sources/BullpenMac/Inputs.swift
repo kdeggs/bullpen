@@ -33,15 +33,16 @@ public enum Inputs {
     /// - Parameters:
     ///   - directory: Where the command runs.
     ///   - named: Absolute paths. One that isn't there is refused, while a word of the command may be something else.
+    ///   - earlier: Those that were named for an earlier job like this one. Some may be gone, and nobody named them now.
     public static func of(
-        _ command: [String], in directory: String, named names: [String] = []
+        _ command: [String], in directory: String, named names: [String] = [], earlier: [String] = []
     ) async throws -> [InputFile] {
         let (command, named) = (CommandLineText.files(in: command, from: directory), Set(names))
         guard named.count <= InputFile.most else {
             throw Problem(.badRequest, "A job can have up to \(InputFile.most) input files")
         }
         var known: Set<String> = []
-        let files = (command + names).filter { known.insert($0).inserted }
+        let files = (command + earlier + names).filter { known.insert($0).inserted }
         let looks = await look(at: files)
         var room = InputFile.most - named.count
         return try files.compactMap { file in

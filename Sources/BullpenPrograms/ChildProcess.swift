@@ -269,8 +269,7 @@ public final class ChildProcess: @unchecked Sendable {
             if let known {
                 continuation.resume(returning: known)
             } else if let time {
-                let seconds = Double(time.components.seconds) + Double(time.components.attoseconds) / 1e18
-                DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { [self] in
+                TimeLimit.after(time) { [self] in
                     lock.withLock { waiting.removeValue(forKey: ticket) }?.resume(returning: nil)
                 }
             }
