@@ -4,6 +4,8 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+## [1.1.0] - 2027-01-02
+
 ### Added
 
 - See the image of every version: a script shows it in the app with `bullpen image look.jpg`, whatever renderer it uses. Earlier versions with the same name stand below it, with their notes.

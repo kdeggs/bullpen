@@ -1,6 +1,6 @@
 /// Which Bullpen this is.
 public enum Bullpen {
-    public static let version = "1.0.1"
+    public static let version = "1.1.0"
 }
 
 /// The version of the messages between the service and its clients.
