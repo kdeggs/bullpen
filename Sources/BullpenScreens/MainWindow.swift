@@ -204,7 +204,7 @@ public struct QueueCommands: Commands {
         }
         CommandMenu("Job") {
             // Only for a job somebody can see, together with what becomes of it.
-            if queue.screen == .live, let job = queue.shown {
+            if queue.screen == .live, let job = queue.shown.map(queue.tests.current) {
                 Text(job.name)
                 Divider()
                 JobMenu(job: job, queue: queue)
