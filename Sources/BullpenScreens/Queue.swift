@@ -233,7 +233,7 @@ public final class Queue {
     var unsavedNotes: [JobID] { notes.filter { $0.value.isSaving || $0.value.isChanged }.keys.sorted() }
     func saveNotes() async { for job in notes.keys { await saveNote(of: job) } }
     private func heard(_ note: String?, on job: JobID, after saves: Int?) {
-        // One that is saved goes, and comes back with the next answer.
+        // Notes of other jobs can go once they are saved, because the next answer about a job brings its note back.
         for (other, its) in notes where ![job, current, tests.chosen].contains(other) {
             if !its.isChanged, !its.isSaving { notes[other] = nil }
         }
@@ -419,7 +419,7 @@ public final class Queue {
         // Beside one that is about Bullpen itself, whatever renders stays on screen.
         if request.job != .noJob { pick(request.job) }
         pickedRequest = request.id
-        // It stands in the right column.
+        // The request is shown in the right column, which the full window hides.
         tests.isFull = false
     }
 
@@ -550,7 +550,7 @@ public final class Queue {
         } catch let refusal as Problem where refusal.code == .versionMismatch {
             connection = .refused(refusal.message)
         } catch {
-            // One answer that can't be read. The next look may do better.
+            // This answer couldn't be read. The next one comes in a moment, so nobody has to hear about it.
         }
     }
 
@@ -760,7 +760,7 @@ public final class Queue {
     }
 
     private func lookAt(_ job: JobID) async throws {
-        // An older job is in no list, and then it is the last answer that says it.
+        // An older job is in none of the lists. Then the last answer about it is all that is known.
         let known = everyJob.first { $0.job == job } ?? (shown?.job == job ? shown : nil)
         // All frame times can be a long list, so only when there are new ones.
         let isNew = timesFor == nil || timesFor != known.map(Times.init)
@@ -887,7 +887,7 @@ public final class Queue {
                 setup: setup.stepWithPrograms)
             question = Question(words, problem: report.isBusy ? nil : report.problem)
         } catch let refusal as Problem {
-            // It stands in the answer, and not on the screen as well.
+            // The question on screen says what went wrong, so the screen behind it doesn't have to.
             question = Question(noUpdateCheck: Reading.sentence(refusal.message))
         } catch {
             question = Question(

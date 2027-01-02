@@ -52,7 +52,7 @@ public enum LineOrder: String, Sendable, Codable, CaseIterable {
 public enum Forecast: Hashable, Sendable {
     /// From finished frames, past renders or whoever submitted the job.
     case seconds(Double)
-    /// Unknown, but one frame can be drawn and measured.
+    /// Unknown, but one frame can be rendered and measured.
     case needsTrial
     /// Unknown, and the job can't be split into frames.
     case unknown

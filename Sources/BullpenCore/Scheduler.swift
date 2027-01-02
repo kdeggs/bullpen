@@ -11,7 +11,7 @@ public enum Scheduler {
     public struct Decision: Hashable, Sendable {
         /// Start these now, or carry on if they were on a break.
         public var start: [JobID] = []
-        /// Of `start`, the ones that may draw only one frame, to learn how long the job takes.
+        /// Of `start`, the ones that may render only one frame, to learn how long the job takes.
         public var trials: Set<JobID> = []
         /// Of `start`, the quick jobs that hold up a long render on a break, and that render.
         public var guests: [JobID: JobID] = [:]
@@ -140,7 +140,7 @@ private struct Round {
                 decision.waiting[job.id] = reason
             } else if let other = decision.close[job.id] {
                 decision.waiting[job.id] = .onBreak(for: other)
-                // It is still next, and will need all its memory again.
+                // Its program closes now, but it goes on right after the break. So it needs room for all of its memory.
                 var closed = job
                 closed.phase = .onBreak(loaded: false)
                 closed.memoryUsed = 0
@@ -272,7 +272,7 @@ private struct Round {
         let others = keptRoom(besides: job)
         if job.workload == .gpu {
             if graphicsJobs >= limits.graphicsJobs {
-                // Even a break of our own render would make no room.
+                // Programs that Bullpen can't pause fill the limit alone, so pausing one of its jobs would make no room.
                 if snapshot.mac.outsideGraphicsJobs >= limits.graphicsJobs { return .outsideRender }
                 let running = rendering.first { $0.workload == .gpu }
                 return running.map { .turn(after: $0.id) } ?? .outsideRender

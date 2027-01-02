@@ -59,7 +59,7 @@ public struct AgentGuide: Sendable {
 
     public func state(of agent: Agent) -> State {
         let file = file(for: agent)
-        // One that can't be read is somebody else's.
+        // A file that can't be read isn't one that Bullpen has written.
         guard let digest = digest(of: file) else { return Self.exists(file) ? .foreign : .off }
         if digest == Self.digest(Self.text) { return hasAdded(agent) ? .on : .byHand }
         guard let record = records()[agent.rawValue] else { return .foreign }

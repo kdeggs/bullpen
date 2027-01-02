@@ -97,7 +97,7 @@ public struct VideoExport: Sendable {
         var first: (width: Int, height: Int)?
         for path in Set(frames).sorted(by: { $0.localizedStandardCompare($1) == .orderedAscending }) {
             guard !stop.isAsked else { throw CancellationError() }
-            // One that can't be opened is found later, with the reason.
+            // A file that can't be opened is reported later, along with the reason.
             guard let size = PictureFile.size(path) else { continue }
             if let first, first != size {
                 let name = (path as NSString).lastPathComponent

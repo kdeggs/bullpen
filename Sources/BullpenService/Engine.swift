@@ -331,7 +331,7 @@ public actor Engine {
             let wasInUse = jobs.contains { job in
                 job.request.workload == .gpu && !job.state.hasEnded && job.startedAt.map { $0 <= at } ?? false
             }
-            // One that is over and hit nothing of ours is old news.
+            // A reset doesn't matter any more if no job was using the GPU and the wait after it is over.
             guard wasInUse || resumesAt > now else { continue }
             var text = "The GPU was reset"
             if settings.limits.graphicsJobs > 1 {
@@ -345,7 +345,7 @@ public actor Engine {
         }
     }
 
-    /// Asks the scheduler, and lets steps inside jobs run if they have the graphics chip.
+    /// Asks the scheduler, and lets steps inside jobs run if they have the GPU.
     private func decide(
         _ facts: [JobFacts], _ reading: MacReading, queued: Set<JobID>, isOneAtATime: Bool, now: Date
     ) -> Scheduler.Decision {
@@ -409,7 +409,7 @@ public actor Engine {
         for id in steps.running.keys where leftOver[id]?.workload != .gpu {
             let isResting = steps.resting.contains(id)
             if let index = facts.firstIndex(where: { $0.id == id }), facts[index].isRendering || isResting {
-                // One that stands still at a checkpoint goes on with the GPU.
+                // A job that stands still at a checkpoint needs the GPU when it goes on.
                 facts[index].workload = .gpu
             } else if isResting {
                 continue
@@ -1368,7 +1368,7 @@ public actor Engine {
             else { continue }
             sentBackAt[job.id] = changes
             let flagged = FrameSet(
-                // Once, and also not after somebody has rendered it again by hand.
+                // Each frame is sent back only once, and not at all if somebody has already rendered it again by hand.
                 (answer.frames ?? []).filter { frame in
                     frame.isAgain != true && frame.flags?.contains { wrong.contains($0.kind) } == true
                 }.map(
@@ -1545,7 +1545,7 @@ public actor Engine {
 
     public func place(_ id: JobID, _ placement: Placement, byOwner: Bool = true) async throws {
         let now = clock()
-        // This place can only be for the rest.
+        // The early frames are done, so a new place is for the rest of the job.
         let isForRest = try placement != .byHand(.hold) && store.job(id).map(isAtRest) == true
         try store.change(id) {
             $0.findings.isPlacedByOwner = byOwner

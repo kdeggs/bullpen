@@ -23,7 +23,7 @@ public actor Afterwards {
     /// Each on its own, because one can take as long as it likes.
     private var running: [JobID: Task<Void, Never>] = [:]
     private let awake = KeepAwake()
-    /// Ends of jobs whose command had to wait, and whose log says why.
+    /// Jobs whose command has to wait and whose log says why already, with the time each of them ended.
     private var explained: [JobID: Date] = [:]
     /// Jobs whose command has waited long enough, and the looks since the last copy was made.
     private var overdue: [JobID: (endedAt: Date, left: Int, looks: Int)] = [:]

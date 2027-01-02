@@ -100,7 +100,7 @@ public enum MacHold: Hashable, Sendable {
 public struct JobFacts: Hashable, Sendable, Identifiable {
     public enum Phase: Hashable, Sendable {
         case waiting
-        /// Drawing a frame. `breakFor` names the job it was asked to stop for after this frame.
+        /// Rendering a frame. `breakFor` names the job it was asked to stop for after this frame.
         case rendering(breakFor: JobID?)
         /// Stopped between frames for another job. `loaded` means its program still holds memory.
         case onBreak(loaded: Bool)
@@ -119,7 +119,7 @@ public struct JobFacts: Hashable, Sendable, Identifiable {
     public var memoryNeed: Int64?
     /// What it holds right now.
     public var memoryUsed: Int64
-    /// For the frames still to draw. Includes loading whenever its program isn't open, also after a trial frame.
+    /// For the frames still to render. Includes loading whenever its program isn't open, also after a trial frame.
     public var forecast: Forecast
     /// Loading time, spent again if its program has to close for a break.
     public var loadingTime: Double

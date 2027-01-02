@@ -103,7 +103,7 @@ struct Question: Equatable {
                         return nil
                     }
                     NSApplication.shared.activate()
-                    // Whatever else ends it is a no.
+                    // Anything but that button, such as Escape, means no.
                     let isYes = alert.runModal() == question.meansYes
                     if let escape { NSEvent.removeMonitor(escape) }
                     answer.resume(returning: isYes)

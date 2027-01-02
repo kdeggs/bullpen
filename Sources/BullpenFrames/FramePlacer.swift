@@ -107,8 +107,8 @@ public struct FramePlacer: Sendable {
         }
     }
 
-    /// Whether there are staged files for this frame, all of them saved since the Mac started. Something else than files,
-    /// such as a link, is no frame.
+    /// Whether there are staged files for this frame, all of them saved since the Mac started. Anything that
+    /// isn't a regular file, such as a link, doesn't count as a frame.
     public func wasSaved(_ id: String, since start: Date) throws -> Bool {
         let folder = hidden.staging.appending(path: id, directoryHint: .isDirectory)
         let files: [String]

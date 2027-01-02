@@ -47,7 +47,7 @@ public actor Copies {
         for id in jobs where busy[id] == nil && (troubles[id].map { $0.until <= now } ?? true) {
             busy[id] = Task(priority: .utility) { await copy(id) }
         }
-        // Whatever takes longer goes on by itself.
+        // Copies that take longer than this waits go on in the background.
         let (answers, answer) = AsyncStream<Bool?>.makeStream()
         let tasks = Array(busy.values)
         for task in tasks { Task { answer.yield(await task.value) } }

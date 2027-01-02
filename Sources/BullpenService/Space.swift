@@ -42,7 +42,7 @@ struct Space: Sendable {
         }
         guard let last, let sum = sums[last.job], sum.framesWithSize > 0 else { return answer }
         let place = URL(filePath: last.folder, directoryHint: .isDirectory)
-        // Nothing about the drive if it is away.
+        // If the drive is away, the answer says nothing about it.
         let found = await DriveWork.shared.run(in: place, patience: .seconds(3), wait: .init()) {
             try OutputFolder.look(place)
         }
@@ -119,7 +119,7 @@ struct Space: Sendable {
         }
         func why(_ error: any Error) throws -> String {
             if let problem = error as? Problem { throw problem }
-            // Then the others can't go there either.
+            // The drive has no Trash, so the other frames can't be moved there either.
             if (error as? CocoaError)?.code == .featureUnsupported {
                 throw Problem(.notPossibleNow, "The drive with \(place.lastPathComponent) has no Trash")
             }
