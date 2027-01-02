@@ -8,7 +8,7 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 
 ### Added
 
-- See the image of every version: a script shows it in the app with `bullpen image look.jpg`, whatever renderer it uses. Earlier versions with the same name stand below it, with their notes.
+- See the image of every version: a script shows it in the app with `bullpen image <file>`, whatever renderer it uses. Earlier versions with the same name stand below it, with their notes.
 - Compare any two versions with a wipe, also in the full window.
 - Zoom into images, frames and comparisons up to 400%. At 100%, one pixel of the file is one pixel of your screen.
 - Submit an earlier job again with changes, from the app or with `bullpen again`.

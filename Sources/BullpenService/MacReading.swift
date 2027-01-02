@@ -67,6 +67,7 @@ public struct ThisMac: MacReader {
         var reading = Self.reading(
             of: processes, memory: (memory.total, memory.free), ours: ours, leftOver: leftOver,
             heavyOnGPU: gpu.heavy())
+        if !Settings.seesOutsideRenders { reading.outsideGPUJobs = [] }
         reading.power = PowerState.now()
         reading.idleSeconds = IdleTime.now()
         reading.gpuResets = resets.resets()

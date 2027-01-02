@@ -141,7 +141,7 @@ struct ImageView: View {
 /// In place of the image, for a script or a command that hasn't named one.
 struct NoImage: View {
     let job: JobReport
-    static let command = "bullpen image look.png"
+    static let command = "bullpen image <file>"
 
     var body: some View {
         // The ground is dark in both looks.

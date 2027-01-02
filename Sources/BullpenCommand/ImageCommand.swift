@@ -13,7 +13,7 @@ struct ImageCommand: AsyncParsableCommand {
             later or goes away, it shows the small copy that Bullpen keeps. If you call this several times, the job shows \
             the newest image and keeps the last 20.
 
-              bullpen image look.jpg
+              bullpen image render.png
 
             The app lets you compare the images of jobs with the same name in the same project. So give every version the \
             same --name, and say with --note what is different.
@@ -23,7 +23,7 @@ struct ImageCommand: AsyncParsableCommand {
 
             Outside the job, or after it has ended, add its number. Then a problem returns the usual exit code:
 
-              bullpen image look.jpg --job 12
+              bullpen image render.png --job 12
             """)
 
     @Argument(help: "An image file, such as JPEG, PNG, TIFF or OpenEXR.") var file: String

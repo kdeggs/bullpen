@@ -74,7 +74,7 @@ If you already have a render script, put `bullpen turn --` in front of it. Bullp
 bullpen turn -- ./render.sh
 ```
 
-If the script makes an image, it can show it in the app with `bullpen image look.jpg`. Then you can [compare versions](#compare-versions) of it.
+If the script makes an image, it can show it in the app with `bullpen image <file>`. Then you can [compare versions](#compare-versions) of it.
 
 The first time a job needs a folder such as Documents, macOS asks you whether Bullpen may open it.
 
@@ -111,7 +111,7 @@ Bullpen fills in `{frame}` with the frame number and `{into}` with the folder yo
 ### Compare versions
 
 - **See every version.** The app shows the image of each job, with the earlier versions and their notes below it. This works with any renderer, because your script tells Bullpen which image to show.
-- **Compare any two.** Drag a wipe across them, or zoom in on both at once. Versions belong together if their jobs have the same name in the same project, such as `bullpen turn --name "Poster" --note "Camera closer" -- ./look.sh`.
+- **Compare any two.** Drag a wipe across them, or zoom in on both at once. Versions belong together if their jobs have the same name in the same project, such as `bullpen turn --name "Poster" --note "Camera closer" -- ./render.sh`.
 - **Try again.** *Submit again…* opens an earlier job with all its settings, so that you only change what should be different. For a script that runs with `bullpen turn`, start it once more yourself.
 
 <picture>
@@ -147,7 +147,7 @@ The menu bar shows you what's rendering, when it should be done and what's up ne
 | `bullpen run -- <command>` | Add a job, and follow its progress and log |
 | `bullpen turn -- ./render.sh` | Run your own script in this terminal, once the Mac has room |
 | `bullpen again <job> --frames 10` | Add an earlier job again, with changes |
-| `bullpen image look.jpg` | Show an image with its job, from your script |
+| `bullpen image <file>` | Show an image with its job, from your script |
 | `bullpen status` | Show the queue |
 | `bullpen show <job>` | Show one job: its command, output, log and progress |
 | `bullpen wait <job> --timeout 9m` | Wait until a job ends or needs attention, for use in scripts. It also takes several jobs |

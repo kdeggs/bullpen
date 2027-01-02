@@ -63,9 +63,9 @@ If your script runs with `bullpen turn` and renders several frames, call `bullpe
 
 ## A script that makes an image
 
-Once your script has saved an image, such as a look test, it can call `bullpen image look.jpg` to show it with the job. If that isn't possible, the command says why and still returns 0, so it never makes the script fail. After `bullpen turn` has returned, add the number of the job, as in `bullpen image graded.jpg --job 12`. `bullpen turn` prints that number on standard error when it starts the script, as in `Starting job 12: ./render.sh`, and the script has it in the variable `BULLPEN_JOB`.
+Once your script has saved an image, it can call `bullpen image render.png` to show it with the job. If that isn't possible, the command says why and still returns 0, so it never makes the script fail. After `bullpen turn` has returned, add the number of the job, as in `bullpen image render.png --job 12`. `bullpen turn` prints that number on standard error when it starts the script, as in `Starting job 12: ./render.sh`, and the script has it in the variable `BULLPEN_JOB`.
 
-**To compare versions of an image,** give every version the same `--name` and say in `--note` what is different, as in `bullpen turn --name "Poster" --note "Camera closer" -- ./look.sh`. The app shows images with the same name from the same project next to each other, and the user can compare any two of them. Save each version to its own file. If you overwrite one, only a small copy of it is left.
+**To compare versions of an image,** give every version the same `--name` and say in `--note` what is different, as in `bullpen turn --name "Poster" --note "Camera closer" -- ./render.sh`. The app shows images with the same name from the same project next to each other, and the user can compare any two of them. Save each version to its own file. If you overwrite one, only a small copy of it is left.
 
 ## Picking up work
 
