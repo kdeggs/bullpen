@@ -125,6 +125,10 @@ extension JobReport {
         public var at: Date
         /// As in the report of the job, if this one was rendered with another look.
         public var look: String?
+        /// The size of the file when it was finished, and when it was saved. Only for a job with a single frame, whose
+        /// file another job can replace.
+        public var bytes: Int64?
+        public var savedAt: Date?
         public init(frame: Int, file: String?, seconds: Double?, at: Date, look: String? = nil) {
             self.look = look
             self.frame = frame

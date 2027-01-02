@@ -136,7 +136,10 @@ struct FrameView: View {
         }
         if let instead { return instead }
         if isLoading { return "The last frame is loading" }
-        if shownFrame?.file != nil { return "The last frame can't be shown" }
+        if shownFrame?.file != nil {
+            return job.framesTotal == 1
+                ? "The file was replaced later, or it can't be opened" : "The last frame can't be shown"
+        }
         return job.framesTotal == nil && job.awaitsScene != true
             ? "This job has no frames to show" : Wording.noFrames(job)
     }

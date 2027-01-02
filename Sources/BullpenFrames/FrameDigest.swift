@@ -47,4 +47,16 @@ public enum FrameStamp {
         }
         return stamps.isEmpty ? nil : stamps.joined(separator: " ")
     }
+
+    /// What a stamp says about one of its files.
+    public static func parts(_ stamp: String?, of file: String, among files: [String]) -> (
+        bytes: Int64, savedAt: Date
+    )? {
+        guard let parts = stamp?.split(separator: " "), parts.count == files.count,
+            let place = files.sorted().firstIndex(of: file)
+        else { return nil }
+        let numbers = parts[place].split(separator: ":").compactMap { Int64($0) }
+        guard numbers.count == 2 else { return nil }
+        return (numbers[1], Date(timeIntervalSince1970: Double(numbers[0]) / 1e9))
+    }
 }

@@ -18,6 +18,8 @@ final class Pictures: Sendable {
         var look: String?
         /// When the file was saved if it is the one that is meant. Another one is never shown in its place.
         var saved: ClosedRange<Date>?
+        /// How large it was then.
+        var bytes: Int64?
         /// As it is in the file, pixel for pixel.
         static let whole = Int.max
     }
@@ -239,20 +241,30 @@ final class Pictures: Sendable {
         return facts?[.modificationDate] as? Date ?? .distantPast
     }
 
-    /// The only frame of a job, which another job may have replaced since. Its time is that of the report and not that of
-    /// the file, and the clock of a server can be off a little.
+    /// Messages have times to the second.
+    static func around(_ date: Date) -> ClosedRange<Date> {
+        date.addingTimeInterval(-1)...date.addingTimeInterval(1)
+    }
+
+    /// The only frame of a job, which another job may have replaced since. An older service doesn't say when its file was
+    /// saved. Then the time of the report has to do, and the clock of a server can be off a little.
     static func only(_ frame: JobReport.LatestFrame, of job: JobReport, side: Int) -> Key? {
         frame.file.map {
             .init(
                 path: $0, at: frame.at, side: side, look: frame.look ?? job.look,
-                saved: .distantPast...frame.at.addingTimeInterval(60))
+                saved: frame.savedAt.map(around) ?? .distantPast...frame.at.addingTimeInterval(60),
+                bytes: frame.bytes)
         }
     }
 
     static func decode(_ key: Key) -> Picture? {
         let picture = open(key)
         // Looked at afterwards, because it can be saved again while it is read.
-        if let saved = key.saved, !saved.contains(Self.saved(key.path)) { return nil }
+        if let saved = key.saved {
+            guard let now = JobImage.look(at: key.path), saved.contains(now.modifiedAt),
+                key.bytes ?? now.bytes == now.bytes
+            else { return nil }
+        }
         return picture
     }
     private static func open(_ key: Key) -> Picture? {

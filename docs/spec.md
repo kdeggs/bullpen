@@ -162,7 +162,7 @@ Every waiting job says why it is waiting and what has to happen next. Settings c
 ### Images of scripts
 
 - Show the image that a script names with its job, in every list and on the Live screen. Once the file has changed or is gone, the small copy stands in, and the screen says so.
-- Show the tests with the same name side by side, with their notes.
+- Show the tests with the same name from the same project side by side, with their notes, whoever submitted them.
 - Compare two of them with a wipe, also in the full window. Both zoom and move together. Images with different proportions stand side by side.
 
 ### Automatic checks

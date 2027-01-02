@@ -43,6 +43,13 @@ public struct JobRecord: Hashable, Sendable, Identifiable {
         public var note: String?
         /// The files it reads, as they were when it was submitted.
         public var inputs: [InputFile]?
+        /// The earlier job that this one was added again from.
+        public var like: JobID?
+        /// The project of that one. Whoever adds it again, from wherever, goes on with the same work.
+        public var earlierProject: String?
+
+        /// The folder that says which work it is part of.
+        var project: String { earlierProject ?? sender.project ?? directory }
     }
 
     /// From now on, its place is for the rest. The one for the early frames is kept for another job like this one.

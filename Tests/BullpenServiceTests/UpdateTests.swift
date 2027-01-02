@@ -52,6 +52,32 @@ struct UpdateTests {
         return job
     }
 
+    @Test("An update gives the GPU to the job that it waits for, and nobody else")
+    func stepOfWaitingJob() async throws {
+        defer { remove() }
+        let engine = try engine()
+        let export = try await engine.add(
+            request("export") { ($0.command, $0.frames) = (["./export.sh"], nil) })
+        try await waitUntil("the export runs") { try store.job(export.id)?.findings.program != nil }
+        #expect(await engine.prepareUpdate().map(\.id) == [export.id])
+        let next = try await engine.add(request("next") { $0.workload = .gpu })
+        let program = ProcessIdentity(pid: 7, startedAt: 1)
+        mac.state.withLock { _ = $0.stillRunning.insert(program) }
+        // Without the GPU it would never end, and the update would wait for it just as long.
+        let answer = Shared<Engine.StepAnswer?>(nil)
+        let asking = Task {
+            let said = try await engine.step(
+                UUID(), of: export.id, caller: program, ancestors: [], workload: .gpu)
+            answer.withLock { $0 = said }
+        }
+        defer { asking.cancel() }
+        try await waitUntil("its step has the GPU") { answer.withLock { $0 } == .mayRun }
+        #expect(await engine.state(of: next).reason == "Waiting while Bullpen updates")
+        FileManager.default.createFile(atPath: home.appending(path: "done").path, contents: nil)
+        try await waitUntil("nothing is left") { await engine.prepareUpdate().isEmpty }
+        await engine.endUpdate()
+    }
+
     @Test("Renders pause after their frame, commands in one piece run to the end, and nothing new starts")
     func waits() async throws {
         defer { remove() }

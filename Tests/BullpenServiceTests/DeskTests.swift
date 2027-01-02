@@ -313,7 +313,7 @@ struct DeskTests {
         try await close()
     }
 
-    @Test("Tests of the same thing are found by their name and sender, if there is something to see")
+    @Test("Tests of the same thing have the same name in the same project, whoever submitted them")
     func series() async throws {
         let client = try client()
         mac.state.withLock { $0.hold = .queuePaused }
@@ -347,19 +347,29 @@ struct DeskTests {
         _ = try await job("Another test", me)
         let others = try await job("Look test", codex)
         _ = try await job("Look test", Sender(name: me.name, project: "/projects/two"))
-        #expect(try await series(first) == [still, second, first])
-        #expect(try await series(empty) == [still, second, first], "its own image may still come")
-        #expect(try await series(others) == [others])
+        #expect(try await series(first) == [others, still, second, first])
+        #expect(try await series(empty) == [others, still, second, first], "its own image may still come")
         #expect(try await client.ask(SeriesAsk(job: first)).jobs.last?.image != nil)
 
+        // The owner of the Mac goes on with the same image, also from the app, which has no project.
         let mine = try await job("Look test", person)
-        _ = try await job("Look test", person, in: "/projects/two")
-        let again = try await job("Look test", person)
-        #expect(try await series(mine) == [again, mine])
+        _ = try await job("Look test", person, in: "/projects/three")
+        #expect(try await series(mine) == [mine, others, still, second, first])
+        var ask = add("Look test", from: person)
+        (ask.directory, ask.like) = ("/projects/one/scenes", others)
+        let again = try await client.ask(ask).job
+        _ = try await client.ask(ImageAsk.pretend(again, from: person))
+        ask.like = again
+        let third = try await client.ask(ask).job
+        _ = try await client.ask(ImageAsk.pretend(third, from: person))
+        #expect(
+            try await series(first).prefix(2) == [third, again],
+            "added again from a folder inside the project")
+        #expect(try store.job(third)?.request.like == again)
 
         _ = try await client.ask(ControlAsk(job: second, action: .cancel, sender: me))
         _ = try await client.ask(RemoveAsk(job: second, sender: person))
-        #expect(try await series(first) == [still, first])
+        #expect(try await series(first) == [third, again, mine, others, still, first])
         // More than anybody looks through.
         for _ in 0..<200 {
             try store.add(
@@ -1175,6 +1185,30 @@ struct DeskTests {
         }
         _ = try await client.ask(ControlAsk(job: first.job, action: .cancel, sender: person))
         #expect(try await client.ask(PreviewAsk(job: try ask("1-10", to: "/a"))).folderProblem == nil)
+        try await close()
+    }
+
+    @Test("The report of a job with one frame says which version of its file is meant")
+    func whichFile() async throws {
+        let client = try client()
+        let folder = URL(filePath: home.path).appending(path: "one")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("frame".utf8).write(to: folder.appending(path: "b.png"))
+        try Data("a pass".utf8).write(to: folder.appending(path: "c.png"))
+        mac.state.withLock { $0.hold = .queuePaused }
+        for frames in [1, 2] {
+            let job = try await client.ask(
+                add("still") { ($0.frames, $0.folder) = (FrameSet(1...frames), folder.path) }
+            ).job
+            let files = ["c.png", "b.png"]
+            try store.record(
+                FrameRecord(
+                    job: job, frame: 1, state: .done, files: files, attempts: 1,
+                    stamp: FrameStamp.of(files, in: folder), at: Date()))
+            let latest = try #require(try await client.ask(ShowAsk(job: job)).latestFrame)
+            #expect(latest.file?.hasSuffix("/b.png") == true && latest.bytes == (frames == 1 ? 5 : nil))
+            #expect((latest.savedAt.map { abs($0.timeIntervalSinceNow) < 60 } ?? false) == (frames == 1))
+        }
         try await close()
     }
 

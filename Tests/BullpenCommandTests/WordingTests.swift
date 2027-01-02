@@ -20,6 +20,22 @@ struct WordingTests {
         return job
     }
 
+    @Test("Nothing that somebody typed is ignored without a word")
+    func ignored() {
+        var turn = TurnAsk(command: ["r"], directory: "/", sender: Sender(name: "You"))
+        #expect(PlaceInside.ignored(turn, in: 12) == nil)
+        turn.placement = .byHand(.hold)
+        #expect(PlaceInside.ignored(turn, in: 12) == "--priority has no effect here. It belongs to job 12.")
+        turn.note = "Warmer"
+        #expect(
+            PlaceInside.ignored(turn, in: 12)
+                == "--note and --priority have no effect here. They belong to job 12.")
+
+        let (old, new) = (ProtocolVersion(major: 1, minor: 1), ProtocolVersion.current)
+        #expect(Service.ignored(["--note"], by: old)?.contains("ignores --note. To update it:") == true)
+        #expect(Service.ignored([], by: old) == nil && Service.ignored(["--note"], by: new) == nil)
+    }
+
     @Test("What to type next stands at the end, where nothing runs into it")
     func held() {
         var job = JobReport(
@@ -365,9 +381,9 @@ struct WordingTests {
         let jobs = [(12, .finished), (13, .failed), (14, .rendering)].map { number, state in
             job(state) { $0.job = JobID(number) }
         }
-        #expect(WaitCommand.several(jobs).waiting == [JobID(14)])
+        #expect(WaitCommand.several(jobs).rest == [JobID(14)])
         let next = WaitCommand.several(jobs, only: jobs[0])
-        #expect(next.jobs.map(\.job) == [JobID(12)] && next.waiting == [JobID(13), JobID(14)])
+        #expect(next.jobs.map(\.job) == [JobID(12)] && next.rest == [JobID(13), JobID(14)])
     }
 
     @Test("When the time is up, a job that needs someone counts more than the ones that go on")

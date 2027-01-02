@@ -275,10 +275,13 @@ public actor Desk {
             return try await reply(NoteAsk.self) { ask in
                 let job = try changeable(ask.job, by: ask.sender, to: "change its note")
                 try check(note: ask.note)
-                guard ask.replaces.map({ $0 == job.request.note ?? "" }) ?? true else {
-                    throw Problem(.noteChanged, "The note on job \(ask.job) has changed in the meantime")
+                // Looked at in the same step, because somebody else may be writing one right now.
+                try store.change(job.id) { job in
+                    guard ask.replaces.map({ $0 == job.request.note ?? "" }) ?? true else {
+                        throw Problem(.noteChanged, "The note on job \(ask.job) has changed in the meantime")
+                    }
+                    job.request.note = ask.note.isEmpty ? nil : ask.note
                 }
-                try store.change(ask.job) { $0.request.note = ask.note.isEmpty ? nil : ask.note }
                 return try await report(ask.job)
             }
         case ImageAsk.name: return try await reply(ImageAsk.self) { try await image($0) }
@@ -737,11 +740,13 @@ public actor Desk {
         }
         try check(command: ask.command, name: ask.name, note: ask.note, ask.expectedSeconds, ask.memoryBytes)
         var ask = ask
+        var earlierProject: String?
         if let like = ask.like {
             // Whoever could use the variables of a job could also print them.
             let earlier = try changeable(like, by: ask.sender, to: "submit it again")
             try checkAgain(earlier)
             ask.environment.merge(earlier.request.environment) { named, _ in named }
+            earlierProject = earlier.request.project
         }
         var blender: BlenderCommand?
         if ask.frameCommand == nil, BlenderCommand.isBlender(ask.command) {
@@ -790,6 +795,7 @@ public actor Desk {
         request.replaces = ask.replaces ?? false
         try check(inputs: ask.inputs)
         request.inputs = ask.inputs
+        (request.like, request.earlierProject) = (ask.like, earlierProject)
         request.plugin = plugin?.name
         if let every = ask.everyNth {
             guard 2...10_000 ~= every else {

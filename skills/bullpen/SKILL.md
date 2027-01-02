@@ -53,7 +53,7 @@ The service runs the job, so it continues even after your session ends.
 
 ## Your own script
 
-`bullpen turn` returns the exit code of your script. If it returns 6 and says that the job was cancelled before it started, your script didn't run. Stop there and don't render without Bullpen. Ask the user before you start it again.
+`bullpen turn` returns the exit code of your script. If it returns 6 and says that the job was cancelled before it started, your script didn't run. Stop there and don't render without Bullpen. Ask the user before you start it again. Bullpen can't start your script by itself, so you can't resume it or add it again. Run it once more instead.
 
 **Using the GPU only for the render step:** this helps if building the scene and rendering it are separate programs, and building takes a good part of the time. Start the script with `bullpen turn --cpu --memory 18GB -- ./build-and-render.sh`, and inside it, render with `bullpen turn --gpu -- ./render.sh`. Only that step waits for the GPU and holds it. It uses the memory of the job around it, so give the outer command the amount that the render needs. Without one, a new script waits until it can run alone. If one program does both, such as a single Blender, use plain `bullpen turn`.
 
@@ -65,7 +65,7 @@ If your script runs with `bullpen turn` and renders several frames, call `bullpe
 
 Once your script has saved an image, such as a look test, it can call `bullpen image look.jpg` to show it with the job. If that isn't possible, the command says why and still returns 0, so it never makes the script fail. After `bullpen turn` has returned, add the number of the job, as in `bullpen image graded.jpg --job 12`. `bullpen turn` prints that number on standard error when it starts the script, as in `Starting job 12: ./render.sh`, and the script has it in the variable `BULLPEN_JOB`.
 
-**To compare versions of an image,** give every version the same `--name` and say in `--note` what is different, as in `bullpen turn --name "Poster" --note "Camera closer" -- ./look.sh`. The app shows images with the same name next to each other, and the user can compare any two of them. Versions with different names can't be compared there.
+**To compare versions of an image,** give every version the same `--name` and say in `--note` what is different, as in `bullpen turn --name "Poster" --note "Camera closer" -- ./look.sh`. The app shows images with the same name from the same project next to each other, and the user can compare any two of them. Save each version to its own file. If you overwrite one, only a small copy of it is left.
 
 ## Picking up work
 
@@ -100,16 +100,9 @@ Two things are up to the user:
 
 ## When something doesn't work
 
-- **The service can't be reached** (exit code 3, or 125 from `turn`): the message says what to change. If the user didn't ask for Bullpen, do the work without it. That doesn't apply to exit code 6, which means the job was cancelled.
+- **The service can't be reached** (exit code 3, or 125 from `turn`): the message says what to change. If the user didn't ask for Bullpen, do the work without it. Check that the message is there first, because your script can return 125 too, and then it has already run.
 - **Bullpen doesn't recognize you:** add `--as "Your name"` to commands that change something.
 - **Blender exits with code 134 and mentions `MetalKernelPipeline`:** Blender 5.2 sometimes crashes while it prepares the GPU. Bullpen retries its own jobs automatically. In your own script, set `CYCLES_METAL_DISABLE_BINARY_ARCHIVES=1` for Blender, or start it again.
-- **Something is missing:** finish the work your own way, then save a draft for the user. This doesn't post anything.
-
-```
-bullpen feedback --title "Read a frame list from a file" \
-    --tried "Add a job for 37 single frames that a script had written to a text file" \
-    --missing "The --frames option takes numbers and ranges, not a file" \
-    --instead "Turned the list into ranges"
-```
+- **Something is missing:** finish the work your own way, then save a draft for the user with `bullpen feedback --title "…" --tried "…" --missing "…" --instead "…"`. This doesn't post anything.
 
 Leave out paths, commands, and the names of projects and people. Bullpen removes what it recognizes, but it can't know every name.

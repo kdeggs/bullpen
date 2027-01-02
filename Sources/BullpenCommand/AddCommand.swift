@@ -136,6 +136,13 @@ struct NewJob: ParsableArguments {
         return ask
     }
 
+    func send(_ ask: AddAsk) async throws -> JobReport {
+        let client = try Service.connect()
+        let job = try await client.ask(ask)
+        Service.warn(client, about: inputs.input.isEmpty ? [] : ["--input"])
+        return job
+    }
+
     private func savedOptions() async throws -> JobOptions? {
         guard let preset else { return nil }
         let known = try await Service.ask(PresetsAsk()).presets
@@ -249,7 +256,7 @@ struct AddCommand: AsyncParsableCommand {
     @OptionGroup var common: Common
 
     func run() async throws {
-        let job = try await Service.ask(try await new.ask())
+        let job = try await new.send(try await new.ask())
         if common.json { return try printJSON(job) }
         announce(job)
     }
@@ -287,7 +294,7 @@ struct AgainCommand: AsyncParsableCommand {
         if again.isSavingFrames == true, new.render.options.to == nil, ask.folder == again.options.to {
             throw Self.sameFolder(target.id, again, typed: Array(CommandLine.arguments.dropFirst()))
         }
-        let job = try await Service.ask(ask)
+        let job = try await new.send(ask)
         if common.json { return try printJSON(job) }
         announce(job)
         if let folder = job.folder {
@@ -328,7 +335,7 @@ struct RunCommand: AsyncParsableCommand {
     @OptionGroup var common: Common
 
     func run() async throws {
-        let job = try await Service.ask(try await new.ask())
+        let job = try await new.send(try await new.ask())
         if common.json {
             // The JSON comes when the job has ended, and that is too late to do something about it.
             for warning in job.details?.warnings ?? [] { Out.aside(warning) }

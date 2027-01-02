@@ -318,7 +318,8 @@ struct WaitCommand: AsyncParsableCommand {
     /// What `--json` prints for more than one job.
     struct Several: Codable {
         var jobs: [JobReport]
-        var waiting: [JobID]
+        /// Those to wait for next. With `--next`, one of them may have ended already.
+        var rest: [JobID]
     }
 
     func run() async throws {
@@ -421,7 +422,7 @@ struct WaitCommand: AsyncParsableCommand {
     static func several(_ reports: [JobReport], only first: JobReport? = nil) -> Several {
         Several(
             jobs: first.map { [$0] } ?? reports,
-            waiting: reports.filter { report in
+            rest: reports.filter { report in
                 first.map { $0.job != report.job } ?? (ExitCode(for: report) == nil)
             }.map(\.job))
     }

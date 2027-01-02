@@ -20,14 +20,15 @@ extension Scheduler {
     ///
     /// - Parameters:
     ///   - free: How many more graphics jobs there may be right now.
+    ///   - evenIfHeld: While an update waits for the jobs around these steps to end, nothing else starts, but they have to.
     ///   - deciding: The decision when these jobs count as graphics jobs.
     public static func decide(
-        lendingTo wishes: [GraphicsWish], free: Int,
+        lendingTo wishes: [GraphicsWish], free: Int, evenIfHeld: Bool = false,
         deciding: (_ lent: Set<JobID>) -> (QueueSnapshot, Decision)
     ) -> (lent: Set<JobID>, decision: Decision) {
         var lent: Set<JobID> = []
         var (snapshot, decision) = deciding(lent)
-        guard snapshot.mac.hold == nil else { return (lent, decision) }
+        guard snapshot.mac.hold == nil || evenIfHeld else { return (lent, decision) }
         for wish in wishes.sorted(by: { ($0.since, $0.job) < ($1.since, $1.job) }) {
             let ahead = snapshot.jobs.count { job in
                 guard decision.start.contains(job.id), job.workload == .gpu else { return false }

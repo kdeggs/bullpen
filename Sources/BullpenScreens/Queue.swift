@@ -234,7 +234,9 @@ public final class Queue {
     func saveNotes() async { for job in notes.keys { await saveNote(of: job) } }
     private func heard(_ note: String?, on job: JobID, after saves: Int?) {
         // One that is saved goes, and comes back with the next answer.
-        for (other, its) in notes where other != job && !its.isChanged && !its.isSaving { notes[other] = nil }
+        for (other, its) in notes where ![job, current, tests.chosen].contains(other) {
+            if !its.isChanged, !its.isSaving { notes[other] = nil }
+        }
         guard var mine = notes[job] else {
             notes[job] = NoteDraft(note)
             return
@@ -797,8 +799,11 @@ public final class Queue {
             guard current == job.job else { return }
             tests.take(answer?.jobs, for: job, among: known)
         }
-        if let chosen = tests.chosen, let report = try? await service.ask(ShowAsk(job: chosen)) {
+        if let chosen = tests.chosen {
+            let saves = notes[chosen]?.saves
+            guard let report = try? await service.ask(ShowAsk(job: chosen)) else { return }
             tests.take(details: report)
+            if tests.chosen == chosen { heard(report.note, on: chosen, after: saves) }
         }
     }
 
