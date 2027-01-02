@@ -157,13 +157,7 @@ struct NewRenderScreen: View {
                     "Estimated size", "\(Words.disk(size)), based on \(Words.disk(each)) per frame last time",
                     isWarning: preview?.freeDiskBytes.map { $0 < size } ?? false)
             }
-            if let there = preview?.framesThere {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Light(kind: .look)
-                    Text(there).font(.small).fixedSize(horizontal: false, vertical: true)
-                }
-                .accessibilityElement(children: .combine)
-            }
+            if let there = preview?.framesThere { notice(there) }
         }
     }
 
@@ -172,11 +166,20 @@ struct NewRenderScreen: View {
             Field(
                 title: "Run this command", text: $queue.draft.then,
                 hint: "For example ./done.sh {state} {folder}")
+            if let problem = preview?.afterwardsProblem { notice(problem) }
             Text(
                 "Runs once when the job ends, as long as it had started. Bullpen fills in {state} with finished, failed or cancelled, and you can also use {folder}, {name}, {job} and {reason}."
             )
             .font(.small).foregroundStyle(palette.quiet).fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private func notice(_ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Light(kind: .look)
+            Text(text).font(.small).fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private func fact(_ name: String, _ value: String, isWarning: Bool = false) -> some View {

@@ -9,8 +9,8 @@ The service listens on a Unix socket that only your user account can open: `~/Li
 ## A question and its answer
 
 ```json
-{"v":"1.1","id":7,"ask":"show","with":{"job":12}}
-{"v":"1.1","id":7,"answer":{"job":12,"name":"Opening shot","state":"rendering"}}
+{"v":"1.2","id":7,"ask":"show","with":{"job":12}}
+{"v":"1.2","id":7,"answer":{"job":12,"name":"Opening shot","state":"rendering"}}
 ```
 
 The answer above is shortened. `id` is a whole number of your choice, and comes back with the answer. A question that needs no details, such as `status`, can leave out `with`.
@@ -18,7 +18,7 @@ The answer above is shortened. `id` is a whole number of your choice, and comes 
 If the service can't do it, there is a `problem` in place of the `answer`:
 
 ```json
-{"v":"1.1","id":7,"problem":{"code":"no_such_job","message":"There is no job 12"}}
+{"v":"1.2","id":7,"problem":{"code":"no_such_job","message":"There is no job 12"}}
 ```
 
 Check `code` in programs and show `message` to people. If the service couldn't read the `id` of your question, `id` is `null`.
@@ -31,7 +31,7 @@ Check `code` in programs and show `message` to people. If the service couldn't r
 | `status` | The whole queue: rendering, in line and lately ended. Long commands and notes are shortened |
 | `show` | One job, with all its `details`. `frame_times` has the last 200 frames, or all of them with `every_frame` |
 | `log` | What happened to a job, line by line. `after` leaves out the lines you have. With `"is_cut": true` there are more, so ask again |
-| `add` | Put a job in the queue |
+| `add` | Put a job in the queue. `warnings` in the `details` of the answer also say if the program in `afterwards`, the command for the end of the job, can't be found or run yet |
 | `space` | How much room the frames of each job take |
 | `trash` | Move the frames of a job that has ended to the Trash |
 | `rerender` | Render chosen or marked frames of a job again. Every other frame stays |
@@ -42,7 +42,7 @@ Check `code` in programs and show `message` to people. If the service couldn't r
 | `find` | Jobs by name, sender, folder, command or number, and finished frames by number |
 | `history` | Jobs that have ended, newest first, by `state`, `submitted_by` and `text`. It shows 100 without a `limit`, and 1,000 at most. `count` is how many fit, and `submitters` lists everybody who has a job there. With the `version` of the last answer as `since`, `jobs` is missing if nothing has changed |
 | `remove` | Take a `job` that has ended off the queue, the history and the search, or all that ended `before` a time. Only the owner can do that. Their frames stay. `only_counts` says how many it would be |
-| `preview` | Where the same job would stand if it were added now. Nothing is saved |
+| `preview` | Where the same job would stand if it were added now. Nothing is saved. `afterwards_problem` says why the command for the end of the job couldn't run as things are now |
 | `control` | An `action`: `pause`, `resume`, `cancel`, `approve`, or `stop_after_frame`. `approve` is refused with `scene_changed` if the scene isn't the one any more that the test frames show, unless `even_if_changed` is true. `resume_replacing` resumes and lets files that are in the way make room |
 | `priority` | Give a job another place in line: `automatic`, `first`, `background`, `next`, `after:12` or `hold` |
 | `requests` | What waits for the owner of the Mac to decide, and how the last requests were answered. `owned_by` names whoever submitted the job, if it isn't the one who asks |

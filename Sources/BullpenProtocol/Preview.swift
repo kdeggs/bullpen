@@ -29,6 +29,9 @@ public struct PreviewAsk: Ask {
         public var bytesPerFrame: Int64?
         /// If the folder has pictures already with frame numbers of this job.
         public var framesThere: String?
+        /// Why the command for the end of the job couldn't run as things are now, if so. It doesn't keep the job from
+        /// being added, because the render may still make the program.
+        public var afterwardsProblem: String?
         public init(name: String, freeDiskBytes: Int64? = nil) {
             self.name = name
             self.freeDiskBytes = freeDiskBytes

@@ -179,6 +179,13 @@ struct NewJob: ParsableArguments {
     }
 }
 
+/// Says that a job is in the queue, and what its sender should know about it.
+private func announce(_ job: JobReport) {
+    let style = Style.usual()
+    Out.line("\(style.good("Added job \(job.job).")) \(style.dim(Describe.newJob(job)))")
+    for warning in job.details?.warnings ?? [] { Out.line(style.warn(warning)) }
+}
+
 struct AddCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "add", abstract: "Add a job to the queue.",
@@ -195,9 +202,7 @@ struct AddCommand: AsyncParsableCommand {
     func run() async throws {
         let job = try await Service.ask(try await new.ask())
         if common.json { return try printJSON(job) }
-        let style = Style.usual()
-        Out.line("\(style.good("Added job \(job.job).")) \(style.dim(Describe.newJob(job)))")
-        for warning in job.details?.warnings ?? [] { Out.line(style.warn(warning)) }
+        announce(job)
     }
 }
 
@@ -216,9 +221,11 @@ struct RunCommand: AsyncParsableCommand {
 
     func run() async throws {
         let job = try await Service.ask(try await new.ask())
-        if !common.json {
-            let style = Style.usual()
-            Out.line("\(style.good("Added job \(job.job).")) \(style.dim(Describe.newJob(job)))")
+        if common.json {
+            // The JSON comes when the job has ended, and that is too late to do something about it.
+            for warning in job.details?.warnings ?? [] { Out.aside(warning) }
+        } else {
+            announce(job)
         }
         let end = try await Follow(job: job.job, sender: new.who.sender, isQuiet: common.json).untilItEnds()
         if common.json { try printJSON(end) }
