@@ -53,6 +53,8 @@ public final class Queue {
     /// The videos that somebody makes from the frames of a job, on the Frames screen.
     private var exports: [JobID: VideoExporting] = [:]
     let playback = Playback()
+    /// The tests with the same name as the job on the Live screen.
+    let tests = TestSeries()
     /// What somebody has filled in for a new job. It stays while they look at another screen.
     var draft = NewRender()
     /// The form as it was before somebody changed anything in it.
@@ -311,6 +313,7 @@ public final class Queue {
 
     public init(_ service: any Answering, setup: Setup = Setup()) {
         (self.service, self.setup) = (service, setup)
+        tests.onChoice = { [weak self] in self?.lookNow() }
     }
 
     // MARK: What to show
@@ -342,7 +345,7 @@ public final class Queue {
     private var asked: JobID? { request.flatMap { $0.job == .noJob ? nil : $0.job } }
     /// The picked job, or else what renders, what comes next, and what ended last.
     var current: JobID? {
-        picked ?? writingAbout ?? asked
+        picked ?? writingAbout ?? tests.holds ?? asked
             ?? (rendering.first ?? next ?? approvals.first ?? waiting.first ?? ended.first)?.job
     }
 
@@ -414,6 +417,8 @@ public final class Queue {
         // Beside one that is about Bullpen itself, whatever renders stays on screen.
         if request.job != .noJob { pick(request.job) }
         pickedRequest = request.id
+        // It stands in the right column.
+        tests.isFull = false
     }
 
     func pick(_ job: JobID) {
@@ -421,6 +426,7 @@ public final class Queue {
         // Whoever picks the render that is running wants to go on with the next one afterwards.
         (picked, isHeldByFrames) = (job == rendering.first?.job ? nil : job, false)
         if writingAbout != job { writingAbout = nil }
+        tests.leave(for: job)
         if frames.job != job {
             frames = seen.frames(of: job, order: frames.order)
             playback.close()
@@ -529,6 +535,7 @@ public final class Queue {
             (status, shown, mac, issues, macReadAt, issuesReadAt) = (nil, nil, nil, nil, nil, nil)
             (history, historyFor) = (nil, nil)
             (frameTimes, timesFor, requests, requestsReadAt) = ([], nil, [], nil)
+            tests.leave(for: nil)
             onRecord = updateOnRecord()
             // One after the other, because reading and changing it at once ends the app.
             let last = updates?.progress
@@ -761,6 +768,8 @@ public final class Queue {
             heard(report.note, on: job, after: saves)
             // Somebody may have picked another one meanwhile.
             guard current == job else { return }
+            // The tests of another job have nothing to do with this one.
+            if tests.job != job { tests.leave(for: job) }
             if shown != report { shown = report }
             exports[report.job]?.refresh(report)
             if isNew {
@@ -768,9 +777,28 @@ public final class Queue {
                 timesFor = Times(report)
             }
             seen.keep(report, frameTimes)
+            if screen == .live { await lookAtTests(of: report) }
         } catch let refusal as Problem where refusal.code == .noSuchJob {
             notes[job] = nil
             (shown, picked, writingAbout) = (nil, nil, nil)
+            tests.leave(for: nil)
+        }
+    }
+
+    private func lookAtTests(of job: JobReport) async {
+        guard TestSeries.canHave(job) else {
+            if tests.job != job.job || !tests.all.isEmpty { tests.leave(for: job.job) }
+            return
+        }
+        let known = everyJob
+        if tests.isDue(job, among: known, isSeen: viewers > 0) {
+            // An older service doesn't know the question.
+            let answer = try? await service.ask(SeriesAsk(job: job.job))
+            guard current == job.job else { return }
+            tests.take(answer?.jobs, for: job, among: known)
+        }
+        if let chosen = tests.chosen, let report = try? await service.ask(ShowAsk(job: chosen)) {
+            tests.take(details: report)
         }
     }
 

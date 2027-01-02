@@ -1,4 +1,5 @@
 import BullpenPictures
+import BullpenProtocol
 import Foundation
 import SwiftUI
 import Synchronization
@@ -11,9 +12,14 @@ final class Pictures: Sendable {
     struct Key: Hashable, Sendable {
         var path: String
         var at: Date
+        /// The longer one of the picture, or `whole`.
         var side: Int
         /// How the scene shows its light, from the report of the job.
         var look: String?
+        /// When the file was saved if it is the one that is meant. Another one is never shown in its place.
+        var saved: ClosedRange<Date>?
+        /// As it is in the file, pixel for pixel.
+        static let whole = Int.max
     }
     struct Picture: Sendable {
         var image: CGImage
@@ -57,13 +63,36 @@ final class Pictures: Sendable {
         /// stands in while the large one loads, and a few large ones would push out all of them.
         var large = Cache(limit: 150_000_000)
         var small = Cache(limit: 40_000_000)
+        /// One 4K frame takes 66 MB as it is in the file, so these last only as long as somebody shows them.
+        var whole: [Key: Shown] = [:]
+        struct Shown {
+            weak var image: CGImage?
+            var width: Int
+            var height: Int
+            var bytes: Int?
+        }
         var underWay: [Key: Task<Read, Never>] = [:]
         /// How many views wait for each.
         var wanted: [Key: Int] = [:]
 
-        mutating func use(_ key: Key) -> Picture? { key.side > 400 ? large.use(key) : small.use(key) }
+        mutating func use(_ key: Key) -> Picture? {
+            guard key.side == Key.whole else { return key.side > 400 ? large.use(key) : small.use(key) }
+            return whole[key].flatMap { shown in
+                shown.image.map {
+                    Picture(image: $0, width: shown.width, height: shown.height, bytes: shown.bytes)
+                }
+            }
+        }
         mutating func keep(_ picture: Picture, for key: Key) {
-            if key.side > 400 { large.keep(picture, for: key) } else { small.keep(picture, for: key) }
+            if key.side == Key.whole {
+                whole = whole.filter { $0.value.image != nil }
+                whole[key] = Shown(
+                    image: picture.image, width: picture.width, height: picture.height, bytes: picture.bytes)
+            } else if key.side > 400 {
+                large.keep(picture, for: key)
+            } else {
+                small.keep(picture, for: key)
+            }
         }
     }
     private enum Read: Sendable {
@@ -72,7 +101,16 @@ final class Pictures: Sendable {
         case dropped
     }
     private let state = Mutex(State())
+    private let look: @Sendable (JobImage) -> JobImage.Original
+    /// Under way. One that hangs is waited for again, and not started once more.
+    private let checks = Mutex<[JobImage: Task<JobImage.Original, Never>]>([:])
+
+    init(look: @escaping @Sendable (JobImage) -> JobImage.Original = { $0.original() }) { self.look = look }
+
     private let slots = Slots()
+    /// One after the other, so that one which nobody waits for any more is gone before the next one is opened.
+    private let wholeSlots = Slots(places: 1)
+    private func slots(for key: Key) -> Slots { key.side == Key.whole ? wholeSlots : slots }
 
     func known(_ key: Key) -> Picture? { state.withLock { $0.use(key) } }
 
@@ -94,7 +132,7 @@ final class Pictures: Sendable {
                     return (task, true)
                 }
                 // It may stand far back in line from the last time somebody wanted it.
-                if !isNew { await slots.moveUp(key) }
+                if !isNew { await slots(for: key).moveUp(key) }
                 if case .picture(let picture) = await task.value { return picture }
             }
             return nil
@@ -104,7 +142,7 @@ final class Pictures: Sendable {
     }
 
     private func read(_ key: Key) async -> Read {
-        let read: Read = await slots.use(for: key) { [self] in
+        let read: Read = await slots(for: key).use(for: key) { [self] in
             guard state.withLock({ $0.wanted[key] ?? 0 > 0 }) else { return .dropped }
             return .picture(Self.decode(key))
         }
@@ -167,21 +205,33 @@ final class Pictures: Sendable {
         }
     }
 
-    /// The picture as it is in the file, pixel for pixel. One 4K frame takes 66 MB, so only the last one is kept.
-    func full(_ path: String, _ at: Date, look: String? = nil) async -> CGImage? {
-        // The large view and the small one beside it want the same picture at the same moment.
-        let task = last.withLock { last in
-            if let last, last.path == path, last.at == at, last.look == look { return last.image }
-            let task = Task { await slots.use { PictureFile.open(path, look: look) } }
-            last = (path, at, look, task)
-            return task
+    /// What became of the file of an image. A drive that doesn't answer for a few seconds says nothing about it.
+    func original(of image: JobImage) async -> JobImage.Original {
+        let check = checks.withLock { checks in
+            if let check = checks[image] { return check }
+            let check = Task { [self] in
+                let original = await slots.use { [look] in look(image) }
+                self.checks.withLock { $0[image] = nil }
+                return original
+            }
+            checks[image] = check
+            return check
         }
-        let image = await task.value
-        // It may be there the next time.
-        if image == nil { last.withLock { if $0?.path == path, $0?.at == at, $0?.look == look { $0 = nil } } }
-        return image
+        return await withCheckedContinuation { continuation in
+            let waiting = Mutex<CheckedContinuation<JobImage.Original, Never>?>(continuation)
+            @Sendable func answer(_ original: JobImage.Original) {
+                waiting.withLock { waiting in
+                    defer { waiting = nil }
+                    return waiting
+                }?.resume(returning: original)
+            }
+            Task { answer(await check.value) }
+            Task {
+                try? await Task.sleep(for: .seconds(3))
+                answer(.unknown)
+            }
+        }
     }
-    private let last = Mutex<(path: String, at: Date, look: String?, image: Task<CGImage?, Never>)?>(nil)
 
     /// When a file was saved, which tells one version of it from the next.
     static func saved(_ path: String) -> Date {
@@ -189,9 +239,30 @@ final class Pictures: Sendable {
         return facts?[.modificationDate] as? Date ?? .distantPast
     }
 
+    /// The only frame of a job, which another job may have replaced since. Its time is that of the report and not that of
+    /// the file, and the clock of a server can be off a little.
+    static func only(_ frame: JobReport.LatestFrame, of job: JobReport, side: Int) -> Key? {
+        frame.file.map {
+            .init(
+                path: $0, at: frame.at, side: side, look: frame.look ?? job.look,
+                saved: .distantPast...frame.at.addingTimeInterval(60))
+        }
+    }
+
     static func decode(_ key: Key) -> Picture? {
-        guard let found = PictureFile.open(key.path, side: key.side, look: key.look) else { return nil }
+        let picture = open(key)
+        // Looked at afterwards, because it can be saved again while it is read.
+        if let saved = key.saved, !saved.contains(Self.saved(key.path)) { return nil }
+        return picture
+    }
+    private static func open(_ key: Key) -> Picture? {
         let bytes = (try? URL(filePath: key.path).resourceValues(forKeys: [.fileSizeKey]))?.fileSize
+        if key.side == Key.whole {
+            return PictureFile.open(key.path, look: key.look).map {
+                Picture(image: $0, width: $0.width, height: $0.height, bytes: bytes)
+            }
+        }
+        guard let found = PictureFile.open(key.path, side: key.side, look: key.look) else { return nil }
         return Picture(image: found.image, width: found.width, height: found.height, bytes: bytes)
     }
 }

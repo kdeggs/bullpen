@@ -580,7 +580,9 @@ struct QueueTests {
         #expect(try await width(of: RequestPanel(request: request, queue: queue)) == 270)
     }
 
-    @Test("A job without frames says when it started, or how long it has waited as of the last look")
+    @Test(
+        "A job without frames says when it started, how long it has waited as of the last look, or how long it took"
+    )
     func timeSince() async throws {
         let now = Date()
         func words(_ job: JobReport) -> String? {
@@ -593,6 +595,11 @@ struct QueueTests {
         #expect(words(job) == "Started \(Reading.day(now.addingTimeInterval(-240), now: now))")
         // It ran before, so the time since it was added isn't all waiting.
         job.state = .waiting
+        #expect(words(job) == nil)
+        (job.state, job.endedAt, job.took) = (.finished, now, 240)
+        #expect(words(job) == "Took 4 min")
+        // It was resumed after it had ended, so its start is too long ago to say anything.
+        job.took = nil
         #expect(words(job) == nil)
         let queue = Queue(try busyQueue())
         await queue.look()

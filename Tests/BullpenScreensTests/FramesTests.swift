@@ -594,6 +594,20 @@ struct FramesTests {
         #expect(service.state.withLock { $0.changes.last } == "mark 92")
     }
 
+    /// What of an image is visible at 100% in a place of this size.
+    private func part(of image: CGImage, around spot: UnitPoint, _ width: Double, _ height: Double) -> CGRect
+    {
+        let whole = Zoom(level: 1, spot: spot).rect(in: room(image, width, height))
+        return CGRect(
+            x: max(0, -whole.minX), y: max(0, -whole.minY), width: min(width, whole.width),
+            height: min(height, whole.height))
+    }
+    private func room(_ image: CGImage, _ width: Double, _ height: Double) -> Zoom.Room {
+        .init(
+            image: CGSize(width: image.width, height: image.height),
+            place: CGRect(x: 0, y: 0, width: width, height: height))
+    }
+
     @Test("What is drawn at 100% has the pixels of the file, on every screen", arguments: [1.0, 2.0])
     func drawnPixels(_ scale: Double) throws {
         let space = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -616,21 +630,18 @@ struct FramesTests {
             context.fill(CGRect(x: place % 211, y: place / 211, width: 1, height: 1))
         }
         let image = try #require(context.makeImage())
-        let size = CGSize(width: 60, height: 40)
         for spot in [UnitPoint.center, .topLeading, UnitPoint(x: 0.7, y: 0.9)] {
             let renderer = ImageRenderer(
-                content: FullFrame.Pixels(image: image, spot: spot, size: size, scale: scale)
-                    .frame(width: 60 / scale, height: 40 / scale))
+                content: PlacedImage(
+                    image: image, rect: Zoom(level: 1, spot: spot).rect(in: room(image, 60, 40)), scale: scale
+                )
+                .frame(width: 60 / scale, height: 40 / scale))
             renderer.scale = scale
             let drawn = try #require(renderer.cgImage)
             #expect(drawn.width == 60 && drawn.height == 40)
-            let part = FullFrame.part(of: image, around: spot, 60, 40)
+            let part = part(of: image, around: spot, 60, 40)
             #expect(bytes(drawn) == bytes(try #require(image.cropping(to: part))))
         }
-        // From a corner, the first step back moves the picture.
-        let corner = FullFrame.within(.topLeading, image, size)
-        #expect(abs(corner.x - 30.0 / 211) < 1e-9 && abs(corner.y - 20.0 / 119) < 1e-9)
-        #expect(FullFrame.within(.bottomTrailing, image, CGSize(width: 900, height: 900)) == .center)
     }
 
     @Test(
@@ -666,7 +677,7 @@ struct FramesTests {
         let opened = try #require(PictureFile.open(file.path))
         #expect(opened.width == 211 && opened.height == 119)
         for spot in [UnitPoint.center, .topLeading, .bottomTrailing, UnitPoint(x: 0.2, y: 0.9)] {
-            let part = FullFrame.part(of: opened, around: spot, 60, 40)
+            let part = part(of: opened, around: spot, 60, 40)
             #expect(
                 part.width == 60 && part.height == 40
                     && CGRect(x: 0, y: 0, width: 211, height: 119).contains(part))
@@ -682,7 +693,7 @@ struct FramesTests {
             }
         }
         #expect(
-            FullFrame.part(of: opened, around: .center, 900, 900)
+            part(of: opened, around: .center, 900, 900)
                 == CGRect(x: 0, y: 0, width: 211, height: 119))
     }
 

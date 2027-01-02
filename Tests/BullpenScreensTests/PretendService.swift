@@ -145,6 +145,13 @@ final class PretendService: Answering {
                     ]
                 }
                 answer = found
+            case let ask as SeriesAsk:
+                let name = try job(ask.job).name
+                let all = state.status.rendering + state.status.line + state.status.ended + state.older
+                answer = SeriesAsk.Answer(
+                    jobs: all.filter {
+                        $0.name == name && ($0.image != nil || $0.framesTotal == 1 && $0.framesDone == 1)
+                    }.sorted { $0.job > $1.job })
             case is SpaceAsk: answer = state.space
             case let ask as TrashAsk:
                 if let refusal = state.refusal { throw refusal }
@@ -490,6 +497,112 @@ func busyQueue(frames folder: URL? = nil, isComplete: Bool = false, now: Date = 
             at: now.addingTimeInterval(-190_000), kind: "gpu_reset", text: "The GPU was reset"),
     ]
     return PretendService(state)
+}
+
+/// Beside a render, a script that has made the same image twelve times, and others with an upright image and without one.
+///
+/// Every test saved over the file of the one before. So only the newest one has its original, and the others a small copy.
+func testQueue(images folder: URL, now: Date = Date()) throws -> PretendService {
+    func image(
+        _ job: Int, _ name: String, _ size: (Int, Int), at: Date, isReplaced: Bool = false,
+        draw: (URL, Int) throws -> Void
+    ) throws -> JobImage {
+        let (file, copy) = (folder.appending(path: name), folder.appending(path: "job-\(job).png"))
+        if !isReplaced { try draw(file, size.0) }
+        try draw(copy, size.0 / 2)
+        let facts = JobImage.look(at: file.path(percentEncoded: false)) ?? (0, .distantPast)
+        return JobImage(
+            file: file.path(percentEncoded: false), copyFile: copy.path(percentEncoded: false), width: size.0,
+            height: size.1, at: at, bytes: isReplaced ? 1 : facts.bytes, modifiedAt: facts.modifiedAt)
+    }
+    func script(_ id: Int, _ name: String, minutesAgo: Double, took: Double) -> JobReport {
+        pretendJob(id, name, .finished) {
+            ($0.log, $0.command, $0.workload) = (nil, ["python3", "still.py"], .gpu)
+            $0.memoryNeeded = 9 << 30
+            $0.endedAt = now.addingTimeInterval(-60 * minutesAgo)
+            ($0.startedAt, $0.took) = ($0.endedAt!.addingTimeInterval(-took), took)
+            $0.addedAt = $0.startedAt!
+        }
+    }
+    let notes = [
+        38: "Give the ball a color.", 39: "Too cold. Try late afternoon light.",
+        40: "Better. The floor is too dark now, and the shadow of the vase runs into the edge of the table.",
+        41: "Light is right. Try the ball in teal.",
+    ]
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let service = try busyQueue(frames: folder, now: now)
+    try service.state.withLock { state in
+        var tests = try (31...42).reversed().map { number in
+            let isUpright = number == 36
+            var test = script(
+                number, "Still life", minutesAgo: 8 + Double(42 - number) * 6, took: Double(17 + number % 4))
+            test.note = notes[number]
+            test.image = try image(
+                number, "look.png", isUpright ? (1080, 1920) : (1920, 1080), at: test.endedAt!,
+                isReplaced: number < 42
+            ) { file, width in
+                try drawStillLife(
+                    warm: min(1, max(0, Double(number - 37) / 4)), isTeal: number == 42,
+                    size: isUpright ? (width, width * 16 / 9) : (width, width * 9 / 16), to: file)
+            }
+            return test
+        }
+        var poster = script(28, "Poster", minutesAgo: 95, took: 24)
+        poster.image = try image(28, "poster.png", (1080, 1920), at: poster.endedAt!) { file, width in
+            try drawStillLife(warm: 1, isTeal: false, size: (width, width * 16 / 9), to: file)
+        }
+        let cleanup = script(27, "cleanup.sh", minutesAgo: 110, took: 4)
+        tests += [poster, cleanup]
+        state.status.line = []
+        state.status.requests = nil
+        (state.status.ended, state.older) = (
+            Array(tests.prefix(4)) + [poster, cleanup], Array(tests[4..<12])
+        )
+        for test in tests { state.details[test.job] = .init() }
+    }
+    return service
+}
+
+/// A ball and a vase in front of a wall with light on it.
+/// - Parameter warm: From 0 for a cold light to 1 for a warm one.
+func drawStillLife(warm: Double, isTeal: Bool, size: (width: Int, height: Int), to file: URL) throws {
+    let context = CGContext(
+        data: nil, width: size.width, height: size.height, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    let (width, height) = (Double(size.width), Double(size.height))
+    // As large as the shorter side allows, in the middle.
+    let unit = min(width / 320, height / 180)
+    func mixed(_ cold: (Double, Double, Double), _ hot: (Double, Double, Double)) -> CGColor {
+        CGColor(
+            srgbRed: cold.0 + (hot.0 - cold.0) * warm, green: cold.1 + (hot.1 - cold.1) * warm,
+            blue: cold.2 + (hot.2 - cold.2) * warm, alpha: 1)
+    }
+    func ellipse(_ x: Double, _ y: Double, _ across: Double, _ up: Double, _ color: CGColor) {
+        context.setFillColor(color)
+        context.fillEllipse(
+            in: CGRect(
+                x: width / 2 + (x - 160 - across) * unit, y: height * 0.3 + (y - 54 - up) * unit,
+                width: 2 * across * unit, height: 2 * up * unit))
+    }
+    let light = mixed((0.56, 0.64, 0.85), (0.96, 0.81, 0.56))
+    context.setFillColor(mixed((0.2, 0.22, 0.31), (0.3, 0.27, 0.25)))
+    context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+    ellipse(86, 118, 92, 66, light.copy(alpha: 0.5)!)
+    ellipse(86, 118, 52, 38, light.copy(alpha: 0.6)!)
+    context.setFillColor(mixed((0.31, 0.26, 0.23), (0.42, 0.33, 0.26)))
+    context.fill(CGRect(x: 0, y: 0, width: width, height: height * 0.3))
+    ellipse(214, 36, 62, 9, CGColor(gray: 0, alpha: 0.28))
+    ellipse(
+        196, 70, 36, 36,
+        isTeal
+            ? CGColor(srgbRed: 0.18, green: 0.43, blue: 0.45, alpha: 1)
+            : CGColor(srgbRed: 0.71, green: 0.33, blue: 0.24, alpha: 1))
+    ellipse(184, 83, 13, 13, light.copy(alpha: 0.5)!)
+    ellipse(257, 62, 11, 28, CGColor(srgbRed: 0.91, green: 0.89, blue: 0.85, alpha: 1))
+    ellipse(257, 94, 6, 16, CGColor(srgbRed: 0.91, green: 0.89, blue: 0.85, alpha: 1))
+    let target = CGImageDestinationCreateWithURL(file as CFURL, UTType.png.identifier as CFString, 1, nil)!
+    CGImageDestinationAddImage(target, context.makeImage()!, nil)
+    guard CGImageDestinationFinalize(target) else { throw CocoaError(.fileWriteUnknown) }
 }
 
 /// Hills in front of a sky, so that a frame looks like one.

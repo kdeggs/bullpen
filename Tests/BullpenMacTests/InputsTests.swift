@@ -5,7 +5,7 @@ import Testing
 @testable import BullpenMac
 
 @Suite("The files that a job reads", .timeLimit(.minutes(1)))
-struct InputsTests {
+final class InputsTests {
     private let folder = URL(filePath: "/tmp/bullpen-\(UUID().uuidString)")
     private func path(_ name: String) -> String { folder.appending(path: name).path }
     private func save(_ name: String, _ text: String, at date: Date = Date()) throws {
@@ -14,11 +14,10 @@ struct InputsTests {
     }
 
     init() throws { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
-    private func clean() { try? FileManager.default.removeItem(at: folder) }
+    deinit { try? FileManager.default.removeItem(at: folder) }
 
     @Test("Every file that a command names counts, apart from what it may write and what is installed")
     func found() async throws {
-        defer { clean() }
         try FileManager.default.createDirectory(
             at: folder.appending(path: "Some.app/Contents"), withIntermediateDirectories: true)
         for name in [
@@ -55,7 +54,6 @@ struct InputsTests {
 
     @Test("A named file has to be there, whatever it is, and there is a limit")
     func named() async throws {
-        defer { clean() }
         try save("look.py", "a")
         try save("colors.json", "b")
         try save("sky.exr", "c")
@@ -82,7 +80,6 @@ struct InputsTests {
 
     @Test("Files of an earlier job are watched again, and one that is gone doesn't keep it from being added")
     func earlier() async throws {
-        defer { clean() }
         try save("sky.exr", "a")
         let inputs = try await Inputs.of([], in: folder.path, earlier: [path("sky.exr"), path("gone.json")])
         #expect(inputs.map(\.file) == [path("sky.exr")])
@@ -90,7 +87,6 @@ struct InputsTests {
 
     @Test("A file that was saved again, replaced or removed is noticed, and one that was only read isn't")
     func changes() async throws {
-        defer { clean() }
         let before = Date(timeIntervalSinceNow: -600)
         let names = ["same", "again", "replaced", "gone"]
         for name in names { try save(name, "1", at: before) }
@@ -149,7 +145,6 @@ struct InputsTests {
 
     @Test("A drive that doesn't answer holds up nobody for long, and hides nothing about the others")
     func slowDrive() async throws {
-        defer { clean() }
         let slow = folder.appending(path: "slow")
         try FileManager.default.createDirectory(at: slow, withIntermediateDirectories: true)
         try save("slow/scene.blend", "1", at: Date(timeIntervalSinceNow: -600))

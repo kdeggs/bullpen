@@ -9,6 +9,15 @@ struct LiveScreen: View {
     @Environment(\.palette) private var palette
 
     var body: some View {
+        // Search results stand in a column of this screen.
+        if queue.tests.isFull, !queue.isSearching, let job = queue.shown, job.job == queue.tests.job {
+            FullWindow(job: job, queue: queue)
+        } else {
+            columns
+        }
+    }
+
+    private var columns: some View {
         HStack(spacing: 0) {
             Group {
                 if queue.isSearching {
@@ -35,6 +44,8 @@ struct LiveScreen: View {
                     } else if job.state == .needsApproval {
                         ReviewPanel(job: job, queue: queue).id(job.job)
                     } else {
+                        // Beside another test, they are those of that one.
+                        let job = queue.tests.current(for: job)
                         JobNumbers(job: job, queue: queue).id(job.job)
                     }
                 }
@@ -82,8 +93,16 @@ struct JobScreen: View {
                             PlainButton())
                     }
                 }
-                FrameView(job: job, chosen: queue.pickedOlderFrame, overlay: overlay, hasGrid: hasGrid)
-                if job.latestFrame?.file != nil { overlays }
+                if hasStage {
+                    TestStage(job: current, queue: queue).aspectRatio(16.0 / 9, contentMode: .fit)
+                } else {
+                    FrameView(
+                        job: current, chosen: queue.pickedOlderFrame, overlay: overlay, hasGrid: hasGrid,
+                        zoomer: hasStageButtons ? queue.tests.zoomer : nil,
+                        instead: queue.tests.instead(of: current.job))
+                    if current.latestFrame?.file != nil { overlays }
+                }
+                if queue.tests.all.count > 1 { TestRow(name: job.name, tests: queue.tests) }
                 if job.framesTotal != nil {
                     TimingView(job: job, timing: timing, picked: queue.pickedOlderFrame?.frame) { frame in
                         Task { await queue.show(frame: frame, of: job.job) }
@@ -94,6 +113,19 @@ struct JobScreen: View {
             .padding(.horizontal, 16).padding(.vertical, 12)
         }
         .background(palette.stage)
+    }
+
+    /// This job, or another test that somebody has chosen below its image.
+    private var current: JobReport { queue.tests.current(for: job) }
+    /// Whether there is an image, or a comparison, in the place of the newest frame.
+    private var hasStage: Bool {
+        queue.pickedOlderFrame == nil
+            && (queue.tests.compared != nil || current.shownImage != nil || current.hasOnlyImages)
+    }
+
+    private var hasStageButtons: Bool {
+        queue.pickedOlderFrame == nil && (hasStage || TestSeries.canHave(current))
+            && TestThumbnail.key(of: current) != nil
     }
 
     private var timing: Timing {
@@ -138,6 +170,7 @@ struct JobScreen: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 10) {
                 Button("Log") { queue.logOf = Queue.OpenLog(job: job) }.buttonStyle(PlainButton())
+                if hasStageButtons { StageButtons(tests: queue.tests) }
                 buttons
                 if job.hasEnded, !Reading.isTurn(job) {
                     Button("Submit again…") { Task { await queue.submitAgain(job.job) } }
@@ -250,6 +283,7 @@ struct JobNumbers: View {
                 if let scene = job.details?.scene, scene.engine != nil || scene.program != nil {
                     settings(scene)
                 }
+                if let image = job.image { ImageFacts(image: image, file: queue.tests.file(of: job)) }
                 output
                 if Self.takesChanges(job, writingAbout: queue.writingAbout) {
                     VStack(alignment: .leading, spacing: 8) {

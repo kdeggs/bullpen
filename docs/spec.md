@@ -152,12 +152,18 @@ Every waiting job says why it is waiting and what has to happen next. Settings c
 
 ### Frames
 
-- Live viewer with zoom to 100%, for PNG, JPEG, TIFF and EXR.
+- Viewer with zoom up to 400%, for PNG, JPEG, TIFF and EXR. At 100%, one pixel of the file is one pixel of the screen.
 - Stats on the frame: Off, Basic or Full.
 - Timing chart for every frame, contact sheet and histogram. Counts of rendered, re-rendered and failed frames. Failed means every retry failed.
 - Compare two versions of a frame with a wipe.
 - Play the finished frames at the shot's frame rate, with an audio file if there is one.
 - Mark frames and re-render only those, or copy the command that does it.
+
+### Images of scripts
+
+- Show the image that a script names with its job, in every list and on the Live screen. Once the file has changed or is gone, the small copy stands in, and the screen says so.
+- Show the tests with the same name side by side, with their notes.
+- Compare two of them with a wipe, also in the full window. Both zoom and move together. Images with different proportions stand side by side.
 
 ### Automatic checks
 

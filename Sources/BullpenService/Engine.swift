@@ -1976,6 +1976,8 @@ public actor Engine {
         if let frames = job.frames {
             report.framesDone = max(0, summary.done - (try doneAgain(job)))
             report.framesTotal = frames.count
+        } else if job.canSplit {
+            report.awaitsScene = true
         }
         if !job.state.hasEnded {
             report.timeLeft = timeLeft(job)
