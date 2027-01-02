@@ -20,6 +20,33 @@ struct WordingTests {
         return job
     }
 
+    @Test("What to type next stands at the end, where nothing runs into it")
+    func held() {
+        var job = JobReport(
+            job: JobID(15), name: "Title", state: .held, submittedBy: "You", addedAt: Date(), command: ["r"])
+        job.timeLeft = TimeLeft(leastSeconds: 0.1, mostSeconds: 0.2, basedOn: .pastRender)
+        #expect(
+            Describe.newJob(job)
+                == "It's on hold. Estimated under 1 s, based on its last render. To start it:  bullpen resume 15"
+        )
+    }
+
+    @Test("A file that was saved in the minute its job was added doesn't get the same time twice")
+    func savedRightAway() {
+        let added = Date(timeIntervalSince1970: 1_800_000_000)
+        func words(_ seconds: Double) -> String? {
+            var job = JobReport(
+                job: JobID(1), name: "Title", state: .finished, submittedBy: "You", addedAt: added,
+                command: ["r"])
+            var details = JobReport.Details()
+            details.filesChanged = [.init(file: "/a.py", savedAt: added.addingTimeInterval(seconds))]
+            job.details = details
+            return Reading.changes(of: job, start: "It started with", now: added).first
+        }
+        #expect(words(5)?.hasPrefix("a.py was saved again after the job was added at ") == true)
+        #expect(words(600)?.contains(", after the job was added at ") == true)
+    }
+
     @Test("The history stands under its days, and says how to see more")
     func history() throws {
         let now = Date()

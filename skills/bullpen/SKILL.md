@@ -41,12 +41,14 @@ The service runs the job, so it continues even after your session ends.
 **Any other renderer:** give the command for one frame and say which frames to render, as in `bullpen add --frames 1-240 --to frames -- ./render.sh --frame {frame} --out {into}`.
 
 - The command has to save its files in the folder that Bullpen fills in for `{into}`. That way, Bullpen can retry, resume and pause between frames.
+- Put the frame number into the name of each file, such as `frame_0042.png`. All frames end up in the same folder.
 - `bullpen plugins` lists other programs that work the way Blender does, along with their usual command. Only the user can add one.
 
 **For every job:**
 
 - If you know how long it takes, add an estimate such as `--estimate 40s`. A quick job can then run between two frames of a longer render.
-- If a file in your command, such as the scene or a script, is saved again while the job waits, the job renders the newer version and Bullpen tells you, but images, videos, audio and files that aren't in the command count only if you add them with `--input colors.json`. This works with `turn` too.
+- If a file in your command, such as the scene or a script, is saved again while the job waits, the job renders the newer version and Bullpen tells you once it starts. Images, videos, audio and files that aren't in the command only count if you add them with `--input colors.json`. This works with `turn` too.
+- To add a job that waits for your word, use `--priority hold`. `bullpen resume <job>` lets it go.
 - `add` and `run` only pass on `PATH` from your environment. If the job needs another variable, name it with `--env NAME`. A script that runs with `turn` keeps all of them.
 
 ## Your own script
@@ -63,6 +65,8 @@ If your script runs with `bullpen turn` and renders several frames, call `bullpe
 
 Once your script has saved an image, such as a look test, it can call `bullpen image look.jpg` to show it with the job. If that isn't possible, the command says why and still returns 0, so it never makes the script fail. After `bullpen turn` has returned, add the number of the job, as in `bullpen image graded.jpg --job 12`. `bullpen turn` prints that number on standard error when it starts the script, as in `Starting job 12: ./render.sh`, and the script has it in the variable `BULLPEN_JOB`.
 
+**To compare versions of an image,** give every version the same `--name` and say in `--note` what is different, as in `bullpen turn --name "Poster" --note "Camera closer" -- ./look.sh`. The app shows images with the same name next to each other, and the user can compare any two of them. Versions with different names can't be compared there.
+
 ## Picking up work
 
 1. **Find the job.** `bullpen status` lists the queue, and `bullpen show <job>` has the note, command, folder and progress of one job. `bullpen history` finds older ones, as in `bullpen history opening --failed`.
@@ -72,7 +76,7 @@ Once your script has saved an image, such as a look test, it can call `bullpen i
 5. **Finish it.** `bullpen export <folder> --fps 24 --format h264:1080p` turns the frames into a video. To run something when a job ends, add it with `--then './done.sh {state} {folder}'`.
 6. **Leave a note** for the next session: `bullpen note <job> "Night version. Check frame 88"`.
 
-The same agent in the same project counts as one submitter, so a job from an earlier session is yours.
+The same agent in the same project counts as one submitter, so a job from an earlier session is yours. The project is the Git repository you run the command in, or else the folder.
 
 ## Other people's jobs
 

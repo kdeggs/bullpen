@@ -1190,6 +1190,25 @@ struct DeskTests {
         try await close()
     }
 
+    @Test("Somebody with the same name in another project hears whose job it is, and where that one works")
+    func sameNameElsewhere() async throws {
+        let client = try client()
+        let job = try await client.ask(add("opening")).job
+        for (sender, words) in [
+            (
+                Sender(name: "Claude Code", project: "/projects/two"),
+                "belongs to Claude Code in /projects/one. Only"
+            ),
+            (codex, "belongs to Claude Code. Only"),
+        ] {
+            let problem = await #expect(throws: Problem.self) {
+                try await client.ask(NoteAsk(job: job, note: "Warmer", sender: sender))
+            }
+            #expect(problem?.code == .needsApproval && problem?.message.contains(words) == true)
+        }
+        try await close()
+    }
+
     @Test("Whoever adds a job hears that the program for its end can't run yet, and it is added all the same")
     func programForTheEnd() async throws {
         let client = try client()

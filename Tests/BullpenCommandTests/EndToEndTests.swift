@@ -316,7 +316,7 @@ final class EndToEndTests: Sendable {
         for command in ["show", "wait"] {
             let words = try await bullpen(command, "1").output
             let line = try #require(
-                words.split(separator: "\n").first { $0.contains("look.sh was saved at") })
+                words.split(separator: "\n").first { $0.contains("look.sh was saved ") })
             #expect(line.hasSuffix(". The job started with the newer version"), "\(words)")
             #expect(words.contains("colors.json was no longer there when the job started\n"))
         }
@@ -351,7 +351,9 @@ final class EndToEndTests: Sendable {
         let bullpen = products.appending(path: "bullpen").path
         let turn = try await self.bullpen(
             "turn", "--cpu", "--", "/bin/sh", "-c", "cp one.png look.png && '\(bullpen)' image look.png")
-        #expect(turn.code == 0 && turn.output.hasSuffix("/look.png is now the image of sh.\n"), "\(turn)")
+        #expect(
+            turn.code == 0 && turn.output.contains("/look.png is now the image of sh, job 1.\n"), "\(turn)")
+        #expect(turn.output.contains("give their jobs the same name"), "nothing can be compared with it yet")
         let look = try #require(try await self.bullpen("status", "1", "--json").json(JobReport.self).image)
         #expect(look.file.hasSuffix("/look.png") && look.width == 1 && look.height == 1)
         #expect(look.original() == .same && FileManager.default.fileExists(atPath: look.copyFile))
@@ -365,6 +367,12 @@ final class EndToEndTests: Sendable {
         let wait = try await self.bullpen("wait", "1")
         #expect(
             wait.code == 0 && wait.output.contains("  Image         ") && wait.output.contains("/graded.png"))
+
+        // With a second version there is something to compare, and its note says what is different.
+        let second = try await self.bullpen(
+            "turn", "--cpu", "--note", "Warmer", "--", "/bin/sh", "-c", "'\(bullpen)' image look.png")
+        #expect(second.code == 0 && !second.output.contains("the same name"), "\(second)")
+        #expect(try await self.bullpen("show", "2", "--json").json(JobReport.self).note == "Warmer")
 
         // A command that Bullpen runs itself doesn't know who submitted it.
         let run = try await self.bullpen(

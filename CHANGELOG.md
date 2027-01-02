@@ -16,6 +16,7 @@ Notable changes to Bullpen. The format follows [Keep a Changelog](https://keepac
 - The app shows the image that a script has named for its job, with earlier tests of the same name below it.
 - Compare two tests with a wipe, also in the full window.
 - Zoom into images, frames and comparisons up to 400%. At 100%, one pixel of the file is one pixel of your screen.
+- `bullpen turn` takes a note, such as `--note "Camera closer"`, to tell versions of an image apart when you compare them.
 
 ### Changed
 

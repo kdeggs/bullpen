@@ -196,7 +196,7 @@ public actor Desk {
                 guard ask.sender.owns(job.request.sender) else {
                     throw Problem(
                         .needsApproval,
-                        "Job \(job.id) belongs to \(job.request.sender.name). Only they or the owner of this Mac can move its frames to the Trash"
+                        "Job \(job.id) belongs to \(ask.sender.words(for: job.request.sender)). Only they or the owner of this Mac can move its frames to the Trash"
                     )
                 }
                 try await engine.beginTrash(job.id)
@@ -407,7 +407,7 @@ public actor Desk {
         guard sender.owns(job.request.sender) else {
             throw Problem(
                 .needsApproval,
-                "Job \(id) belongs to \(job.request.sender.name). Only they or the owner of this Mac can \(change)"
+                "Job \(id) belongs to \(sender.words(for: job.request.sender)). Only they or the owner of this Mac can \(change)"
             )
         }
         return job
@@ -1043,7 +1043,7 @@ public actor Desk {
 
     private func turn(_ ask: TurnAsk) async throws -> JobReport {
         try check(waitsFor: ask.waitsFor)
-        try check(command: ask.command, name: ask.name, note: nil, ask.expectedSeconds, ask.memoryBytes)
+        try check(command: ask.command, name: ask.name, note: ask.note, ask.expectedSeconds, ask.memoryBytes)
         if let need = ask.memoryBytes, let most = await engine.mostMemory(), need > most {
             // The script would wait in its terminal for something that can't happen.
             throw Problem(.notPossibleNow, WaitReason.tooBig(needs: need, most: most).sentence())
@@ -1062,7 +1062,7 @@ public actor Desk {
             environment: [:], sender: ask.sender, workload: ask.workload ?? workload(of: ask.command),
             memoryBytes: ask.memoryBytes, expectedSeconds: ask.expectedSeconds, waitsFor: ask.waitsFor ?? [],
             allowPauses: ask.allowPauses ?? true, isTurn: true)
-        request.inputs = ask.inputs
+        (request.inputs, request.note) = (ask.inputs, ask.note)
         let (id, _) = try await engine.turn(request, placement: placement, caller: caller)
         turns.insert(id)
         // It may have left while its turn was put in line.

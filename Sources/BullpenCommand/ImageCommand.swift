@@ -14,6 +14,9 @@ struct ImageCommand: AsyncParsableCommand {
 
               bullpen image look.jpg
 
+            The app lets you compare the images of jobs with the same name. So give every version the same --name, and say \
+            with --note what is different.
+
             If the image can't be shown, this says why and still returns 0, so that a good render doesn't count as \
             failed. The same goes for a script that runs without Bullpen.
 
@@ -69,7 +72,20 @@ struct ImageCommand: AsyncParsableCommand {
                 "The Bullpen service is too old to show images. To update it:  bullpen service install")
         }
         if common.json { return try printJSON(report) }
-        Out.line("\(path.tilde) is now the image of \(report.name).")
+        Out.line("\(path.tilde) is now the image of \(report.name), job \(job).")
+        if await isAlone(job) {
+            Out.line(
+                "To compare versions in the app, give their jobs the same name, and say with --note what is different."
+            )
+        }
+    }
+
+    /// Whether nothing can be compared with this job. It is said with its first image only, and a script may name many.
+    private func isAlone(_ job: JobID) async -> Bool {
+        guard let images = try? await Service.ask(ShowAsk(job: job)).details?.images, images.count == 1,
+            let tests = try? await Service.ask(SeriesAsk(job: job)).jobs
+        else { return false }
+        return tests.count == 1
     }
 
     /// Reads the file here, because the service may not be allowed to open its folder.
