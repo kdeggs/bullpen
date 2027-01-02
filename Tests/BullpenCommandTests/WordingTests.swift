@@ -631,7 +631,7 @@ struct NewJobTests {
 @Suite("Watching a folder")
 struct WatchTests {
     private func file(_ frame: Int, _ seconds: Double) -> WatchReport.File {
-        .init(name: "\(frame).png", frame: frame, saved: Date(timeIntervalSince1970: seconds))
+        .init(name: "\(frame).png", frame: frame, saved: Date(timeIntervalSince1970: seconds), state: "")
     }
 
     @Test("Progress, pace and time left come from when files were saved")
@@ -663,13 +663,14 @@ struct WatchTests {
         )!
         try pixel.write(to: folder.appending(path: "1.png"))
         try pixel.dropLast(9).write(to: folder.appending(path: "2.png"))
-        var checks = WatchCommand.Checks()
+        var checks = WatchCommand.Checks(
+            of: folder.path, memory: WholeFiles(file: folder.appending(path: "none/whole")))
         var files = try #require(WatchCommand.files(in: folder.path))
-        #expect(checks.takeOut(&files, in: folder.path) == FrameSet([2]))
+        #expect(checks.takeOut(&files) == FrameSet([2]))
         #expect(files.map(\.frame) == [1])
         try pixel.write(to: folder.appending(path: "2.png"))
         files = try #require(WatchCommand.files(in: folder.path))
-        #expect(checks.takeOut(&files, in: folder.path) == nil && files.count == 2)
+        #expect(checks.takeOut(&files) == nil && files.count == 2)
     }
 
     @Test("Only finished images with a number count")
@@ -683,6 +684,168 @@ struct WatchTests {
         try Data().write(to: folder.appending(path: "0011.png"))
         #expect(WatchCommand.files(in: folder.path)?.map(\.frame).sorted() == [7, 8, 10])
         #expect(WatchCommand.files(in: "/no/such/folder") == nil)
+    }
+}
+
+@Suite("Reading frames only once", .serialized)
+final class WholeFilesTests {
+    private let root = FileManager.default.temporaryDirectory.appending(path: "bullpen-\(UUID().uuidString)")
+    private var shots: URL { root.appending(path: "shots") }
+    private var memory: WholeFiles { WholeFiles(file: root.appending(path: "home/whole-files.json")) }
+    private var damaged: Set<String> = []
+
+    init() throws {
+        for name in ["shots", "home"] {
+            try FileManager.default.createDirectory(
+                at: root.appending(path: name), withIntermediateDirectories: true)
+        }
+    }
+    deinit { try? FileManager.default.removeItem(at: root) }
+
+    private func save(_ name: String, _ text: String = "frame") throws {
+        try Data(text.utf8).write(to: shots.appending(path: name))
+    }
+
+    /// Which files one call of `bullpen watch --once` reads.
+    private func look(
+        since start: Date? = nil, now: Date = Date(), memory: WholeFiles? = nil
+    ) throws -> [String] {
+        var read: [String] = []
+        var checks = WatchCommand.Checks(of: shots.path, memory: memory ?? self.memory) { [damaged] in
+            read.append($0.lastPathComponent)
+            return !damaged.contains($0.lastPathComponent)
+        }
+        var files = try #require(WatchCommand.files(in: shots.path))
+        _ = checks.takeOut(&files, since: start, now: now)
+        return read.sorted()
+    }
+
+    @Test("A frame that hasn't changed is read by the first call only, whatever that call was asked for")
+    func once() throws {
+        try save("1.png")
+        try save("2.png")
+        #expect(try look() == ["1.png", "2.png"])
+        #expect(try look().isEmpty)
+        #expect(try look(since: .distantFuture).isEmpty && look().isEmpty)
+        try save("3.png")
+        #expect(try look() == ["3.png"])
+        try FileManager.default.removeItem(at: shots.appending(path: "3.png"))
+        #expect(try look().isEmpty)
+        #expect(memory.folders()[shots.path]?.files.count == 2, "what is gone is forgotten")
+    }
+
+    @Test("A call that left old frames out doesn't make others read them again")
+    func severalCalls() throws {
+        try save("1.png")
+        var later = WatchCommand.Checks(of: shots.path, memory: memory) { _ in true }
+        #expect(try look() == ["1.png"])
+        try save("2.png")
+        var files = try #require(WatchCommand.files(in: shots.path))
+        let second = try #require(files.first { $0.name == "2.png" }).saved
+        _ = later.takeOut(&files, since: second)
+        #expect(files.map(\.name) == ["2.png"])
+        #expect(try look().isEmpty)
+    }
+
+    @Test("What another way of checking has found isn't trusted")
+    func otherCheck() throws {
+        try save("1.png")
+        #expect(try look() == ["1.png"])
+        let text = try String(contentsOf: memory.file, encoding: .utf8)
+        let other = text.replacing("\"check\":\(WholeFiles.check)", with: "\"check\":\(WholeFiles.check + 1)")
+        #expect(other != text)
+        try Data(other.utf8).write(to: memory.file)
+        #expect(try look() == ["1.png"])
+    }
+
+    @Test("A damaged frame is read by every call until it is whole")
+    func damagedFrames() throws {
+        try save("1.png")
+        try save("2.png")
+        damaged = ["2.png"]
+        #expect(try look() == ["1.png", "2.png"])
+        #expect(try look() == ["2.png"])
+        damaged = []
+        #expect(try look() == ["2.png"])
+        #expect(try look().isEmpty)
+    }
+
+    @Test("Another size, time or inode makes it another file")
+    func changes() throws {
+        let path = shots.appending(path: "1.png").path
+        func setTime(_ nanoseconds: Int) {
+            let time = timespec(tv_sec: 1_800_000_000, tv_nsec: nanoseconds)
+            #expect(utimensat(AT_FDCWD, path, [time, time], 0) == 0)
+        }
+        try save("1.png")
+        setTime(1)
+        #expect(try look() == ["1.png"])
+        setTime(2)
+        #expect(try look() == ["1.png"], "a nanosecond later")
+        let longer = try FileHandle(forWritingTo: shots.appending(path: "1.png"))
+        try longer.seekToEnd()
+        try longer.write(contentsOf: Data("s".utf8))
+        try longer.close()
+        setTime(2)
+        #expect(try look() == ["1.png"], "one byte longer")
+        try FileManager.default.copyItem(atPath: path, toPath: path + ".new")
+        #expect(rename(path + ".new", path) == 0)
+        setTime(2)
+        #expect(try look() == ["1.png"], "another file with the same size and time")
+        #expect(try look().isEmpty)
+    }
+
+    @Test("Without a place to remember them, frames are read each time, and no folder is made")
+    func noMemory() throws {
+        try save("1.png")
+        let nowhere = WholeFiles(file: root.appending(path: "none/whole-files.json"))
+        #expect(try look(memory: nowhere) == ["1.png"] && look(memory: nowhere) == ["1.png"])
+        #expect(!FileManager.default.fileExists(atPath: root.appending(path: "none").path))
+        try Data("{".utf8).write(to: memory.file)
+        #expect(try look() == ["1.png"], "a file that can't be understood is replaced")
+        #expect(try look().isEmpty)
+    }
+
+    @Test("A call that is ended early keeps most of what it has read")
+    func endedEarly() throws {
+        for frame in 1...60 { try save("\(frame).png") }
+        var most = 0
+        var checks = WatchCommand.Checks(of: shots.path, memory: memory) { [memory, shots] _ in
+            most = max(most, memory.folders()[shots.path]?.files.count ?? 0)
+            return true
+        }
+        var files = try #require(WatchCommand.files(in: shots.path))
+        _ = checks.takeOut(&files)
+        #expect(most == 50)
+    }
+
+    @Test("Folders that nobody watches are dropped after 30 days, and the oldest when there are too many")
+    func growth() throws {
+        let day: Double = 24 * 3600
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        try save("1.png")
+        _ = try look(now: start)
+        #expect(try look(now: start + 20 * day).isEmpty)
+        memory.keep(["1.png": ""], of: "/other", with: ["1.png"], now: start + 40 * day)
+        #expect(Set(memory.folders().keys) == [shots.path, "/other"], "it was watched in between")
+        memory.keep(["1.png": ""], of: "/other", with: ["1.png"], now: start + 51 * day)
+        #expect(Set(memory.folders().keys) == ["/other"])
+
+        let many = Dictionary(uniqueKeysWithValues: (1..<WholeFiles.most).map { ("\($0).png", "") })
+        memory.keep(many, of: "/long", with: Set(many.keys), now: start + 52 * day)
+        #expect(memory.folders().count == 2)
+        memory.keep(["1.png": "", "2.png": ""], of: "/new", with: ["1.png", "2.png"], now: start + 53 * day)
+        let folders = memory.folders()
+        #expect(folders["/new"]?.files.count == 2 && folders["/other"] == nil)
+        #expect(folders.values.map(\.files.count).reduce(0, +) == WholeFiles.most)
+    }
+
+    @Test("Calls at the same time leave a file that can be read")
+    func together() {
+        DispatchQueue.concurrentPerform(iterations: 40) { [memory] index in
+            memory.keep(["1.png": "\(index)"], of: "/shot\(index)", with: ["1.png"], now: Date())
+            #expect(!memory.folders().isEmpty)
+        }
     }
 }
 

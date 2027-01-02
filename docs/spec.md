@@ -319,6 +319,7 @@ A crash at any point leaves either a finished frame or none. After a restart, Bu
 | Feedback drafts | `~/Library/Application Support/Bullpen/feedback` |
 | The service, and the version before while a new one is tried | With the queue |
 | What GitHub said about new versions, and how far an update is | With the queue |
+| Which frames `bullpen watch` has read and found whole, so that it reads them only once | With the queue. A folder that wasn't watched for 30 days is dropped from it |
 | Plug-ins, copied from the folder they were added from | With the queue |
 | A copy of the queue | With the queue, while a new version is tried |
 

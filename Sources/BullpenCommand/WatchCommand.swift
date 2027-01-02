@@ -32,14 +32,13 @@ struct WatchCommand: AsyncParsableCommand {
         let style = Style.usual()
         let began = Date()
         let start = try since.map { began - (try seconds($0)) }
-        var checks = Checks()
+        var checks = Checks(of: path, memory: WholeFiles(file: Service.home.wholeFiles))
         var said: [Int: Date]?
         while true {
             guard var files = Self.files(in: path) else {
                 throw Problem(.notPossibleNow, "\(path.tilde) can't be opened, or isn't a folder")
             }
-            if let start { files.removeAll { $0.saved < start } }
-            let damaged = checks.takeOut(&files, in: path)
+            let damaged = checks.takeOut(&files, since: start)
             let report = WatchReport(files, wanted: wanted, damaged: damaged)
             if once || common.json {
                 if common.json { try printJSON(report) } else { Out.line(Self.text(report, path, style)) }
@@ -87,22 +86,61 @@ struct WatchCommand: AsyncParsableCommand {
         }
     }
 
-    /// Reads each file once in full, and again when it was saved again.
+    /// Reads each file once in full, and again when it was saved again. That also holds between calls.
     struct Checks {
-        private var whole: Set<WatchReport.File> = []
+        private let folder: String
+        private let memory: WholeFiles
+        private let isWhole: (URL) -> Bool
+        private var whole: WholeFiles.States
+        /// What the next call will find.
+        private var kept: WholeFiles.States
+        private var keptAt: Date
 
-        /// Takes out files that aren't whole, and returns their frames.
-        mutating func takeOut(_ files: inout [WatchReport.File], in folder: String) -> FrameSet? {
+        init(
+            of folder: String, memory: WholeFiles,
+            isWhole: @escaping (URL) -> Bool = { (try? FrameFile.read($0)) != nil }
+        ) {
+            self.folder = folder
+            self.memory = memory
+            self.isWhole = isWhole
+            let known = memory.folders()[folder]
+            whole = known?.files ?? [:]
+            kept = whole
+            keptAt = known?.watched ?? .distantPast
+        }
+
+        /// Takes out files that aren't whole, and those from before `start`. Returns the frames that aren't whole.
+        ///
+        /// - Parameter files: Everything in the folder. What isn't there any more is forgotten.
+        mutating func takeOut(_ files: inout [WatchReport.File], since start: Date? = nil, now: Date = Date())
+            -> FrameSet?
+        {
+            let names = Set(files.map(\.name))
+            whole = whole.filter { names.contains($0.key) }
+            if let start { files.removeAll { $0.saved < start } }
             var damaged: [Int] = []
+            var unkept = 0
             files.removeAll { file in
-                if whole.contains(file) { return false }
-                let url = URL(filePath: folder).appending(path: file.name)
-                if (try? FrameFile.read(url)) != nil {
-                    whole.insert(file)
-                    return false
+                if whole[file.name] == file.state { return false }
+                guard isWhole(URL(filePath: folder).appending(path: file.name)) else {
+                    whole[file.name] = nil
+                    damaged.append(file.frame)
+                    return true
                 }
-                damaged.append(file.frame)
-                return true
+                whole[file.name] = file.state
+                unkept += 1
+                // Reading a long render over a network takes minutes, and a script may not wait for the end of it.
+                if unkept == 50 {
+                    memory.keep(whole, of: folder, with: names, now: now)
+                    unkept = 0
+                }
+                return false
+            }
+            // Once a day is enough to say that somebody still watches the folder.
+            if whole != kept || (!whole.isEmpty && now.timeIntervalSince(keptAt) > 24 * 3600) {
+                memory.keep(whole, of: folder, with: names, now: now)
+                kept = whole
+                keptAt = now
             }
             return damaged.isEmpty ? nil : FrameSet(damaged)
         }
@@ -121,7 +159,9 @@ struct WatchCommand: AsyncParsableCommand {
             var info = stat()
             guard stat(folder + "/" + name, &info) == 0, info.st_size > 0 else { return nil }
             let saved = Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1e9
-            return .init(name: name, frame: frame, saved: Date(timeIntervalSince1970: saved))
+            return .init(
+                name: name, frame: frame, saved: Date(timeIntervalSince1970: saved),
+                state: WholeFiles.state(of: info))
         }
     }
 
@@ -152,6 +192,8 @@ struct WatchReport: Encodable, Hashable {
         var name: String
         var frame: Int
         var saved: Date
+        /// Changes when the file does.
+        var state: String
     }
     struct Newest: Encodable, Hashable {
         var frame: Int

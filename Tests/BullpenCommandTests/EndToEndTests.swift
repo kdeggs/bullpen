@@ -481,6 +481,8 @@ final class EndToEndTests: Sendable {
                 atPath: folder.appending(path: "one.png").path, toPath: "\(shot)/\(frame).png")
         }
         let old = try await bullpen("watch", "shot", "--frames", "1-2")
+        let read = try String(contentsOfFile: home + "/whole-files.json", encoding: .utf8)
+        #expect(read.contains("1.png") && read.contains("2.png"), "the next call doesn't read them again")
         #expect(
             old.code == 1 && old.output.contains("were already there") && !old.output.contains("Completed"))
         #expect(old.output.contains("bullpen watch shot --frames 1-2 --since 2h"))
