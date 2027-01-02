@@ -46,6 +46,10 @@ The service runs the job, so it continues even after your session ends.
 - If you know how long it takes, add an estimate such as `--estimate 40s`. A quick job can then run between two frames of a longer render.
 - `add` and `run` only pass on `PATH` from your environment. If the job needs another variable, name it with `--env NAME`. A script that runs with `turn` keeps all of them.
 
+## Your own script
+
+`bullpen turn` returns the exit code of your script. If it returns 6 and says that the job was cancelled before it started, your script didn't run. Stop there and don't render without Bullpen. Ask the user before you start it again.
+
 ## A script with its own frame loop
 
 If your script runs with `bullpen turn` and renders several frames, call `bullpen checkpoint` between them. It returns right away, unless a quick job is waiting to run in between. If it returns 6, the job was cancelled and your script should stop.
@@ -82,7 +86,7 @@ Two things are up to the user:
 
 ## When something doesn't work
 
-- **The service can't be reached** (exit code 3, or 125 from `turn`): the message says what to change. If the user didn't ask for Bullpen, do the work without it.
+- **The service can't be reached** (exit code 3, or 125 from `turn`): the message says what to change. If the user didn't ask for Bullpen, do the work without it. That doesn't apply to exit code 6, which means the job was cancelled.
 - **Bullpen doesn't recognize you:** add `--as "Your name"` to commands that change something.
 - **Blender exits with code 134 and mentions `MetalKernelPipeline`:** Blender 5.2 sometimes crashes while it prepares the GPU. Bullpen retries its own jobs automatically. In your own script, set `CYCLES_METAL_DISABLE_BINARY_ARCHIVES=1` for Blender, or start it again.
 - **Something is missing:** finish the work your own way, then save a draft for the user. This doesn't post anything.

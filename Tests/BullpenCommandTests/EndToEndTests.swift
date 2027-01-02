@@ -375,6 +375,37 @@ final class EndToEndTests: Sendable {
         #expect(try await self.bullpen("status", "--json").json(StatusAsk.Answer.self).ended.count == 1)
     }
 
+    @Test("A turn that is cancelled before it starts returns 6, so nobody takes it for a missing service")
+    func cancelledBeforeStart() async throws {
+        async let turn = bullpen("turn", "--cpu", "--priority", "hold", "--", "/bin/echo", "ran")
+        for _ in 0..<100 where try await bullpen("status", "1").code != 0 {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(try await bullpen("cancel", "1", "--as", "Script").code == 0)
+        let result = try await turn
+        #expect(result.code == 6 && result.output.isEmpty)
+        #expect(result.aside.contains("Cancelled before it started, so the script didn't run."))
+    }
+
+    @Test("A step of a cancelled job returns 6 and doesn't run")
+    func cancelledStep() async throws {
+        let bullpen = products.appending(path: "bullpen").path
+        // The script outlives the signals of the cancellation for long enough to ask for a step.
+        let script = """
+            trap '' INT TERM; touch ready; until [ -e go ]; do sleep 0.1; done
+            '\(bullpen)' turn --cpu -- /bin/echo ran; echo "code $?"
+            """
+        async let turn = self.bullpen("turn", "--cpu", "--", "/bin/sh", "-c", script)
+        let (ready, go) = (folder.appending(path: "ready").path, folder.appending(path: "go").path)
+        for _ in 0..<100 where !FileManager.default.fileExists(atPath: ready) {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(try await self.bullpen("cancel", "1", "--as", "Script").code == 0)
+        FileManager.default.createFile(atPath: go, contents: nil)
+        let result = try await turn
+        #expect(result.output == "code 6\n", "\(result)")
+    }
+
     @Test("Cancelling a turn ends what the script started too, and only then its place is free")
     func cancelledRenderer() async throws {
         let marker = "\(Int.random(in: 100_000...999_999))"

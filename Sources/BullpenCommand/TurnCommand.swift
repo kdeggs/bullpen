@@ -11,7 +11,8 @@ struct TurnCommand: AsyncParsableCommand {
         commandName: "turn", abstract: "Run your own script once the Mac has room.",
         discussion: """
             Your script runs right here, with its own input, output and environment, and this command returns its exit \
-            code. If something goes wrong in Bullpen itself, it returns 125 and your script doesn't run.
+            code. If the job is cancelled before it starts, it returns 6. If something goes wrong in Bullpen itself, it \
+            returns 125. In both cases your script doesn't run, and the message on standard error says why.
 
               bullpen turn -- ./render.sh
 
@@ -112,6 +113,12 @@ struct TurnCommand: AsyncParsableCommand {
     }
 }
 
+/// The script may return the same code, so the words tell the two apart.
+private func cancelledBeforeStart(_ style: Style) -> Ended {
+    Out.aside(style.warn("Cancelled before it started, so the script didn't run."))
+    return Ended(.cancelled)
+}
+
 /// The place of the job this already runs in, shared with its other steps. The service decides whether there is one.
 private final class PlaceInside: Sendable {
     private let ask: TurnInsideAsk
@@ -145,8 +152,7 @@ private final class PlaceInside: Sendable {
                 }
                 if answer.needsTurn == true { return nil }
                 guard answer.mayRun else {
-                    Out.aside(style.warn("Cancelled before it started."))
-                    throw Ended(.turnFailed)
+                    throw cancelledBeforeStart(style)
                 }
                 guard turn.waitsFor == nil else {
                     throw Problem(
@@ -220,8 +226,7 @@ private final class Turn: Sendable {
                 }
                 defer { telling.cancel() }
                 guard try await client.ask(TurnWaitAsk(job: report.job)).mayRun else {
-                    Out.aside(style.warn("Cancelled before it started."))
-                    throw Ended(.turnFailed)
+                    throw cancelledBeforeStart(style)
                 }
                 signal(SIGTSTP, Inherited.start.ignored.contains(SIGTSTP) ? SIG_IGN : SIG_DFL)
                 return Turn(report.job, client)
